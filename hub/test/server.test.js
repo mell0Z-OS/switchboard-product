@@ -12,17 +12,29 @@ import { createApp } from "../src/app.js";
 import { serve } from "../../shared/server.js";
 import { loadConfig, loadState, tick } from "../../floor/floor.mjs";
 
+const PASSWORD = "correct horse battery";
+
 async function start(file, opts = {}) {
   const db = openDb(file);
   const auth = new Auth(db, opts);
   const app = createApp({ registry: new Registry(db), auth, version: "test" });
+  // Sign in over the socket; returns the headers a browser would then send.
+  const signIn = async (username, password) => {
+    const res = await fetch(`${base}/api/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    assert.equal(res.status, 200);
+    return { cookie: res.headers.get("set-cookie").split(";")[0], "content-type": "application/json" };
+  };
   const server = await serve(app, { host: "127.0.0.1", port: 0 });
   const base = `http://127.0.0.1:${server.address().port}`;
   const stop = () => new Promise((r) => {
     server.close(() => { db.close(); r(); });
     server.closeAllConnections();
   });
-  return { auth, base, stop };
+  return { auth, base, stop, signIn };
 }
 
 test("state survives a hub restart", async () => {
@@ -31,19 +43,18 @@ test("state survives a hub restart", async () => {
   try {
     let hub = await start(file);
     const token = hub.auth.addFloor("mellonbot");
-    const admin = hub.auth.resetAdminToken();
-    const post = (path, body, bearer) => fetch(hub.base + path, {
-      method: "POST",
-      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    assert.equal((await post("/api/report", { agents: [{ name: "filekeeper-bot", status: "running" }] }, token)).status, 200);
-    const queued = await (await post("/api/commands", { action: "direct", agentId: "mellonbot/filekeeper-bot", message: "hello" }, admin)).json();
+    await hub.auth.addUser({ username: "ethan", role: "owner", password: PASSWORD });
+    const viewer = await hub.signIn("ethan", PASSWORD);
+    const post = (path, body, headers) => fetch(hub.base + path, { method: "POST", headers, body: JSON.stringify(body) });
+    const floor = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    assert.equal((await post("/api/report", { agents: [{ name: "filekeeper-bot", status: "running" }] }, floor)).status, 200);
+    const queued = await (await post("/api/commands", { action: "direct", agentId: "mellonbot/filekeeper-bot", message: "hello" }, viewer)).json();
     assert.equal(queued.commands[0].state, "queued");
     await hub.stop();
 
     hub = await start(file);
-    const agents = await (await fetch(hub.base + "/api/agents", { headers: { authorization: `Bearer ${admin}` } })).json();
+    // The account and the session both survive the restart.
+    const agents = await (await fetch(hub.base + "/api/agents", { headers: viewer })).json();
     assert.equal(agents.agents[0].id, "mellonbot/filekeeper-bot");
     const pulled = await (await fetch(hub.base + "/api/report", {
       method: "POST",
@@ -95,8 +106,8 @@ test("the floor service checks in, runs a command, and reports the result", asyn
   const hub = await start(":memory:");
   try {
     const token = hub.auth.addFloor("mellonbot");
-    const admin = hub.auth.resetAdminToken();
-    const viewer = { authorization: `Bearer ${admin}`, "content-type": "application/json" };
+    await hub.auth.addUser({ username: "ethan", role: "owner", password: PASSWORD });
+    const viewer = await hub.signIn("ethan", PASSWORD);
     const cfg = loadConfig(JSON.stringify({
       machine: "mellonbot",
       endpoint: `${hub.base}/api/report`,

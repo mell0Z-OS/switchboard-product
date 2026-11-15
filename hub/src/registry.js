@@ -156,7 +156,8 @@ export class Registry {
       trim: db.prepare(
         "DELETE FROM commands WHERE seq IN (SELECT seq FROM commands WHERE state IN ('done', 'failed') ORDER BY seq LIMIT ?)",
       ),
-      touchFloor: db.prepare("UPDATE floors SET last_report = ? WHERE id = ?"),
+      // Never moves backwards, whatever time a caller passes.
+      touchFloor: db.prepare("UPDATE floors SET last_report = MAX(COALESCE(last_report, 0), ?) WHERE id = ?"),
     };
   }
 

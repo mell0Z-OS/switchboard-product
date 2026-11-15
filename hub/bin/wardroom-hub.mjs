@@ -1,18 +1,27 @@
 #!/usr/bin/env node
 // Wardroom hub command line.
 //
-//   wardroom-hub serve                      run the hub
-//   wardroom-hub floor add <id>             enrol a floor (or rotate its token); prints the token once
-//   wardroom-hub floor import <id> <file>   enrol a floor with the token already in <file>
-//   wardroom-hub floor revoke <id>          stop accepting that floor's token
-//   wardroom-hub floor list                 floors and when each last checked in
-//   wardroom-hub admin-token                create or replace the admin token; prints it once
+//   wardroom-hub serve                         run the hub
+//
+//   wardroom-hub user add <username> --role owner|manager [--name "Full Name"]
+//   wardroom-hub user passwd <username>        set a new password; signs that person out everywhere
+//   wardroom-hub user disable|enable <username>
+//   wardroom-hub user list
+//
+//   wardroom-hub floor add <id>                enrol a floor (or rotate its token); prints the token once
+//   wardroom-hub floor import <id> <file>      enrol a floor with the token already in <file>
+//   wardroom-hub floor revoke <id>             stop accepting that floor's token
+//   wardroom-hub floor list                    floors and when each last checked in
+//
+//   wardroom-hub site name "Company Name"      the name shown on the Staff page
+//
+// Passwords are typed at a prompt, or read from standard input when it is piped.
 //
 // Settings come from the environment:
-//   WARDROOM_DATA         folder holding hub.db            (default ./data)
-//   WARDROOM_HOST         address to listen on             (default 0.0.0.0)
-//   WARDROOM_PORT         port                             (default 7420)
-//   WARDROOM_DEV_NO_AUTH  1 = no token for loopback viewers (development only)
+//   WARDROOM_DATA         folder holding hub.db              (default ./data)
+//   WARDROOM_HOST         address to listen on               (default 0.0.0.0)
+//   WARDROOM_PORT         port                               (default 7420)
+//   WARDROOM_DEV_NO_AUTH  1 = no sign-in for loopback browsers (development only)
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -20,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { openDb } from "../src/db.js";
 import { Registry } from "../src/registry.js";
 import { Auth } from "../src/auth.js";
+import { Site } from "../src/site.js";
 import { createApp } from "../src/app.js";
 import { serve } from "../../shared/server.js";
 
@@ -35,9 +45,55 @@ function open() {
 const when = (ms) => (ms ? new Date(ms).toISOString() : "never");
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 15);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 25);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
+}
+
+function flag(args, name) {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+// One line typed without echo.
+function ask(label) {
+  return new Promise((done, fail) => {
+    const { stdin, stderr } = process;
+    stderr.write(label);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+    let text = "";
+    const finish = (err) => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.off("data", onData);
+      stderr.write("\n");
+      if (err) fail(err);
+      else done(text);
+    };
+    const onData = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === "\r" || ch === "\n") return finish();
+        if (ch === "\u0003") return finish(new Error("cancelled"));
+        if (ch === "\u007f" || ch === "\b") text = text.slice(0, -1);
+        else if (ch >= " ") text += ch;
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
+async function readPassword() {
+  if (process.stdin.isTTY) {
+    const first = await ask("Password: ");
+    const second = await ask("Again: ");
+    if (first !== second) throw new Error("the two passwords differ");
+    return first;
+  }
+  let text = "";
+  for await (const chunk of process.stdin) text += chunk;
+  return text.split("\n")[0].replace(/\r$/, "");
 }
 
 async function main(argv) {
@@ -46,9 +102,11 @@ async function main(argv) {
   if (cmd === "serve") {
     const db = open();
     const devNoAuth = process.env.WARDROOM_DEV_NO_AUTH === "1";
+    const auth = new Auth(db, { devNoAuth });
     const app = createApp({
       registry: new Registry(db),
-      auth: new Auth(db, { devNoAuth }),
+      auth,
+      site: new Site(db),
       version: pkg.version,
       publicDir: join(here, "../public"),
     });
@@ -56,6 +114,9 @@ async function main(argv) {
     const port = Number(process.env.WARDROOM_PORT || 7420);
     const server = await serve(app, { host, port });
     console.log(JSON.stringify({ app: "wardroom-hub", version: pkg.version, listening: `${host}:${port}`, devNoAuth }));
+    if (!devNoAuth && !auth.users().length) {
+      console.log("No accounts yet. Create the owner: wardroom-hub user add <username> --role owner");
+    }
     const stop = () => {
       server.close(() => {
         db.close();
@@ -66,6 +127,35 @@ async function main(argv) {
     process.on("SIGTERM", stop);
     process.on("SIGINT", stop);
     return;
+  }
+
+  if (cmd === "user") {
+    const auth = new Auth(open());
+    const username = rest[0];
+    if (sub === "add" && username) {
+      const role = flag(rest, "--role");
+      if (!role) throw new Error("say which role: --role owner or --role manager");
+      const user = await auth.addUser({ username, role, displayName: flag(rest, "--name"), password: await readPassword() });
+      console.log(`${user.displayName} (${user.username}) can now sign in as ${user.role}.`);
+      return;
+    }
+    if (sub === "passwd" && username) {
+      await auth.setPassword(username, await readPassword());
+      console.log(`Password changed for ${username}. They are signed out everywhere.`);
+      return;
+    }
+    if ((sub === "disable" || sub === "enable") && username) {
+      auth.setDisabled(username, sub === "disable");
+      console.log(`${username} is ${sub}d.`);
+      return;
+    }
+    if (sub === "list") {
+      const users = auth.users();
+      if (!users.length) console.log("No accounts.");
+      for (const u of users) console.log(`${u.username.padEnd(32)} ${u.role.padEnd(8)} ${u.disabledAt ? "disabled" : "active  "}  ${u.displayName}`);
+      return;
+    }
+    usage(2);
   }
 
   if (cmd === "floor") {
@@ -95,9 +185,8 @@ async function main(argv) {
     usage(2);
   }
 
-  if (cmd === "admin-token") {
-    const token = new Auth(open()).resetAdminToken();
-    console.log(`Admin token, shown once:\n${token}`);
+  if (cmd === "site" && sub === "name" && rest[0]) {
+    console.log(`Company name set to: ${new Site(open()).setName(rest.join(" "))}`);
     return;
   }
 

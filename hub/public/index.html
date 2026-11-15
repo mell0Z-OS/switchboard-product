@@ -3,14 +3,97 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Wardroom hub</title>
+  <title>Staff · Wardroom</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/ds/tokens.css">
+  <link rel="stylesheet" href="/ds/components.css">
   <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" type="module"></script>
 </head>
-<body>
-  <main>
-    <p class="chrome">wardroom · hub</p>
-    <h1>This hub is running.</h1>
-    <p>Floors can check in. The Staff page is built in the next phase and will appear here.</p>
-  </main>
+<body class="ms-root">
+
+<main id="signin" class="signin" hidden>
+  <form id="signin-form" class="ms-card signin__card" autocomplete="on">
+    <span class="ms-bar__brand"><span class="ms-bar__logo" id="signin-logo" aria-hidden="true">W</span><span id="signin-site">Wardroom</span></span>
+    <h1 class="signin__title">Sign in</h1>
+    <label class="ms-field">
+      <span class="ms-field__label">Username</span>
+      <input class="ms-input" id="signin-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <label class="ms-field">
+      <span class="ms-field__label">Password</span>
+      <input class="ms-input" id="signin-password" name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <p class="ms-field__error" id="signin-error" role="alert" hidden></p>
+    <button type="submit" class="ms-btn ms-btn--primary" id="signin-submit">Sign in</button>
+    <p class="ms-meta">Accounts are kept on this hub. The owner creates them.</p>
+  </form>
+  <p class="ms-meta signin__foot">Powered by Wardroom</p>
+</main>
+
+<div id="app" hidden>
+  <header class="ms-bar">
+    <span class="ms-bar__brand"><span class="ms-bar__logo" id="site-logo" aria-hidden="true">W</span><span id="site-name">Wardroom</span></span>
+    <nav class="ms-bar__nav" aria-label="Main">
+      <a href="/" aria-current="page">staff</a>
+    </nav>
+    <span class="ms-spacer"></span>
+    <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
+    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
+  </header>
+
+  <div class="roster">
+    <main class="page">
+      <section class="page__head">
+        <div class="stack-1">
+          <h1 class="page__title">Staff</h1>
+          <span class="ms-meta" id="summary" aria-live="polite">Loading…</span>
+        </div>
+      </section>
+
+      <div class="ms-alert ms-alert--warn" id="stale" role="status" hidden>
+        <div class="ms-alert__body">
+          <p class="ms-alert__title">The hub is not answering</p>
+          <p class="ms-alert__text">This page shows what the hub last said. It will catch up by itself when the hub answers again.</p>
+        </div>
+      </div>
+
+      <section class="tiles" id="tiles" aria-label="Summary"></section>
+
+      <section class="stack-3" id="attention" aria-label="Needs your attention" hidden>
+        <h2 class="ms-label section-head" id="attention-head">Needs your attention</h2>
+        <div class="ms-cmds" id="attention-list"></div>
+      </section>
+
+      <div class="columns">
+        <section class="columns__main" aria-label="Staff">
+          <h2 class="ms-label section-head">Staff by floor</h2>
+          <div class="toolbar">
+            <div class="chips" id="chips" role="group" aria-label="Filter staff"></div>
+            <label for="staff-search" class="ms-sr">Search staff</label>
+            <input id="staff-search" type="search" class="ms-input toolbar__search" placeholder="Search staff, floors, work">
+            <span class="ms-spacer"></span>
+            <div class="segmented" id="density" role="group" aria-label="Density">
+              <button type="button" class="ms-btn ms-btn--compact" data-density="comfortable" aria-pressed="true">Comfortable</button>
+              <button type="button" class="ms-btn ms-btn--compact" data-density="compact" aria-pressed="false">Compact</button>
+            </div>
+          </div>
+          <div class="stack-4" id="floors"></div>
+        </section>
+
+        <aside class="columns__side" aria-label="Recent work orders">
+          <h2 class="ms-label section-head">Recent work orders</h2>
+          <div id="orders"></div>
+        </aside>
+      </div>
+
+      <footer class="ms-meta page__foot">
+        <span id="foot-site"></span>
+        <span>Powered by Wardroom</span>
+      </footer>
+    </main>
+  </div>
+</div>
+
 </body>
 </html>

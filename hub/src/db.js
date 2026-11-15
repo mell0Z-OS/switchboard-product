@@ -56,6 +56,30 @@ const MIGRATIONS = [
   ) STRICT;
   CREATE INDEX commands_queue ON commands (machine, state, seq);
   `,
+  `
+  -- People who sign in to the Staff page. Owner and manager are the two roles.
+  CREATE TABLE users (
+    id            INTEGER PRIMARY KEY,
+    username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name  TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('owner', 'manager')),
+    password_hash TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    disabled_at   INTEGER
+  ) STRICT;
+
+  -- Browser sessions. Only the SHA-256 of the cookie value is stored.
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX sessions_user ON sessions (user_id);
+
+  -- Accounts replace the phase 1 admin token.
+  DELETE FROM meta WHERE key = 'admin_token_hash';
+  `,
 ];
 
 export function openDb(path = ":memory:") {

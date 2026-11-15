@@ -1,0 +1,166 @@
+// Turns what the hub reports (agents, floors, commands) into what the Staff
+// page shows, in the product's wording. No DOM in here, so it is tested on Node.
+//
+// Wording: an agent is a member of staff, a machine is a floor, a command is a
+// work order. States are Busy, Available and Out. ("On a schedule" arrives
+// with scheduled routines.)
+
+export const STATES = {
+  Busy: { pill: "ms-pill--run", glyph: "ms-glyph--ring" },
+  Available: { pill: "ms-pill--ok", glyph: "ms-glyph--disc" },
+  Out: { pill: "ms-pill--off", glyph: "ms-glyph--hollow" },
+};
+
+const DAY_MS = 24 * 3600_000;
+
+// "3s", "12m", "4h", "2d". Never negative.
+export function span(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86_400)}d`;
+}
+
+export function initials(name) {
+  const words = String(name || "").trim().split(/[\s._-]+/).filter(Boolean);
+  if (!words.length) return "?";
+  const letters = words.length === 1 ? words[0].slice(0, 2) : words[0][0] + words[1][0];
+  return letters.toUpperCase();
+}
+
+export function staffMember(agent, now) {
+  const offline = agent.presence === "offline";
+  let state = "Out";
+  let task = "Not checking in.";
+  if (!offline) {
+    if (agent.status === "running") {
+      state = agent.currentTask ? "Busy" : "Available";
+      task = agent.currentTask || "Ready for instructions.";
+    } else {
+      task = agent.status === "stopped" ? "Stopped." : "The floor cannot tell whether they are working.";
+    }
+  }
+  const age = span(now - agent.lastSeen);
+  return {
+    id: agent.id,
+    name: agent.name,
+    floor: agent.machine,
+    state,
+    task,
+    out: state === "Out",
+    notCheckingIn: offline,
+    checkin: agent.presence === "online" ? `checked in ${age} ago` : `last checked in ${age} ago`,
+    silentFor: age,
+    version: agent.version,
+    workspaceUrl: agent.playgroundUrl,
+    logs: agent.logs || [],
+    ...STATES[state],
+  };
+}
+
+const FLOOR_STATES = {
+  online: { status: "Open", pill: "ms-pill--ok", glyph: "ms-glyph--disc" },
+  stale: { status: "Quiet", pill: "ms-pill--warn", glyph: "ms-glyph--half" },
+  offline: { status: "Closed", pill: "ms-pill--off", glyph: "ms-glyph--hollow" },
+};
+
+const ORDER_ACTIONS = {
+  direct: { label: "Instructions", to: true, failed: "did not take the instructions" },
+  restart: { label: "Start over", to: false, failed: "did not start over" },
+  stop: { label: "Pull off the job", to: false, failed: "was not pulled off the job" },
+  broadcast: { label: "All-staff memo", to: true, failed: "did not get the all-staff memo" },
+};
+
+const ORDER_STATES = {
+  queued: { state: "Waiting", pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" },
+  acked: { state: "In progress", pill: "ms-pill--run", glyph: "ms-glyph--ring", mark: "" },
+  done: { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
+  failed: { state: "Not done", pill: "ms-pill--fail ms-pill--solid", glyph: "ms-glyph--x", mark: "×" },
+};
+
+export function workOrder(command, now) {
+  const action = ORDER_ACTIONS[command.action] || { label: command.action, to: false, failed: "did not finish" };
+  const meta = [`${span(now - command.createdAt)} ago`, `floor ${command.machine}`];
+  if (command.state === "queued") meta.push("starts at the next check-in");
+  if (command.state === "done" && command.finishedAt) meta.push(`done in ${span(command.finishedAt - command.createdAt)}`);
+  const plain = command.output === "ok" || command.output === "failed" || !command.output;
+  return {
+    id: command.id,
+    ...(ORDER_STATES[command.state] || ORDER_STATES.queued),
+    failed: command.state === "failed",
+    action: action.label,
+    target: `${action.to ? "to " : ""}${command.agentName}`,
+    agentName: command.agentName,
+    failedText: action.failed,
+    message: command.message || "",
+    output: plain ? "" : command.output,
+    meta: meta.join(" · "),
+  };
+}
+
+const matches = (member, query) =>
+  !query || [member.name, member.floor, member.task].some((text) => String(text).toLowerCase().includes(query));
+
+// Everything the page draws. filter is "all" or a state name; query is free text.
+export function buildView({ agents = [], floors = [], commands = [], now, filter = "all", query = "" }) {
+  const staff = agents.map((a) => staffMember(a, now));
+  const count = (state) => staff.filter((m) => m.state === state).length;
+  const q = query.trim().toLowerCase();
+
+  // Enrolled floors first, then any floor that still has staff listed.
+  const known = new Map(floors.map((f) => [f.id, f]));
+  for (const m of staff) if (!known.has(m.floor)) known.set(m.floor, { id: m.floor, lastReport: null, presence: "offline" });
+  const floorViews = [...known.values()]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((f) => {
+      const all = staff.filter((m) => m.floor === f.id).sort((a, b) => a.name.localeCompare(b.name));
+      const shown = all.filter((m) => (filter === "all" || m.state === filter) && matches(m, q));
+      const checkin = f.lastReport ? `checked in ${span(now - f.lastReport)} ago` : "has not checked in yet";
+      return {
+        id: f.id,
+        ...FLOOR_STATES[f.presence] || FLOOR_STATES.offline,
+        stats: `${all.length} on staff · ${checkin}`,
+        staff: shown,
+        empty: all.length === 0,
+        // A floor with staff stays visible only if some match; an empty floor shows only when nothing is filtered.
+        visible: shown.length > 0 || (all.length === 0 && filter === "all" && !q),
+      };
+    });
+
+  const recent = commands.filter((c) => now - c.createdAt < DAY_MS);
+  const failed = recent.filter((c) => c.state === "failed");
+  const capped = commands.length >= 50 && recent.length === commands.length;
+  const plus = (n) => (capped ? `${n}+` : String(n));
+  const names = (list) => (list.length ? list.slice(0, 2).map((m) => m.name).join(", ") + (list.length > 2 ? ` +${list.length - 2}` : "") : "nobody");
+
+  const tiles = [
+    { label: "Busy", value: String(count("Busy")), sub: `of ${staff.length} on staff`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
+    { label: "Available", value: String(count("Available")), sub: names(staff.filter((m) => m.state === "Available")), glyph: "ms-glyph--disc", mark: "", tone: "tone-ok" },
+    { label: "Out", value: String(count("Out")), sub: names(staff.filter((m) => m.out)), glyph: "ms-glyph--hollow", mark: "", tone: "tone-off" },
+    { label: "Not done 24h", value: plus(failed.length), sub: failed.length ? names(failed.map((c) => ({ name: c.agentName }))) : "nothing failed", glyph: "ms-glyph--x", mark: "×", tone: "tone-fail" },
+    { label: "Instructions 24h", value: plus(recent.length), sub: `${recent.filter((c) => c.state === "done").length} done`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
+  ];
+
+  const attention = [
+    ...failed.slice(0, 5).map((c) => ({ kind: "failed", order: workOrder(c, now) })),
+    ...staff.filter((m) => m.notCheckingIn).map((m) => ({ kind: "out", member: m })),
+  ];
+
+  const openFloors = floorViews.filter((f) => f.status === "Open").length;
+  const summary = floorViews.length
+    ? `${staff.length} on staff · ${floorViews.length} ${floorViews.length === 1 ? "floor" : "floors"}, ${openFloors} open`
+    : "No floors yet";
+
+  return {
+    summary,
+    tiles,
+    attention,
+    chips: [["all", `All ${staff.length}`], ["Busy", `Busy ${count("Busy")}`], ["Available", `Available ${count("Available")}`], ["Out", `Out ${count("Out")}`]]
+      .map(([id, label]) => ({ id, label, pressed: filter === id })),
+    floors: floorViews,
+    noFloors: floorViews.length === 0,
+    noMatches: floorViews.length > 0 && !floorViews.some((f) => f.visible),
+    orders: commands.slice(0, 12).map((c) => workOrder(c, now)),
+  };
+}

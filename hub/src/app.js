@@ -3,13 +3,19 @@
 //
 // Request flow:  /_health -> version info
 //                /api/*   -> routes below
-//                else     -> static files in public/
+//                else     -> the Staff page's static files in public/
 //
 // Floors may call only POST /api/report. Heartbeats, acks and results all
 // travel on that one POST; the response carries the commands still queued for
 // that machine. The machine id comes from the bearer token, never the body.
+//
+// People sign in at POST /api/login and carry a session cookie. The cookie is
+// SameSite=Strict and every POST from a person must be JSON, which a cross-site
+// form cannot send, so another site cannot act through a signed-in browser.
 
 import { createHttpApp, json, readJson, reply } from "../../shared/http.js";
+import { COOKIE, SESSION_MS } from "./auth.js";
+import { presence } from "./registry.js";
 
 export const APP = "wardroom-hub";
 
@@ -25,30 +31,69 @@ export const SECURITY_HEADERS = {
     "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
-export function createApp({ registry, auth, version = "dev", publicDir = null, clock = Date.now }) {
+const isJson = (request) => /^application\/json\b/i.test(request.headers.get("content-type") || "");
+
+function sessionCookie(request, value, maxAgeSec) {
+  const https = new URL(request.url).protocol === "https:" || request.headers.get("x-forwarded-proto") === "https";
+  return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${https ? "; Secure" : ""}`;
+}
+
+export function createApp({ registry, auth, site, version = "dev", publicDir = null, clock = Date.now }) {
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
+
+  // Wrap a handler so it only runs for a signed-in person.
+  const person = (handler) => async (request, info, url) => {
+    const who = auth.viewer(request, info);
+    if (!who) return forbidden();
+    if (request.method === "POST" && !isJson(request)) return json({ error: "json_required" }, { status: 415 });
+    return handler(who, request, url);
+  };
 
   const routes = {
     "GET /api/ping": () => json({ ok: true, at: new Date(clock()).toISOString(), app: APP }),
 
-    "GET /api/agents": (request, info) => {
-      if (!auth.viewerOk(request, info)) return forbidden();
-      return json(registry.agents(clock()));
+    // The company name, for the sign-in page. Nothing else is public.
+    "GET /api/site": () => json({ name: site?.name() ?? null }),
+
+    // Body: { username, password }.
+    "POST /api/login": async (request, info) => {
+      if (!isJson(request)) return json({ error: "json_required" }, { status: 415 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const out = await auth.login(read.body, info);
+      if (out.error) return json({ error: out.error }, { status: out.status });
+      return json({ ok: true, user: out.user }, { headers: { "set-cookie": sessionCookie(request, out.token, Math.floor(SESSION_MS / 1000)) } });
     },
 
-    "GET /api/commands": (request, info) => {
-      if (!auth.viewerOk(request, info)) return forbidden();
-      return json(registry.history(clock()));
+    "POST /api/logout": (request) => {
+      auth.logout(request);
+      return json({ ok: true }, { headers: { "set-cookie": sessionCookie(request, "", 0) } });
     },
+
+    "GET /api/me": person((who) => json(who)),
+
+    "GET /api/agents": person(() => json(registry.agents(clock()))),
+
+    // Enrolled floors, including ones with nobody on staff yet.
+    "GET /api/floors": person(() => {
+      const now = clock();
+      const floors = auth.floors().filter((f) => !f.revokedAt).map((f) => ({
+        id: f.id,
+        lastReport: f.lastReport,
+        presence: f.lastReport ? presence(f.lastReport, now) : "offline",
+      }));
+      return json({ floors, now });
+    }),
+
+    "GET /api/commands": person(() => json(registry.history(clock()))),
 
     // Body: { action, agentId?, message? }.
-    "POST /api/commands": async (request, info) => {
-      if (!auth.viewerOk(request, info)) return forbidden();
+    "POST /api/commands": person(async (who, request) => {
       const read = await readJson(request);
       if (read.error) return read.error;
       const { action, agentId, message } = read.body;
       return reply(registry.enqueue({ action, agentId, message, now: clock() }));
-    },
+    }),
 
     // Body: { agents?, acks?, results? }.
     "POST /api/report": async (request) => {
