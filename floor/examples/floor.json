@@ -1,8 +1,8 @@
 {
   "machine": "mellonbot",
-  "endpoint": "https://sweatshop.melltron.build/api/report",
+  "endpoint": "http://REPLACE-WITH-HUB-HOST:7420/api/report",
   "intervalSec": 15,
-  "tokenFile": "~/.config/sweatshop/token",
+  "tokenFile": "~/.config/wardroom/token",
   "agents": [
     {
       "name": "filekeeper-bot",

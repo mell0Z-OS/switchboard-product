@@ -11,7 +11,7 @@ import {
   loadState,
   snapshot,
   tick,
-} from "../reporter/reporter.mjs";
+} from "../floor.mjs";
 
 const TOKEN = "mellonbot-dev-token-000000000000";
 
@@ -48,15 +48,18 @@ test("config rejects a bad machine, a shell-string hook, and a weird unit", () =
     machine: "mellonbot",
     agents: [{ name: "filekeeper-bot", unit: "filekeeper-bot;rm" }],
   })), /unit/);
+  assert.throws(() => loadConfig(JSON.stringify({ machine: "mellonbot", agents: [{ name: "a" }] })), /endpoint is required/);
+  assert.throws(() => loadConfig(JSON.stringify({ machine: "mellonbot", endpoint: "file:///etc/passwd", agents: [{ name: "a" }] })), /http/);
   const cfg = loadConfig(JSON.stringify({
     machine: "mellonbot",
+    endpoint: "http://hub.example:7420/api/report",
     intervalSec: 1,
-    tokenFile: "~/.config/sweatshop/token",
+    tokenFile: "~/.config/wardroom/token",
     agents: [{ name: "filekeeper-bot" }],
   }), "/home/mellon");
   assert.equal(cfg.intervalSec, 5);
-  assert.equal(cfg.tokenFile, "/home/mellon/.config/sweatshop/token");
-  assert.equal(cfg.endpoint, "https://sweatshop.melltron.build/api/report");
+  assert.equal(cfg.tokenFile, "/home/mellon/.config/wardroom/token");
+  assert.equal(cfg.endpoint, "http://hub.example:7420/api/report");
 });
 
 test("stop and restart use systemctl or pm2 argv, never a shell", async () => {
@@ -108,6 +111,7 @@ test("direct messages go to stdin or messageUrl, not argv", async () => {
 test("snapshot reads systemctl and does not throw when it is missing", async () => {
   const cfg = loadConfig(JSON.stringify({
     machine: "mellonbot",
+    endpoint: "http://hub.example:7420/api/report",
     agents: [
       { name: "filekeeper-bot", unit: "filekeeper-bot", version: "0.6.0", playgroundUrl: "http://pi:3000/playground" },
       { name: "quiet", status: "running" },
@@ -122,7 +126,7 @@ test("snapshot reads systemctl and does not throw when it is missing", async () 
 });
 
 test("a crashed inflight command is finished, then a new one is acked and run once", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "sweatshop-"));
+  const dir = await mkdtemp(join(tmpdir(), "wardroom-"));
   const posts = [];
   let delivered = false;
   const server = createServer((req, res) => {

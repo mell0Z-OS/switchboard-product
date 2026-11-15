@@ -1,0 +1,11 @@
+{
+  "name": "wardroom",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.13" },
+  "workspaces": ["hub", "floor", "provider"],
+  "scripts": {
+    "test": "npm test --workspaces"
+  }
+}

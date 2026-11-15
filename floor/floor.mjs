@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Sweat Shop reporter. Runs next to local @grok/agent-sdk agents.
+// Wardroom floor service. Runs on each machine at a site and checks in to the
+// hub. Started from the Sweat Shop lab reporter; the wire protocol is the same.
 // No dependencies. One long-running process, one systemd user service.
 //
-// Every interval it POSTs https://sweatshop.melltron.build/api/report with the
+// Every interval it POSTs the hub's /api/report (config "endpoint") with the
 // machine bearer token. The response is the command queue for this machine.
-// Acks and results go back on the same path — Access bypasses only that path.
+// Acks and results go back on the same path; a floor calls nothing else.
 //
 // Commands are executed from local config (systemd, pm2, or an argv hook).
-// The Worker never chooses the shell command. Direct messages are stdin to a
+// The hub never chooses the shell command. Direct messages are stdin to a
 // hook, or a JSON POST to messageUrl. They are not interpolated into a shell.
 
 import { spawn } from "node:child_process";
@@ -15,7 +16,6 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const DEFAULT_ENDPOINT = "https://sweatshop.melltron.build/api/report";
 const UNIT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9@:._-]{0,63}$/;
 
 export function expandHome(p, home = process.env.HOME || "") {
@@ -23,6 +23,18 @@ export function expandHome(p, home = process.env.HOME || "") {
   if (p === "~") return home;
   if (p.startsWith("~/")) return home + p.slice(1);
   return p;
+}
+
+function cleanEndpoint(v) {
+  if (typeof v !== "string" || !v) throw new Error("endpoint is required: the hub's /api/report URL");
+  let u;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new Error("endpoint is not a URL");
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("endpoint must be http or https");
+  return u.toString();
 }
 
 function cleanHook(v, label) {
@@ -70,11 +82,11 @@ export function loadConfig(text, home = process.env.HOME || "") {
   });
   return {
     machine: raw.machine,
-    endpoint: typeof raw.endpoint === "string" && raw.endpoint ? raw.endpoint : DEFAULT_ENDPOINT,
+    endpoint: cleanEndpoint(raw.endpoint),
     intervalSec: Math.min(120, Math.max(5, interval)),
     token: typeof raw.token === "string" ? raw.token.trim() : null,
     tokenFile: raw.tokenFile ? expandHome(String(raw.tokenFile), home) : null,
-    stateFile: expandHome(raw.stateFile || "~/.local/state/sweatshop/state.json", home),
+    stateFile: expandHome(raw.stateFile || "~/.local/state/wardroom/floor.json", home),
     agents,
   };
 }
@@ -351,7 +363,7 @@ function parseArgs(argv) {
     else if (a === "--help" || a === "-h") out.help = true;
     else throw new Error(`unknown argument ${a}`);
   }
-  if (!out.config) out.config = expandHome("~/.config/sweatshop/reporter.json");
+  if (!out.config) out.config = expandHome("~/.config/wardroom/floor.json");
   return out;
 }
 
@@ -369,7 +381,7 @@ async function readToken(cfg) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log("usage: reporter.mjs --config reporter.json [--once | --print]");
+    console.log("usage: floor.mjs --config floor.json [--once | --print]");
     return;
   }
   const cfg = loadConfig(await readFile(args.config, "utf8"));

@@ -1,0 +1,13 @@
+{
+  "name": "@wardroom/hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.13" },
+  "bin": { "wardroom-hub": "bin/wardroom-hub.mjs" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning bin/wardroom-hub.mjs serve",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  }
+}

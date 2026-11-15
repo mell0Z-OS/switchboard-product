@@ -1,0 +1,12 @@
+{
+  "name": "@wardroom/floor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.13" },
+  "bin": { "wardroom-floor": "floor.mjs" },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

@@ -1,10 +1,10 @@
 [Unit]
-Description=Sweat Shop reporter
+Description=Wardroom floor service
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=__NODE__ %h/.local/lib/sweatshop/reporter.mjs --config %h/.config/sweatshop/reporter.json
+ExecStart=__NODE__ %h/.local/lib/wardroom/floor.mjs --config %h/.config/wardroom/floor.json
 Restart=on-failure
 RestartSec=5
 

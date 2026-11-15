@@ -1,0 +1,92 @@
+// SQLite storage for the hub. One file holds everything a tenant would call
+// their business: floors, staff, work orders. Built on node:sqlite, so the hub
+// has no dependencies beyond Node 22.
+//
+// Migrations are a list of SQL strings. The position in the list is the schema
+// version (PRAGMA user_version). Append only; never edit a shipped migration.
+
+import { DatabaseSync } from "node:sqlite";
+
+const MIGRATIONS = [
+  `
+  CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) STRICT;
+
+  -- One row per machine that may check in. The token itself is never stored.
+  CREATE TABLE floors (
+    id          TEXT PRIMARY KEY,
+    token_hash  TEXT NOT NULL UNIQUE,
+    created_at  INTEGER NOT NULL,
+    revoked_at  INTEGER,
+    last_report INTEGER
+  ) STRICT;
+
+  -- Latest snapshot of each agent, replaced per machine on every report.
+  CREATE TABLE agents (
+    id             TEXT PRIMARY KEY,
+    machine        TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    status         TEXT NOT NULL,
+    last_seen      INTEGER NOT NULL,
+    version        TEXT,
+    playground_url TEXT,
+    current_task   TEXT,
+    logs           TEXT NOT NULL DEFAULT '[]'
+  ) STRICT;
+  CREATE INDEX agents_machine ON agents (machine);
+
+  -- The command queue and its history. seq is insertion order.
+  CREATE TABLE commands (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          TEXT NOT NULL UNIQUE,
+    machine     TEXT NOT NULL,
+    agent_id    TEXT NOT NULL,
+    agent_name  TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    via         TEXT,
+    message     TEXT,
+    state       TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    acked_at    INTEGER,
+    finished_at INTEGER,
+    ok          INTEGER,
+    output      TEXT
+  ) STRICT;
+  CREATE INDEX commands_queue ON commands (machine, state, seq);
+  `,
+];
+
+export function openDb(path = ":memory:") {
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  migrate(db);
+  return db;
+}
+
+function migrate(db) {
+  const { user_version: have } = db.prepare("PRAGMA user_version").get();
+  if (have > MIGRATIONS.length) {
+    throw new Error(`database schema v${have} is newer than this hub (v${MIGRATIONS.length})`);
+  }
+  for (let v = have; v < MIGRATIONS.length; v++) {
+    tx(db, () => {
+      db.exec(MIGRATIONS[v]);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
+  }
+}
+
+// Run fn inside one write transaction. node:sqlite is synchronous, so fn is too.
+export function tx(db, fn) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const out = fn();
+    db.exec("COMMIT");
+    return out;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
