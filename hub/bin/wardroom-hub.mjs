@@ -21,7 +21,7 @@ import { openDb } from "../src/db.js";
 import { Registry } from "../src/registry.js";
 import { Auth } from "../src/auth.js";
 import { createApp } from "../src/app.js";
-import { serve } from "../src/server.js";
+import { serve } from "../../shared/server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));

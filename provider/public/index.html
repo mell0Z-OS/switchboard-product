@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mell0Z.wardroom</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="bar">
+    <span class="brand">mell0Z.wardroom</span>
+    <nav id="nav" aria-label="Sections">
+      <button type="button" data-view="tenants" aria-current="page">Tenants</button>
+      <button type="button" data-view="health">Site health</button>
+      <button type="button" data-view="releases">Releases</button>
+      <button type="button" data-view="records">Records</button>
+    </nav>
+    <span class="who" id="who"></span>
+  </header>
+
+  <main>
+    <p class="notice" id="notice" hidden></p>
+
+    <section id="view-tenants" data-view="tenants">
+      <h1>Tenants</h1>
+      <p class="empty">No tenants yet. Creating a tenant and its install code is built in phase 2.</p>
+    </section>
+
+    <section id="view-health" data-view="health" hidden>
+      <h1>Site health</h1>
+      <p class="empty">No hubs are checking in yet. Site health is built in phase 3.</p>
+    </section>
+
+    <section id="view-releases" data-view="releases" hidden>
+      <h1>Releases</h1>
+      <p class="empty">No releases published yet. The package repository is built in phase 4.</p>
+    </section>
+
+    <section id="view-records" data-view="records" hidden>
+      <h1>Records</h1>
+      <form id="note" class="note">
+        <label for="note-text">Add a note</label>
+        <div class="row">
+          <input id="note-text" name="text" maxlength="2000" autocomplete="off" placeholder="Something done outside the console" required>
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead>
+          <tbody id="records"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="records-empty" hidden>Nothing recorded yet.</p>
+      <button type="button" id="more" hidden>Older records</button>
+    </section>
+  </main>
+</body>
+</html>

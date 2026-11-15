@@ -1,0 +1,24 @@
+{
+  "name": "@wardroom/provider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "mell0z-wardroom": "bin/mell0z-wardroom.mjs"
+  },
+  "scripts": {
+    "start": "node bin/mell0z-wardroom.mjs serve",
+    "dev": "DEV_NO_AUTH=1 PGLITE_DIR=./data/pg node bin/mell0z-wardroom.mjs serve",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.16"
+  }
+}

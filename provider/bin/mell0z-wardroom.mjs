@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// mell0Z.wardroom backend command line.
+//
+//   mell0z-wardroom serve      apply pending migrations, then run the backend
+//   mell0z-wardroom migrate    apply pending migrations and exit
+//
+// Settings come from the environment:
+//   DATABASE_URL        postgres://… connection string            (production)
+//   PGLITE_DIR          folder for a PGlite database              (development; used when DATABASE_URL is unset)
+//   ACCESS_TEAM_DOMAIN  <team>.cloudflareaccess.com
+//   ACCESS_AUD          the Access application's audience tag
+//   OPERATOR_EMAILS     comma-separated emails allowed to sign in
+//   HOST                address to listen on                      (default 127.0.0.1)
+//   PORT                port                                      (default 7430)
+//   DEV_NO_AUTH         1 = loopback is signed in as dev@localhost (PGlite only)
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { migrate, openPg, openPglite } from "../src/db.js";
+import { createAuth } from "../src/auth.js";
+import { createApp } from "../src/app.js";
+import { append } from "../src/records.js";
+import { serve } from "../../shared/server.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pkg = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
+const env = process.env;
+
+async function open() {
+  if (env.DATABASE_URL) return openPg(env.DATABASE_URL);
+  if (env.PGLITE_DIR) return openPglite(env.PGLITE_DIR);
+  throw new Error("set DATABASE_URL (PostgreSQL) or PGLITE_DIR (development)");
+}
+
+function usage(code) {
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 16);
+  console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  process.exit(code);
+}
+
+async function main([cmd]) {
+  if (cmd !== "serve" && cmd !== "migrate") usage(cmd === "help" || cmd === "--help" ? 0 : 2);
+
+  const db = await open();
+  const applied = await migrate(db);
+  for (const name of applied) {
+    await append(db, { actor: "backend", actorKind: "backend", action: "schema.migrate", target: name });
+  }
+  if (cmd === "migrate") {
+    console.log(applied.length ? `applied: ${applied.join(", ")}` : "nothing to apply");
+    await db.close();
+    return;
+  }
+
+  const devNoAuth = env.DEV_NO_AUTH === "1";
+  if (devNoAuth && db.kind !== "pglite") {
+    throw new Error("DEV_NO_AUTH is only allowed with a PGlite development database");
+  }
+  const operators = (env.OPERATOR_EMAILS || "").split(",");
+  const auth = createAuth({ teamDomain: env.ACCESS_TEAM_DOMAIN, aud: env.ACCESS_AUD, operators, devNoAuth });
+  const app = createApp({ db, auth, version: pkg.version, publicDir: join(here, "../public") });
+  const host = env.HOST || "127.0.0.1";
+  const port = Number(env.PORT || 7430);
+  const server = await serve(app, { host, port });
+  await append(db, { actor: "backend", actorKind: "backend", action: "backend.start", detail: { version: pkg.version } });
+  console.log(JSON.stringify({ app: "mell0z-wardroom", version: pkg.version, listening: `${host}:${port}`, database: db.kind, devNoAuth }));
+
+  const stop = () => {
+    server.close(async () => {
+      await db.close();
+      process.exit(0);
+    });
+    server.closeIdleConnections();
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+}
+
+main(process.argv.slice(2)).catch((err) => {
+  console.error(String(err?.message || err));
+  process.exit(1);
+});

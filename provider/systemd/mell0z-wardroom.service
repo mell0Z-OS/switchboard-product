@@ -1,0 +1,21 @@
+[Unit]
+Description=mell0Z.wardroom backend
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wardroom
+Group=wardroom
+# DATABASE_URL, ACCESS_TEAM_DOMAIN, ACCESS_AUD, OPERATOR_EMAILS. Mode 600, owned by root.
+EnvironmentFile=/etc/mell0z-wardroom/env
+ExecStart=/usr/bin/node /opt/mell0z-wardroom/provider/bin/mell0z-wardroom.mjs serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
