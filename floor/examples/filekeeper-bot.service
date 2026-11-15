@@ -1,0 +1,28 @@
+# filekeeper-bot on the mellonbot Pi, as a user service.
+# Copy to ~/.config/systemd/user/filekeeper-bot.service and fix ExecStart
+# so it is the npx you actually have (`command -v npx`). Then:
+#
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now filekeeper-bot
+#   sudo loginctl enable-linger "$USER"
+#
+# The dev server prints a playground URL. Put the tailnet form of that URL
+# in reporter.json as playgroundUrl. Confirm host/port flags with
+# `npx @grok/agent-sdk@0.6.0 help dev --json` before exposing it past loopback.
+# messageUrl stays on 127.0.0.1 so the reporter is admitted by local dev auth.
+#
+# Single-agent layout serves the session API at /v1/session and the playground
+# at /playground. A multi-agent layout nests both under /<slug>/.
+
+[Unit]
+Description=filekeeper-bot (agent-sdk dev)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/filekeeper-bot
+ExecStart=/usr/bin/env npx --yes @grok/agent-sdk@0.6.0 dev
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

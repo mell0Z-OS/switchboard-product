@@ -1,0 +1,12 @@
+[Unit]
+Description=Sweat Shop reporter
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=__NODE__ %h/.local/lib/sweatshop/reporter.mjs --config %h/.config/sweatshop/reporter.json
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

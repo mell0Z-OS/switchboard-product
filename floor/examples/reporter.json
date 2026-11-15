@@ -1,0 +1,16 @@
+{
+  "machine": "mellonbot",
+  "endpoint": "https://sweatshop.melltron.build/api/report",
+  "intervalSec": 15,
+  "tokenFile": "~/.config/sweatshop/token",
+  "agents": [
+    {
+      "name": "filekeeper-bot",
+      "playgroundUrl": "http://REPLACE-WITH-TAILNET-HOST:3000/file-keeper/playground",
+      "messageUrl": "http://127.0.0.1:3000/file-keeper/v1/session",
+      "package": "~/filekeeper-bot/package.json",
+      "unit": "filekeeper-bot",
+      "journal": "filekeeper-bot"
+    }
+  ]
+}

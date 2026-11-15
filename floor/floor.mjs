@@ -1,0 +1,402 @@
+#!/usr/bin/env node
+// Sweat Shop reporter. Runs next to local @grok/agent-sdk agents.
+// No dependencies. One long-running process, one systemd user service.
+//
+// Every interval it POSTs https://sweatshop.melltron.build/api/report with the
+// machine bearer token. The response is the command queue for this machine.
+// Acks and results go back on the same path — Access bypasses only that path.
+//
+// Commands are executed from local config (systemd, pm2, or an argv hook).
+// The Worker never chooses the shell command. Direct messages are stdin to a
+// hook, or a JSON POST to messageUrl. They are not interpolated into a shell.
+
+import { spawn } from "node:child_process";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const DEFAULT_ENDPOINT = "https://sweatshop.melltron.build/api/report";
+const UNIT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9@:._-]{0,63}$/;
+
+export function expandHome(p, home = process.env.HOME || "") {
+  if (!p) return p;
+  if (p === "~") return home;
+  if (p.startsWith("~/")) return home + p.slice(1);
+  return p;
+}
+
+function cleanHook(v, label) {
+  if (v == null) return null;
+  if (!Array.isArray(v) || !v.length || v.some((x) => typeof x !== "string" || !x)) {
+    throw new Error(`${label} must be an argv array of strings`);
+  }
+  return v.slice();
+}
+
+export function loadConfig(text, home = process.env.HOME || "") {
+  const raw = JSON.parse(text);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("config must be an object");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(raw.machine || "")) throw new Error("machine id missing or invalid");
+  if (!Array.isArray(raw.agents) || !raw.agents.length) throw new Error("config needs at least one agent");
+  const interval = raw.intervalSec == null ? 15 : Number(raw.intervalSec);
+  if (!Number.isFinite(interval)) throw new Error("intervalSec must be a number");
+  const agents = raw.agents.map((a, i) => {
+    if (!a || typeof a !== "object" || typeof a.name !== "string" || !a.name.trim()) {
+      throw new Error(`agents[${i}].name is required`);
+    }
+    const unit = a.unit == null ? null : String(a.unit);
+    const pm2 = a.pm2 == null ? null : String(a.pm2);
+    const journal = a.journal == null ? null : String(a.journal);
+    if (unit && !UNIT_NAME.test(unit)) throw new Error(`agents[${i}].unit has unexpected characters`);
+    if (pm2 && !UNIT_NAME.test(pm2)) throw new Error(`agents[${i}].pm2 has unexpected characters`);
+    if (journal && !UNIT_NAME.test(journal)) throw new Error(`agents[${i}].journal has unexpected characters`);
+    return {
+      name: a.name.trim(),
+      playgroundUrl: typeof a.playgroundUrl === "string" ? a.playgroundUrl : null,
+      messageUrl: typeof a.messageUrl === "string" ? a.messageUrl : null,
+      version: typeof a.version === "string" ? a.version : null,
+      package: a.package ? expandHome(String(a.package), home) : null,
+      unit,
+      pm2,
+      journal,
+      logFile: a.logFile ? expandHome(String(a.logFile), home) : null,
+      status: typeof a.status === "string" ? a.status : null,
+      hooks: {
+        stop: cleanHook(a.hooks?.stop, `agents[${i}].hooks.stop`),
+        restart: cleanHook(a.hooks?.restart, `agents[${i}].hooks.restart`),
+        direct: cleanHook(a.hooks?.direct, `agents[${i}].hooks.direct`),
+      },
+    };
+  });
+  return {
+    machine: raw.machine,
+    endpoint: typeof raw.endpoint === "string" && raw.endpoint ? raw.endpoint : DEFAULT_ENDPOINT,
+    intervalSec: Math.min(120, Math.max(5, interval)),
+    token: typeof raw.token === "string" ? raw.token.trim() : null,
+    tokenFile: raw.tokenFile ? expandHome(String(raw.tokenFile), home) : null,
+    stateFile: expandHome(raw.stateFile || "~/.local/state/sweatshop/state.json", home),
+    agents,
+  };
+}
+
+export function runCaptured(argv, { input = "", timeoutMs = 20_000, maxBytes = 4000, spawnImpl = spawn } = {}) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (row) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(row);
+    };
+    let child;
+    try {
+      child = spawnImpl(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
+    } catch (err) {
+      finish({ ok: false, output: String(err?.message || err) });
+      return;
+    }
+    let out = "";
+    let timed = false;
+    const take = (buf) => {
+      if (out.length >= maxBytes) return;
+      out += buf.toString();
+      if (out.length > maxBytes) out = out.slice(0, maxBytes);
+    };
+    const timer = setTimeout(() => {
+      timed = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    child.stdout?.on("data", take);
+    child.stderr?.on("data", take);
+    child.on("error", (err) => {
+      const missing = err?.code === "ENOENT";
+      finish({ ok: false, output: missing ? `command not found: ${argv[0]}` : String(err.message || err) });
+    });
+    child.on("close", (code) => {
+      const output = out.trim().slice(0, maxBytes);
+      if (timed) finish({ ok: false, output: output || "timed out" });
+      else finish({ ok: code === 0, output: output || (code === 0 ? "ok" : `exit ${code}`) });
+    });
+    if (input) child.stdin?.write(input);
+    child.stdin?.end();
+  });
+}
+
+async function postMessage(url, message, fetchImpl) {
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message }),
+    signal: AbortSignal.timeout(25_000),
+  });
+  const text = await res.text();
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  if (!res.ok || body?.ok === false) {
+    const detail = body?.message || body?.error || text || `HTTP ${res.status}`;
+    return { ok: false, output: String(detail).slice(0, 2000) };
+  }
+  return { ok: true, output: body?.sessionId ? `session ${body.sessionId}` : "accepted" };
+}
+
+export async function executeCommand(cmd, agent, deps = {}) {
+  const action = cmd.action === "broadcast" ? "direct" : cmd.action;
+  const spawnImpl = deps.spawnImpl || spawn;
+  const fetchImpl = deps.fetchImpl || fetch;
+  if (action === "direct") {
+    if (agent.hooks?.direct) return runCaptured(agent.hooks.direct, { input: cmd.message || "", timeoutMs: 25_000, spawnImpl });
+    if (agent.messageUrl) return postMessage(agent.messageUrl, cmd.message || "", fetchImpl);
+    return { ok: false, output: "no direct hook or messageUrl" };
+  }
+  if (action === "stop" || action === "restart") {
+    const hook = agent.hooks?.[action];
+    if (hook) return runCaptured(hook, { timeoutMs: 25_000, spawnImpl });
+    if (agent.unit) return runCaptured(["systemctl", "--user", action, agent.unit], { timeoutMs: 25_000, spawnImpl });
+    if (agent.pm2) {
+      const verb = action === "restart" ? "restart" : "stop";
+      return runCaptured(["pm2", verb, agent.pm2], { timeoutMs: 25_000, spawnImpl });
+    }
+    return { ok: false, output: `no ${action} hook` };
+  }
+  return { ok: false, output: `unknown action ${cmd.action}` };
+}
+
+async function reportedStatus(agent, deps) {
+  const spawnImpl = deps.spawnImpl || spawn;
+  try {
+    if (agent.unit) {
+      const r = await runCaptured(["systemctl", "--user", "is-active", agent.unit], { timeoutMs: 5_000, spawnImpl });
+      const s = r.output.split("\n").pop()?.trim();
+      if (s === "active") return "running";
+      if (s === "inactive" || s === "failed" || s === "deactivating") return "stopped";
+      return "unknown";
+    }
+    if (agent.pm2) {
+      const r = await runCaptured(["pm2", "jlist"], { timeoutMs: 8_000, maxBytes: 200_000, spawnImpl });
+      if (!r.ok) return "unknown";
+      const list = JSON.parse(r.output);
+      const row = Array.isArray(list) ? list.find((p) => p?.name === agent.pm2) : null;
+      const st = row?.pm2_env?.status;
+      if (st === "online") return "running";
+      if (st === "stopped" || st === "stopping" || st === "errored") return "stopped";
+      return "unknown";
+    }
+  } catch {
+    return "unknown";
+  }
+  if (agent.status === "running" || agent.status === "stopped") return agent.status;
+  return "unknown";
+}
+
+async function recentLogs(agent, deps) {
+  const spawnImpl = deps.spawnImpl || spawn;
+  try {
+    if (agent.logFile) {
+      const text = await readFile(agent.logFile, "utf8");
+      return text.split(/\r?\n/).map((l) => l.slice(0, 240)).filter(Boolean).slice(-30);
+    }
+    if (agent.journal && UNIT_NAME.test(agent.journal)) {
+      const r = await runCaptured(
+        ["journalctl", "--user", "-u", agent.journal, "-n", "30", "-o", "cat", "--no-pager"],
+        { timeoutMs: 5_000, maxBytes: 12_000, spawnImpl },
+      );
+      if (!r.output) return [];
+      return r.output.split("\n").map((l) => l.slice(0, 240)).filter(Boolean).slice(-30);
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
+
+async function readVersion(agent) {
+  if (agent.version) return agent.version.slice(0, 40);
+  if (!agent.package) return null;
+  try {
+    const pkg = JSON.parse(await readFile(agent.package, "utf8"));
+    return typeof pkg.version === "string" ? pkg.version.slice(0, 40) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function snapshot(cfg, deps = {}) {
+  const agents = [];
+  for (const agent of cfg.agents) {
+    agents.push({
+      name: agent.name,
+      status: await reportedStatus(agent, deps),
+      version: await readVersion(agent),
+      playgroundUrl: agent.playgroundUrl,
+      logs: await recentLogs(agent, deps),
+    });
+  }
+  return agents;
+}
+
+export function findAgent(cfg, cmd) {
+  return cfg.agents.find((a) => a.name === cmd.agent) || null;
+}
+
+export async function postReport(endpoint, token, body, fetchImpl = fetch) {
+  const res = await fetchImpl(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await res.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = {};
+  }
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function saveState(cfg, state) {
+  const file = cfg.stateFile;
+  await mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  await writeFile(tmp, JSON.stringify({ inflight: state.inflight, results: state.results }), { mode: 0o600 });
+  await rename(tmp, file);
+}
+
+export async function loadState(file) {
+  try {
+    const raw = JSON.parse(await readFile(file, "utf8"));
+    const state = {
+      inflight: raw?.inflight && typeof raw.inflight === "object" ? raw.inflight : {},
+      results: raw?.results && typeof raw.results === "object" ? raw.results : {},
+    };
+    for (const inf of Object.values(state.inflight)) delete inf.running;
+    return state;
+  } catch (err) {
+    if (err?.code !== "ENOENT") console.error(`state file unreadable, starting fresh: ${err.message}`);
+    return { inflight: {}, results: {} };
+  }
+}
+
+async function handle(cfg, token, state, cmd, deps, alreadyAcked) {
+  if (state.results[cmd.id]) return;
+  state.inflight[cmd.id] = { command: cmd, running: true };
+  await saveState(cfg, state);
+  if (!alreadyAcked) {
+    try {
+      await postReport(cfg.endpoint, token, { acks: [cmd.id] }, deps.fetchImpl || fetch);
+    } catch (err) {
+      delete state.inflight[cmd.id];
+      await saveState(cfg, state);
+      console.error(`ack failed for ${cmd.id}: ${err.message}`);
+      return;
+    }
+  }
+  const agent = findAgent(cfg, cmd);
+  console.log(`${cmd.action} ${cmd.agent || cmd.agentId} (${cmd.id})`);
+  const result = agent
+    ? await executeCommand(cmd, agent, deps)
+    : { ok: false, output: `agent ${cmd.agent || cmd.agentId} is not in this reporter config` };
+  const row = { id: cmd.id, ok: result.ok === true, output: String(result.output || "").slice(0, 2000) };
+  delete state.inflight[cmd.id];
+  state.results[cmd.id] = row;
+  await saveState(cfg, state);
+  try {
+    await postReport(cfg.endpoint, token, { results: [row] }, deps.fetchImpl || fetch);
+    delete state.results[cmd.id];
+    await saveState(cfg, state);
+  } catch (err) {
+    console.error(`result post failed for ${cmd.id}: ${err.message}`);
+  }
+}
+
+export async function tick(cfg, token, state, deps = {}) {
+  const fetchImpl = deps.fetchImpl || fetch;
+  for (const inf of Object.values({ ...state.inflight })) {
+    if (!inf.running && inf.command) await handle(cfg, token, state, inf.command, deps, true);
+  }
+  const sent = Object.keys(state.results);
+  const data = await postReport(cfg.endpoint, token, {
+    agents: await snapshot(cfg, deps),
+    results: Object.values(state.results),
+  }, fetchImpl);
+  for (const id of sent) delete state.results[id];
+  await saveState(cfg, state);
+  const commands = Array.isArray(data.commands) ? data.commands : [];
+  for (const cmd of commands) {
+    if (!cmd || typeof cmd.id !== "string") continue;
+    if (state.results[cmd.id] || state.inflight[cmd.id]?.running) continue;
+    await handle(cfg, token, state, cmd, deps, false);
+  }
+  await saveState(cfg, state);
+  return data;
+}
+
+function parseArgs(argv) {
+  const out = { config: null, print: false, once: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--print") out.print = true;
+    else if (a === "--once") out.once = true;
+    else if (a === "--config") out.config = argv[++i];
+    else if (a === "--help" || a === "-h") out.help = true;
+    else throw new Error(`unknown argument ${a}`);
+  }
+  if (!out.config) out.config = expandHome("~/.config/sweatshop/reporter.json");
+  return out;
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function readToken(cfg) {
+  let token = cfg.token || "";
+  if (!token && cfg.tokenFile) token = (await readFile(cfg.tokenFile, "utf8")).trim();
+  if (token.length < 24) throw new Error("bearer token missing or shorter than 24 characters (token or tokenFile)");
+  return token;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    console.log("usage: reporter.mjs --config reporter.json [--once | --print]");
+    return;
+  }
+  const cfg = loadConfig(await readFile(args.config, "utf8"));
+  if (args.print) {
+    console.log(JSON.stringify({ machine: cfg.machine, agents: await snapshot(cfg) }, null, 2));
+    return;
+  }
+  const token = await readToken(cfg);
+  const state = await loadState(cfg.stateFile);
+  let stop = false;
+  const halt = () => { stop = true; };
+  process.on("SIGINT", halt);
+  process.on("SIGTERM", halt);
+  do {
+    try {
+      await tick(cfg, token, state);
+    } catch (err) {
+      console.error(`report failed: ${err.message}`);
+    }
+    if (args.once || stop) break;
+    await sleep(cfg.intervalSec * 1000);
+  } while (!stop);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err.message || err);
+    process.exit(1);
+  });
+}
