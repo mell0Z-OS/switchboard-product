@@ -23,8 +23,74 @@
     <p class="notice" id="notice" hidden></p>
 
     <section id="view-tenants" data-view="tenants">
-      <h1>Tenants</h1>
-      <p class="empty">No tenants yet. Creating a tenant and its install code is built in phase 2.</p>
+      <div id="tenant-list">
+        <div class="head">
+          <h1>Tenants</h1>
+          <button type="button" id="tenant-new">New tenant</button>
+        </div>
+
+        <form id="tenant-form" class="panel" hidden>
+          <h2>New tenant</h2>
+          <div class="fields">
+            <label>Company name <input name="name" maxlength="80" required autocomplete="off"></label>
+            <label>Accent colour <input name="accent" type="color" value="#2847c9"></label>
+            <label>Contact name <input name="contactName" maxlength="80" required autocomplete="off"></label>
+            <label>Contact email <input name="contactEmail" type="email" maxlength="200" required autocomplete="off"></label>
+            <label class="wide">Logo, optional <span class="hint">PNG, JPEG or WebP, under 28 KB</span> <input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          </div>
+          <p class="notice" id="tenant-error" role="alert" hidden></p>
+          <div class="row">
+            <button type="submit">Create tenant</button>
+            <button type="button" id="tenant-cancel">Cancel</button>
+          </div>
+        </form>
+
+        <div class="scroll">
+          <table id="tenants-table" hidden>
+            <thead><tr><th>Company</th><th>Status</th><th>Hubs</th><th>Contact</th><th>Created</th></tr></thead>
+            <tbody id="tenants"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="tenants-empty" hidden>No tenants yet. Create the first one with New tenant.</p>
+      </div>
+
+      <div id="tenant-detail" hidden>
+        <button type="button" id="tenant-back">All tenants</button>
+        <h1 id="detail-name"></h1>
+        <p class="empty" id="detail-meta"></p>
+
+        <div class="panel" id="install" hidden>
+          <h2>Install code</h2>
+          <p>This code is shown once. Send it and the command to the customer, or run them together on a call.</p>
+          <p class="code" id="install-code"></p>
+          <pre id="install-command"></pre>
+          <p class="empty" id="install-expires"></p>
+          <div class="row">
+            <button type="button" id="copy-code">Copy code</button>
+            <button type="button" id="copy-command">Copy command</button>
+          </div>
+        </div>
+
+        <h2>Hubs</h2>
+        <div class="scroll">
+          <table id="hubs-table" hidden>
+            <thead><tr><th>Hub</th><th>Enrolled</th><th>Version</th><th>State</th><th></th></tr></thead>
+            <tbody id="hubs"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="hubs-empty" hidden>No hub has enrolled yet.</p>
+
+        <div class="head">
+          <h2>Install codes</h2>
+          <button type="button" id="code-new">New install code</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Issued</th><th>By</th><th>Expires</th><th>State</th></tr></thead>
+            <tbody id="codes"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <section id="view-health" data-view="health" hidden>

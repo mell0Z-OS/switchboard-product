@@ -1,0 +1,82 @@
+// The provider link: the hub's one connection that leaves the site. It is
+// outbound only. This file holds enrolment; check-ins and updates join it in
+// the packaging phase.
+//
+// Enrolment swaps a one-time install code for this hub's own credential. The
+// credential is kept in the hub database, which only the hub's user can read.
+
+const KEYS = {
+  url: "provider_url",
+  hubId: "provider_hub_id",
+  credential: "provider_credential",
+  tenantId: "tenant_id",
+  accent: "tenant_accent",
+  logo: "tenant_logo",
+  siteName: "site_name",
+};
+
+export class ProviderLink {
+  constructor(db, { fetchImpl = fetch } = {}) {
+    this.fetch = fetchImpl;
+    this.q = {
+      get: db.prepare("SELECT value FROM meta WHERE key = ?"),
+      put: db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
+    };
+  }
+
+  #get(key) {
+    return this.q.get.get(key)?.value ?? null;
+  }
+
+  // { enrolled, url, hubId, tenantId } — never the credential.
+  status() {
+    return { enrolled: Boolean(this.#get(KEYS.credential)), url: this.#get(KEYS.url), hubId: this.#get(KEYS.hubId), tenantId: this.#get(KEYS.tenantId) };
+  }
+
+  async enrol({ backend, code, hubVersion }) {
+    let base;
+    try {
+      base = new URL(backend);
+    } catch {
+      throw new Error("backend is not a URL");
+    }
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
+    if (base.protocol !== "https:" && !(base.protocol === "http:" && local)) throw new Error("backend must be an https:// address");
+    if (this.status().enrolled) throw new Error("this hub is already enrolled; a hub enrols once");
+
+    let res;
+    try {
+      res = await this.fetch(new URL("/api/hub/enrol", base), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, hubVersion }),
+      });
+    } catch (err) {
+      throw new Error(`could not reach the backend: ${err.cause?.code || err.message}`);
+    }
+    if (res.status === 401) throw new Error("that install code is wrong, already used, or expired");
+    if (res.status === 429) throw new Error("too many wrong codes from this address; wait ten minutes");
+    if (!res.ok) throw new Error(`the backend answered ${res.status}`);
+    const out = await res.json();
+    if (typeof out.credential !== "string" || !out.hubId || !out.tenant?.id) throw new Error("the backend's answer was not understood");
+
+    this.q.put.run(KEYS.url, base.origin);
+    this.q.put.run(KEYS.hubId, out.hubId);
+    this.q.put.run(KEYS.credential, out.credential);
+    this.q.put.run(KEYS.tenantId, out.tenant.id);
+    if (out.tenant.accent) this.q.put.run(KEYS.accent, out.tenant.accent);
+    if (out.tenant.logo) this.q.put.run(KEYS.logo, out.tenant.logo);
+    // The provider's name for the company is the starting point; the owner can change it.
+    if (out.tenant.name && !this.#get(KEYS.siteName)) this.q.put.run(KEYS.siteName, out.tenant.name);
+    return { hubId: out.hubId, tenant: { id: out.tenant.id, name: out.tenant.name } };
+  }
+
+  // True while the backend still accepts this hub's credential.
+  async verify() {
+    const { url } = this.status();
+    const credential = this.#get(KEYS.credential);
+    if (!url || !credential) return false;
+    const res = await this.fetch(new URL("/api/hub/me", url), { headers: { authorization: `Bearer ${credential}` } });
+    return res.ok;
+  }
+}

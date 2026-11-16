@@ -19,7 +19,8 @@ It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is
 | 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the Wardroom design system. Seeing the three real floors on it waits on the step above. |
 | 1 | 3. Discovery | Not started. Until then staff have no title, department or assignments, and there is no equipment list. |
 | 2 | 1. Foundations | Built and tested on PGlite. Not yet run on PostgreSQL or on a rented server. |
-| 2 | 2. Tenants and enrolment | Not started. |
+| 2 | 2. Tenants and enrolment | Built: new-tenant form, one-time install codes, the code-for-credential exchange, revoke, and `wardroom-hub enrol` on the hub. The one-command install waits on packaging (plan 1 phase 6) and the repository (plan 2 phase 4); until then the install command is the enrol step alone. |
+| 2 | 3. Site health | Not started. A tenant shows as Enrolled, not Live, until hubs check in. |
 
 ## Run it
 
@@ -67,6 +68,14 @@ The machine then stops appearing on sweatshop.melltron.build, because a reporter
 cd provider
 npm run dev        # PGlite database in ./data/pg, signed in as dev@localhost, http://127.0.0.1:7430
 ```
+
+Creating a tenant in the console gives an install code, shown once, and a command. On the machine that will be the hub:
+
+```sh
+wardroom-hub enrol --backend https://<backend> --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
+```
+
+The hub swaps the code for its own credential and the code is spent. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Revoking a hub in the console stops that one credential. Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
 
 Production settings are in `provider/env.example`. The console sits behind Cloudflare Access; the backend verifies the Access token itself and then checks the email against `OPERATOR_EMAILS`. Every action is written to `records`, which the database keeps append-only.
 

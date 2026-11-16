@@ -14,6 +14,8 @@
 //   wardroom-hub floor list                    floors and when each last checked in
 //
 //   wardroom-hub site name "Company Name"      the name shown on the Staff page
+//   wardroom-hub enrol --backend <url> --code <install code>
+//                                              join the provider with a one-time code
 //
 // Passwords are typed at a prompt, or read from standard input when it is piped.
 //
@@ -30,6 +32,7 @@ import { openDb } from "../src/db.js";
 import { Registry } from "../src/registry.js";
 import { Auth } from "../src/auth.js";
 import { Site } from "../src/site.js";
+import { ProviderLink } from "../src/provider.js";
 import { createApp } from "../src/app.js";
 import { serve } from "../../shared/server.js";
 
@@ -45,7 +48,7 @@ function open() {
 const when = (ms) => (ms ? new Date(ms).toISOString() : "never");
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 25);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 27);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -183,6 +186,16 @@ async function main(argv) {
       return;
     }
     usage(2);
+  }
+
+  if (cmd === "enrol") {
+    const args = [sub, ...rest];
+    const backend = flag(args, "--backend");
+    const code = flag(args, "--code");
+    if (!backend || !code) throw new Error("usage: wardroom-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX");
+    const out = await new ProviderLink(open()).enrol({ backend, code, hubVersion: pkg.version });
+    console.log(`Enrolled as ${out.hubId} for ${out.tenant.name}. The install code is now spent.`);
+    return;
   }
 
   if (cmd === "site" && sub === "name" && rest[0]) {

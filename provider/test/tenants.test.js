@@ -1,0 +1,222 @@
+// Tenants and enrolment, including a real hub enrolling against the backend
+// over a socket.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { migrate, openPglite } from "../src/db.js";
+import { list } from "../src/records.js";
+import { createTenants, newCode, normaliseCode } from "../src/tenants.js";
+import { createApp } from "../src/app.js";
+import { serve } from "../../shared/server.js";
+import { openDb } from "../../hub/src/db.js";
+import { ProviderLink } from "../../hub/src/provider.js";
+import { Site } from "../../hub/src/site.js";
+
+const OPERATOR = "owner@example.com";
+const LAN = { remoteAddress: "203.0.113.9" };
+const JSON_TYPE = { "content-type": "application/json" };
+const ACME = { name: "Acme Plumbing", accent: "#0F6E6A", contactName: "Pat Doe", contactEmail: "Pat@Acme.example" };
+
+let db;
+before(async () => {
+  db = await openPglite();
+  await migrate(db);
+});
+after(() => db.close());
+
+// Operator auth is covered in provider.test.js; here every caller with the
+// header is the operator, and everyone else is nobody.
+const auth = { operator: async (request) => (request.headers.get("x-test-operator") ? { email: OPERATOR } : null) };
+const OP = { "x-test-operator": "1", ...JSON_TYPE };
+
+function backend(opts = {}) {
+  const time = { now: Date.now() };
+  const tenants = createTenants({ db, publicUrl: "https://wardroom.example.com", ...opts });
+  const app = createApp({ db, auth, tenants, version: "test", clock: () => time.now });
+  const call = (path, init, info = LAN) => app.fetch(new Request(`https://console.example${path}`, init), info);
+  const post = (path, body, headers = OP, info = LAN) => call(path, { method: "POST", headers, body: JSON.stringify(body) }, info);
+  return { app, call, post, time };
+}
+
+const actions = async (n) => (await list(db, { limit: n })).records.map((r) => r.action);
+
+test("install codes are typeable and forgiving about how they are typed", () => {
+  const code = newCode();
+  assert.match(code, /^([2-9A-HJKMNP-Z]{5}-){4}[2-9A-HJKMNP-Z]{5}$/);
+  assert.equal(normaliseCode(code.toLowerCase().replaceAll("-", " ")), code);
+  assert.equal(normaliseCode(` ${code} `), code);
+  for (const bad of ["", "ABCDE", code + "2", code.replace(/.$/, "0"), null, 42]) assert.equal(normaliseCode(bad), null);
+  assert.notEqual(newCode(), code);
+});
+
+test("only an operator can create or read tenants", async () => {
+  const { call, post } = backend();
+  assert.equal((await post("/api/tenants", ACME, JSON_TYPE)).status, 403);
+  assert.equal((await call("/api/tenants")).status, 403);
+  assert.equal((await call("/api/tenant?id=x")).status, 403);
+  assert.equal((await post("/api/tenant/code", { tenantId: "x" }, JSON_TYPE)).status, 403);
+  assert.equal((await post("/api/hubs/revoke", { hubId: "x" }, JSON_TYPE)).status, 403);
+});
+
+test("a new tenant needs a name, a real accent colour and a contact", async () => {
+  const { post } = backend();
+  const cases = [
+    [{ ...ACME, name: "  " }, "name_required"],
+    [{ ...ACME, accent: "teal" }, "accent_invalid"],
+    [{ ...ACME, accent: "#12345" }, "accent_invalid"],
+    [{ ...ACME, contactName: "" }, "contact_name_required"],
+    [{ ...ACME, contactEmail: "pat" }, "contact_email_invalid"],
+    [{ ...ACME, logo: "data:image/svg+xml;base64,PHN2Zz4=" }, "logo_invalid"],
+    [{ ...ACME, logo: "https://example.com/logo.png" }, "logo_invalid"],
+  ];
+  for (const [body, error] of cases) {
+    const res = await post("/api/tenants", body);
+    assert.equal(res.status, 400, error);
+    assert.equal((await res.json()).error, error);
+  }
+});
+
+test("creating a tenant gives a one-time code and an install command, and records both", async () => {
+  const { call, post } = backend();
+  const res = await post("/api/tenants", { ...ACME, logo: "data:image/png;base64,iVBORw0KGgo=" });
+  assert.equal(res.status, 200);
+  const { tenant, install } = await res.json();
+  assert.match(tenant.id, /^ten_[0-9a-f]{16}$/);
+  assert.deepEqual([tenant.name, tenant.accent, tenant.contactEmail, tenant.support, tenant.createdBy], ["Acme Plumbing", "#0f6e6a", "pat@acme.example", "off", OPERATOR]);
+  assert.equal(install.command, `wardroom-hub enrol --backend https://wardroom.example.com --code ${install.code}`);
+  const days = (Date.parse(install.expiresAt) - Date.now()) / 86_400_000;
+  assert.ok(days > 6.9 && days < 7.1, `expires in ${days} days`);
+  assert.deepEqual(await actions(2), ["install_code.issue", "tenant.create"]);
+
+  // The code is stored hashed and never comes back out.
+  const stored = (await db.query("SELECT code_hash FROM install_codes WHERE tenant_id = $1", [tenant.id])).rows[0].code_hash;
+  assert.match(stored, /^[0-9a-f]{64}$/);
+  const detail = await (await call(`/api/tenant?id=${tenant.id}`, { headers: OP })).json();
+  assert.ok(!JSON.stringify(detail).includes(install.code));
+  assert.equal(detail.codes[0].state, "Waiting");
+  assert.equal(detail.tenant.logo, "data:image/png;base64,iVBORw0KGgo=");
+
+  const listed = (await (await call("/api/tenants", { headers: OP })).json()).tenants.find((t) => t.id === tenant.id);
+  assert.deepEqual([listed.status, listed.hubs, listed.openCodes], ["Waiting for install", 0, 1]);
+  assert.equal((await call("/api/tenant?id=ten_missing", { headers: OP })).status, 404);
+});
+
+test("a hub swaps the code for a credential once; the code is then spent", async () => {
+  const { call, post } = backend();
+  const { tenant, install } = await (await post("/api/tenants", ACME)).json();
+
+  const enrolled = await post("/api/hub/enrol", { code: install.code.toLowerCase(), hubVersion: "0.1.0" }, JSON_TYPE);
+  assert.equal(enrolled.status, 200);
+  const out = await enrolled.json();
+  assert.match(out.hubId, /^hub_[0-9a-f]{16}$/);
+  assert.match(out.credential, /^[\w-]{43}$/);
+  assert.deepEqual(out.tenant, { id: tenant.id, name: "Acme Plumbing", accent: "#0f6e6a", logo: null });
+  const record = (await list(db, { limit: 1 })).records[0];
+  assert.deepEqual([record.action, record.actor, record.actorKind, record.target], ["hub.enrol", out.hubId, "hub", tenant.id]);
+
+  const again = await post("/api/hub/enrol", { code: install.code }, JSON_TYPE);
+  assert.equal(again.status, 401);
+  assert.deepEqual(await again.json(), { error: "bad_code" });
+
+  const me = await call("/api/hub/me", { headers: { authorization: `Bearer ${out.credential}` } });
+  assert.deepEqual(await me.json(), { hubId: out.hubId, tenantId: tenant.id });
+  assert.equal((await call("/api/hub/me", { headers: { authorization: `Bearer ${out.credential}x` } })).status, 401);
+  assert.equal((await call("/api/hub/me")).status, 401);
+  // A hub credential is not an operator.
+  assert.equal((await call("/api/tenants", { headers: { authorization: `Bearer ${out.credential}` } })).status, 403);
+
+  const detail = await (await call(`/api/tenant?id=${tenant.id}`, { headers: OP })).json();
+  assert.equal(detail.codes[0].state, "Used");
+  assert.deepEqual([detail.hubs[0].id, detail.hubs[0].version, detail.hubs[0].revokedAt], [out.hubId, "0.1.0", null]);
+  assert.ok(!JSON.stringify(detail).includes(out.credential));
+  const listed = (await (await call("/api/tenants", { headers: OP })).json()).tenants.find((t) => t.id === tenant.id);
+  assert.equal(listed.status, "Enrolled");
+});
+
+test("two hubs racing with one code: exactly one wins", async () => {
+  const { post } = backend();
+  const { install } = await (await post("/api/tenants", ACME)).json();
+  const tries = await Promise.all(Array.from({ length: 6 }, () => post("/api/hub/enrol", { code: install.code }, JSON_TYPE)));
+  assert.deepEqual(tries.map((r) => r.status).sort(), [200, 401, 401, 401, 401, 401]);
+});
+
+test("an expired code is refused, and a reissued code replaces the old one", async () => {
+  const { call, post } = backend();
+  const { tenant, install } = await (await post("/api/tenants", ACME)).json();
+  const fresh = (await (await post("/api/tenant/code", { tenantId: tenant.id })).json()).install;
+  assert.notEqual(fresh.code, install.code);
+  assert.equal((await post("/api/hub/enrol", { code: install.code }, JSON_TYPE)).status, 401);
+  const detail = await (await call(`/api/tenant?id=${tenant.id}`, { headers: OP })).json();
+  assert.deepEqual(detail.codes.map((c) => c.state).sort(), ["Expired", "Waiting"]);
+  assert.equal((await post("/api/hub/enrol", { code: fresh.code }, JSON_TYPE)).status, 200);
+  assert.equal((await post("/api/tenant/code", { tenantId: "ten_missing" })).status, 404);
+
+  const short = backend({ codeDays: 0 });
+  const expired = (await (await short.post("/api/tenants", ACME)).json()).install;
+  assert.equal((await short.post("/api/hub/enrol", { code: expired.code }, JSON_TYPE)).status, 401);
+});
+
+test("revoking a hub stops its credential, and only its own", async () => {
+  const { call, post } = backend();
+  const a = await (await post("/api/tenants", ACME)).json();
+  const b = await (await post("/api/tenants", { ...ACME, name: "Bolt Electric" })).json();
+  const hubA = await (await post("/api/hub/enrol", { code: a.install.code }, JSON_TYPE)).json();
+  const hubB = await (await post("/api/hub/enrol", { code: b.install.code }, JSON_TYPE)).json();
+  const me = (hub) => call("/api/hub/me", { headers: { authorization: `Bearer ${hub.credential}` } });
+
+  assert.equal((await post("/api/hubs/revoke", { hubId: hubA.hubId })).status, 200);
+  assert.equal((await me(hubA)).status, 401);
+  assert.equal((await me(hubB)).status, 200);
+  assert.equal((await post("/api/hubs/revoke", { hubId: hubA.hubId })).status, 404);
+  const record = (await list(db, { limit: 1 })).records[0];
+  assert.deepEqual([record.action, record.actor, record.target], ["hub.revoke", OPERATOR, hubA.hubId]);
+  const detail = await (await call(`/api/tenant?id=${a.tenant.id}`, { headers: OP })).json();
+  assert.equal(detail.hubs[0].revokedBy, OPERATOR);
+  const listed = (await (await call("/api/tenants", { headers: OP })).json()).tenants.find((t) => t.id === a.tenant.id);
+  assert.equal(listed.status, "No valid code");
+});
+
+test("guessing codes from one address is cut off, then allowed again later", async () => {
+  const { post, time } = backend();
+  const guess = () => post("/api/hub/enrol", { code: newCode() }, JSON_TYPE, { remoteAddress: "198.51.100.7" });
+  for (let i = 0; i < 10; i++) assert.equal((await guess()).status, 401);
+  assert.equal((await guess()).status, 429);
+  // Another address is unaffected; behind the tunnel the reported address is used.
+  assert.equal((await post("/api/hub/enrol", { code: newCode() }, JSON_TYPE)).status, 401);
+  const viaTunnel = (ip) => post("/api/hub/enrol", { code: newCode() }, { ...JSON_TYPE, "cf-connecting-ip": ip }, { remoteAddress: "127.0.0.1" });
+  for (let i = 0; i < 10; i++) await viaTunnel("198.51.100.8");
+  assert.equal((await viaTunnel("198.51.100.8")).status, 429);
+  assert.equal((await viaTunnel("198.51.100.9")).status, 401);
+  time.now += 10 * 60_000;
+  assert.equal((await guess()).status, 401);
+});
+
+test("a real hub enrols against the backend over a socket", async () => {
+  const { app, post } = backend();
+  const server = await serve(app, { host: "127.0.0.1", port: 0 });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const { tenant, install } = await (await post("/api/tenants", ACME)).json();
+    const hubDb = openDb(":memory:");
+    const link = new ProviderLink(hubDb);
+    assert.deepEqual(link.status(), { enrolled: false, url: null, hubId: null, tenantId: null });
+
+    await assert.rejects(link.enrol({ backend: "http://example.com", code: install.code }), /https/);
+    await assert.rejects(link.enrol({ backend: "not a url", code: install.code }), /URL/);
+    await assert.rejects(link.enrol({ backend: url, code: newCode() }), /wrong, already used, or expired/);
+    await assert.rejects(link.enrol({ backend: "http://127.0.0.1:1", code: install.code }), /could not reach/);
+    assert.equal(link.status().enrolled, false);
+
+    const out = await link.enrol({ backend: url, code: install.code, hubVersion: "0.1.0" });
+    assert.equal(out.tenant.name, "Acme Plumbing");
+    assert.deepEqual(link.status(), { enrolled: true, url, hubId: out.hubId, tenantId: tenant.id });
+    assert.equal(new Site(hubDb).name(), "Acme Plumbing");
+    assert.equal(await link.verify(), true);
+    await assert.rejects(link.enrol({ backend: url, code: install.code }), /already enrolled/);
+
+    await post("/api/hubs/revoke", { hubId: out.hubId });
+    assert.equal(await link.verify(), false);
+    hubDb.close();
+  } finally {
+    await new Promise((r) => { server.close(r); server.closeAllConnections(); });
+  }
+});

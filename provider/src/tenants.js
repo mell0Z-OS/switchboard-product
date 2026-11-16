@@ -1,0 +1,190 @@
+// Tenants and enrolment.
+//
+// A tenant is created in the console. That produces a one-time install code.
+// The customer's hub swaps the code for its own credential (enrol), and the
+// code is spent. A hub's credential can be revoked alone.
+//
+// Codes and credentials are stored only as SHA-256 hashes: both are long random
+// strings, shown once.
+
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { append } from "./records.js";
+
+export const hash = (secret) => createHash("sha256").update(secret).digest("hex");
+
+const CONTROL = /[\u0000-\u001f\u007f]/g;
+const clip = (v, n) => (typeof v === "string" ? v.replace(CONTROL, "").trim().slice(0, n) : "");
+const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
+
+// No 0/O, 1/I/L: a code is read aloud or typed from a screen.
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+const CODE_GROUPS = 5;
+const CODE_GROUP_LEN = 5;
+
+export function newCode() {
+  const groups = [];
+  for (let g = 0; g < CODE_GROUPS; g++) {
+    let s = "";
+    for (let i = 0; i < CODE_GROUP_LEN; i++) s += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+    groups.push(s);
+  }
+  return groups.join("-");
+}
+
+// Accept what a person types: any case, spaces or dashes anywhere.
+export function normaliseCode(input) {
+  if (typeof input !== "string") return null;
+  const raw = input.toUpperCase().replace(/[\s-]/g, "");
+  if (raw.length !== CODE_GROUPS * CODE_GROUP_LEN || [...raw].some((ch) => !CODE_ALPHABET.includes(ch))) return null;
+  return raw.match(new RegExp(`.{${CODE_GROUP_LEN}}`, "g")).join("-");
+}
+
+const LOGO = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
+const MAX_LOGO = 40_000;
+
+function tenantInput(body) {
+  const name = clip(body.name, 80);
+  if (!name) return { error: "name_required" };
+  const accent = clip(body.accent, 7).toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(accent)) return { error: "accent_invalid" };
+  const contactName = clip(body.contactName, 80);
+  const contactEmail = clip(body.contactEmail, 200).toLowerCase();
+  if (!contactName) return { error: "contact_name_required" };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) return { error: "contact_email_invalid" };
+  let logo = null;
+  if (body.logo != null && body.logo !== "") {
+    if (typeof body.logo !== "string" || body.logo.length > MAX_LOGO || !LOGO.test(body.logo)) return { error: "logo_invalid" };
+    logo = body.logo;
+  }
+  return { name, accent, logo, contactName, contactEmail };
+}
+
+function publicTenant(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    accent: r.accent,
+    logo: r.logo,
+    contactName: r.contact_name,
+    contactEmail: r.contact_email,
+    support: r.support,
+    createdAt: iso(r.created_at),
+    createdBy: r.created_by,
+  };
+}
+
+export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
+  // What the customer runs on the machine that will be the hub.
+  const installCommand = (code) => `wardroom-hub enrol --backend ${publicUrl || "https://<your backend>"} --code ${code}`;
+
+  async function issueCode(tenantId, actor) {
+    const code = newCode();
+    const res = await db.query(
+      "INSERT INTO install_codes (code_hash, tenant_id, created_by, expires_at) " +
+        "VALUES ($1, $2, $3, now() + make_interval(days => $4::int)) RETURNING expires_at",
+      [hash(code), tenantId, actor, codeDays],
+    );
+    await append(db, { actor, action: "install_code.issue", target: tenantId, detail: { expiresAt: iso(res.rows[0].expires_at) } });
+    return { code, expiresAt: iso(res.rows[0].expires_at), command: installCommand(code) };
+  }
+
+  return {
+    // { tenant, install: { code, expiresAt, command } } or { error }.
+    async create(body, actor) {
+      const input = tenantInput(body);
+      if (input.error) return { error: input.error, status: 400 };
+      const id = `ten_${randomBytes(8).toString("hex")}`;
+      const res = await db.query(
+        "INSERT INTO tenants (id, name, accent, logo, contact_name, contact_email, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *",
+        [id, input.name, input.accent, input.logo, input.contactName, input.contactEmail, actor],
+      );
+      await append(db, { actor, action: "tenant.create", target: id, detail: { name: input.name } });
+      return { tenant: publicTenant(res.rows[0]), install: await issueCode(id, actor) };
+    },
+
+    // A fresh code for an existing tenant; unused older codes stop working.
+    async reissue(tenantId, actor) {
+      const found = await db.query("SELECT id FROM tenants WHERE id = $1", [String(tenantId || "")]);
+      if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
+      await db.query("UPDATE install_codes SET expires_at = now() WHERE tenant_id = $1 AND used_at IS NULL AND expires_at > now()", [tenantId]);
+      return { install: await issueCode(tenantId, actor) };
+    },
+
+    async list() {
+      const res = await db.query(
+        "SELECT t.*, " +
+          "(SELECT count(*) FROM hubs h WHERE h.tenant_id = t.id AND h.revoked_at IS NULL) AS hubs, " +
+          "(SELECT count(*) FROM install_codes c WHERE c.tenant_id = t.id AND c.used_at IS NULL AND c.expires_at > now()) AS open_codes " +
+          "FROM tenants t ORDER BY t.created_at DESC, t.id",
+      );
+      return {
+        tenants: res.rows.map((r) => {
+          const hubs = Number(r.hubs);
+          const openCodes = Number(r.open_codes);
+          // "Live" needs a check-in, which arrives with site health.
+          const status = hubs > 0 ? "Enrolled" : openCodes > 0 ? "Waiting for install" : "No valid code";
+          return { ...publicTenant(r), logo: undefined, hubs, openCodes, status };
+        }),
+      };
+    },
+
+    async get(tenantId) {
+      const res = await db.query("SELECT * FROM tenants WHERE id = $1", [String(tenantId || "")]);
+      if (!res.rows.length) return { error: "unknown_tenant", status: 404 };
+      const hubs = await db.query("SELECT * FROM hubs WHERE tenant_id = $1 ORDER BY enrolled_at DESC", [tenantId]);
+      const codes = await db.query(
+        "SELECT created_at, created_by, expires_at, used_at, (used_at IS NULL AND expires_at > now()) AS open " +
+          "FROM install_codes WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 10",
+        [tenantId],
+      );
+      return {
+        tenant: publicTenant(res.rows[0]),
+        hubs: hubs.rows.map((h) => ({
+          id: h.id, enrolledAt: iso(h.enrolled_at), version: h.hub_version, revokedAt: iso(h.revoked_at), revokedBy: h.revoked_by,
+        })),
+        codes: codes.rows.map((c) => ({
+          createdAt: iso(c.created_at), createdBy: c.created_by, expiresAt: iso(c.expires_at), usedAt: iso(c.used_at),
+          state: c.used_at ? "Used" : c.open ? "Waiting" : "Expired",
+        })),
+      };
+    },
+
+    // Hub → backend. Spends the code and returns the hub's credential, once.
+    async enrol({ code, hubVersion }) {
+      const clean = normaliseCode(code);
+      if (!clean) return { error: "bad_code", status: 401 };
+      // One statement, so two hubs racing with the same code cannot both win.
+      const spent = await db.query(
+        "UPDATE install_codes SET used_at = now() WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING tenant_id",
+        [hash(clean)],
+      );
+      if (!spent.rows.length) return { error: "bad_code", status: 401 };
+      const tenantId = spent.rows[0].tenant_id;
+      const hubId = `hub_${randomBytes(8).toString("hex")}`;
+      const credential = randomBytes(32).toString("base64url");
+      const version = clip(hubVersion, 40) || null;
+      await db.query("INSERT INTO hubs (id, tenant_id, credential_hash, hub_version) VALUES ($1, $2, $3, $4)", [hubId, tenantId, hash(credential), version]);
+      await append(db, { actor: hubId, actorKind: "hub", action: "hub.enrol", target: tenantId, detail: { version } });
+      const t = (await db.query("SELECT * FROM tenants WHERE id = $1", [tenantId])).rows[0];
+      return { hubId, credential, tenant: { id: t.id, name: t.name, accent: t.accent, logo: t.logo } };
+    },
+
+    async revokeHub(hubId, actor) {
+      const res = await db.query(
+        "UPDATE hubs SET revoked_at = now(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING tenant_id",
+        [String(hubId || ""), actor],
+      );
+      if (!res.rows.length) return { error: "unknown_hub", status: 404 };
+      await append(db, { actor, action: "hub.revoke", target: hubId, detail: { tenant: res.rows[0].tenant_id } });
+      return { ok: true };
+    },
+
+    // The hub a credential belongs to, or null. Used by every later hub call.
+    async hubFor(request) {
+      const m = /^Bearer (\S{24,})$/.exec(request.headers.get("authorization") || "");
+      if (!m) return null;
+      const res = await db.query("SELECT id, tenant_id FROM hubs WHERE credential_hash = $1 AND revoked_at IS NULL", [hash(m[1])]);
+      return res.rows.length ? { id: res.rows[0].id, tenantId: res.rows[0].tenant_id } : null;
+    },
+  };
+}

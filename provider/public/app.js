@@ -22,6 +22,169 @@ function show(view) {
     else button.removeAttribute("aria-current");
   }
   if (view === "records") loadRecords(true).catch(fail);
+  if (view === "tenants") showTenantList().catch(fail);
+}
+
+// ---- tenants ----
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString() : "");
+let openTenant = null;
+
+function rowOf(cells, className) {
+  const tr = document.createElement("tr");
+  if (className) tr.className = className;
+  for (const c of cells) {
+    const td = document.createElement("td");
+    if (c instanceof Node) td.append(c);
+    else td.textContent = c ?? "";
+    tr.append(td);
+  }
+  return tr;
+}
+
+async function showTenantList() {
+  openTenant = null;
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  $("tenant-detail").hidden = true;
+  $("tenant-list").hidden = false;
+  const { tenants } = await api("/api/tenants");
+  $("tenants").replaceChildren(...tenants.map((t) => {
+    const tr = rowOf([t.name, t.status, String(t.hubs), `${t.contactName} · ${t.contactEmail}`, when(t.createdAt)], "pick");
+    tr.tabIndex = 0;
+    tr.dataset.id = t.id;
+    return tr;
+  }));
+  $("tenants-table").hidden = tenants.length === 0;
+  $("tenants-empty").hidden = tenants.length > 0;
+}
+
+function showInstall(install) {
+  $("install").hidden = !install;
+  if (!install) return;
+  $("install-code").textContent = install.code;
+  $("install-command").textContent = install.command;
+  $("install-expires").textContent = `Valid until ${when(install.expiresAt)}, or until it is used.`;
+}
+
+async function showTenant(id, install = null) {
+  const data = await api(`/api/tenant?id=${encodeURIComponent(id)}`);
+  openTenant = id;
+  // A tenant's page has its own address, so it can be bookmarked or reloaded.
+  history.replaceState(null, "", `#tenant=${encodeURIComponent(id)}`);
+  $("tenant-list").hidden = true;
+  $("tenant-detail").hidden = false;
+  $("detail-name").textContent = data.tenant.name;
+  $("detail-meta").textContent = `${data.tenant.contactName} · ${data.tenant.contactEmail} · created ${when(data.tenant.createdAt)} by ${data.tenant.createdBy}`;
+  showInstall(install);
+  $("hubs").replaceChildren(...data.hubs.map((h) => {
+    let action = "";
+    if (!h.revokedAt) {
+      action = document.createElement("button");
+      action.type = "button";
+      action.textContent = "Revoke";
+      action.dataset.revoke = h.id;
+    }
+    return rowOf([h.id, when(h.enrolledAt), h.version || "", h.revokedAt ? `Revoked ${when(h.revokedAt)} by ${h.revokedBy}` : "Enrolled", action]);
+  }));
+  $("hubs-table").hidden = data.hubs.length === 0;
+  $("hubs-empty").hidden = data.hubs.length > 0;
+  $("codes").replaceChildren(...data.codes.map((c) => rowOf([when(c.createdAt), c.createdBy, when(c.expiresAt), c.state])));
+}
+
+const readFile = (file) => new Promise((done, bad) => {
+  const reader = new FileReader();
+  reader.onload = () => done(reader.result);
+  reader.onerror = () => bad(reader.error);
+  reader.readAsDataURL(file);
+});
+
+const TENANT_ERRORS = {
+  name_required: "Enter the company name.",
+  accent_invalid: "Choose an accent colour.",
+  contact_name_required: "Enter a contact name.",
+  contact_email_invalid: "Enter a contact email address.",
+  logo_invalid: "The logo must be a PNG, JPEG or WebP under 28 KB.",
+};
+
+function tenantError(text) {
+  $("tenant-error").textContent = text;
+  $("tenant-error").hidden = !text;
+}
+
+$("tenant-new").addEventListener("click", () => {
+  $("tenant-form").hidden = false;
+  $("tenant-form").elements.name.focus();
+});
+
+$("tenant-cancel").addEventListener("click", () => {
+  $("tenant-form").reset();
+  $("tenant-form").hidden = true;
+  tenantError("");
+});
+
+$("tenant-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  const body = { name: f.name.value, accent: f.accent.value, contactName: f.contactName.value, contactEmail: f.contactEmail.value };
+  try {
+    const file = f.logo.files[0];
+    if (file) {
+      if (file.size > 28_000) return tenantError(TENANT_ERRORS.logo_invalid);
+      body.logo = await readFile(file);
+    }
+    const res = await fetch("/api/tenants", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json();
+    if (!res.ok) return tenantError(TENANT_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
+    event.target.reset();
+    event.target.hidden = true;
+    tenantError("");
+    await showTenant(out.tenant.id, out.install);
+  } catch (err) {
+    tenantError(`Something went wrong: ${err.message}`);
+  }
+});
+
+function pickTenant(event) {
+  const id = event.target.closest("tr")?.dataset.id;
+  if (id && (event.type === "click" || event.key === "Enter")) showTenant(id).catch(fail);
+}
+$("tenants").addEventListener("click", pickTenant);
+$("tenants").addEventListener("keydown", pickTenant);
+
+$("tenant-back").addEventListener("click", () => showTenantList().catch(fail));
+
+$("code-new").addEventListener("click", async () => {
+  if (!confirm("Issue a new install code? Any unused code for this tenant stops working.")) return;
+  try {
+    const out = await api("/api/tenant/code", { tenantId: openTenant });
+    await showTenant(openTenant, out.install);
+  } catch (err) {
+    fail(err);
+  }
+});
+
+$("hubs").addEventListener("click", async (event) => {
+  const hubId = event.target.dataset?.revoke;
+  if (!hubId || !confirm(`Revoke ${hubId}? That hub can no longer reach the backend until it enrols again with a new code.`)) return;
+  try {
+    await api("/api/hubs/revoke", { hubId });
+    await showTenant(openTenant);
+  } catch (err) {
+    fail(err);
+  }
+});
+
+for (const [button, source] of [["copy-code", "install-code"], ["copy-command", "install-command"]]) {
+  $(button).addEventListener("click", async () => {
+    const label = $(button).textContent;
+    try {
+      await navigator.clipboard.writeText($(source).textContent);
+      $(button).textContent = "Copied";
+    } catch {
+      $(button).textContent = "Copy failed. Select it by hand.";
+    }
+    setTimeout(() => { $(button).textContent = label; }, 2000);
+  });
 }
 
 function detailText(record) {
@@ -73,6 +236,9 @@ async function start() {
     await api("/api/session", {});
     try { sessionStorage.setItem("signed-in", me.email); } catch { /* storage blocked */ }
   }
+  const linked = /^#tenant=([\w%-]+)$/.exec(location.hash);
+  if (linked) await showTenant(decodeURIComponent(linked[1])).catch(() => showTenantList());
+  else await showTenantList();
 }
 
 $("nav").addEventListener("click", (event) => {
