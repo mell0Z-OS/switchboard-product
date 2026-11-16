@@ -15,6 +15,7 @@
 import { createHttpApp, json, readJson } from "../../shared/http.js";
 import { append, list } from "./records.js";
 import { createTenants } from "./tenants.js";
+import { createHealth } from "./health.js";
 
 export const APP = "mell0z-wardroom";
 
@@ -37,7 +38,8 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const ENROL_WINDOW_MS = 10 * 60_000;
 const ENROL_MAX_FAILURES = 10;
 
-export function createApp({ db, auth, tenants = createTenants({ db }), version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ db, auth, tenants = createTenants({ db }), health, version = "dev", publicDir = null, clock = Date.now }) {
+  const sites = health || createHealth({ db, clock });
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const reply = (out) => (out.error ? json({ error: out.error }, { status: out.status || 400 }) : json(out));
 
@@ -119,6 +121,10 @@ export function createApp({ db, auth, tenants = createTenants({ db }), version =
       return reply(await tenants.revokeHub(read.body.hubId, who.email));
     }),
 
+    // ---- site health (operators) ----
+
+    "GET /api/health": operator(async () => json(await sites.overview())),
+
     // ---- hubs ----
 
     // Body: { code, hubVersion? }. Spends the code; returns the credential once.
@@ -130,6 +136,15 @@ export function createApp({ db, auth, tenants = createTenants({ db }), version =
       const out = await tenants.enrol(read.body);
       if (out.error) failed(key);
       return reply(out);
+    },
+
+    // Body: { hubVersion?, floors?, staff? }. Nothing else is kept.
+    "POST /api/hub/checkin": async (request) => {
+      const hub = await tenants.hubFor(request);
+      if (!hub) return json({ error: "unauthorized" }, { status: 401 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return json(await sites.checkin(hub, read.body));
     },
 
     // A hub checks its credential still stands.

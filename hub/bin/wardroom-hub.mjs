@@ -33,6 +33,7 @@ import { Registry } from "../src/registry.js";
 import { Auth } from "../src/auth.js";
 import { Site } from "../src/site.js";
 import { ProviderLink } from "../src/provider.js";
+import { Profiles } from "../src/profiles.js";
 import { createApp } from "../src/app.js";
 import { serve } from "../../shared/server.js";
 
@@ -106,8 +107,9 @@ async function main(argv) {
     const db = open();
     const devNoAuth = process.env.WARDROOM_DEV_NO_AUTH === "1";
     const auth = new Auth(db, { devNoAuth });
+    const registry = new Registry(db);
     const app = createApp({
-      registry: new Registry(db),
+      registry,
       auth,
       site: new Site(db),
       version: pkg.version,
@@ -120,7 +122,24 @@ async function main(argv) {
     if (!devNoAuth && !auth.users().length) {
       console.log("No accounts yet. Create the owner: wardroom-hub user add <username> --role owner");
     }
+    // The provider link: one outbound check-in a minute, counts only.
+    const link = new ProviderLink(db);
+    const profiles = new Profiles(db);
+    let linkState = null;
+    const checkin = async () => {
+      const staff = registry.agents().agents.filter((a) => profiles.kindOf(a) === "staff").length;
+      const floors = auth.floors().filter((f) => !f.revokedAt).length;
+      const state = await link.checkin({ hubVersion: pkg.version, floors, staff });
+      if (state !== linkState) console.log(JSON.stringify({ app: "wardroom-hub", providerLink: state }));
+      linkState = state;
+    };
+    let linkTimer = null;
+    if (link.status().enrolled) {
+      checkin();
+      linkTimer = setInterval(checkin, 60_000);
+    }
     const stop = () => {
+      clearInterval(linkTimer);
       server.close(() => {
         db.close();
         process.exit(0);

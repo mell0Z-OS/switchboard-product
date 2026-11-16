@@ -12,6 +12,7 @@
 //   OPERATOR_EMAILS     comma-separated emails allowed to sign in
 //   PUBLIC_URL          https://… address hubs reach the backend at (printed in install commands)
 //   INSTALL_CODE_DAYS   days an unused install code stays valid   (default 7)
+//   QUIET_AFTER_MIN     minutes of silence before a hub is flagged quiet (default 10)
 //   HOST                address to listen on                      (default 127.0.0.1)
 //   PORT                port                                      (default 7430)
 //   DEV_NO_AUTH         1 = loopback is signed in as dev@localhost (PGlite only)
@@ -24,6 +25,7 @@ import { createAuth } from "../src/auth.js";
 import { createApp } from "../src/app.js";
 import { append } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
+import { createHealth } from "../src/health.js";
 import { serve } from "../../shared/server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -37,7 +39,7 @@ async function open() {
 }
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 18);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 19);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -64,7 +66,11 @@ async function main([cmd]) {
   const auth = createAuth({ teamDomain: env.ACCESS_TEAM_DOMAIN, aud: env.ACCESS_AUD, operators, devNoAuth });
   const publicUrl = (env.PUBLIC_URL || "").replace(/\/+$/, "");
   const tenants = createTenants({ db, codeDays: Number(env.INSTALL_CODE_DAYS || 7), publicUrl });
-  const app = createApp({ db, auth, tenants, version: pkg.version, publicDir: join(here, "../public") });
+  const health = createHealth({ db, quietAfterMin: Number(env.QUIET_AFTER_MIN || 10) });
+  const app = createApp({ db, auth, tenants, health, version: pkg.version, publicDir: join(here, "../public") });
+  const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `sweep: ${err.message}` })));
+  const sweeper = setInterval(sweep, 30_000);
+  sweep();
   const host = env.HOST || "127.0.0.1";
   const port = Number(env.PORT || 7430);
   const server = await serve(app, { host, port });
@@ -72,6 +78,7 @@ async function main([cmd]) {
   console.log(JSON.stringify({ app: "mell0z-wardroom", version: pkg.version, listening: `${host}:${port}`, database: db.kind, devNoAuth }));
 
   const stop = () => {
+    clearInterval(sweeper);
     server.close(async () => {
       await db.close();
       process.exit(0);

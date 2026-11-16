@@ -84,3 +84,10 @@ tr.pick:hover td { background: var(--panel); }
 td button { padding: 3px 10px; }
 #tenant-back { margin: 0 0 16px; }
 #tenant-detail .head { margin: 28px 0 10px; }
+
+/* Site health */
+.badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: var(--bad); color: var(--panel); font: 600 11px/18px var(--mono); text-align: center; }
+.notice strong { display: block; }
+.notice ul { margin: 6px 0 0; padding-left: 18px; }
+tr.quiet td { color: var(--bad); }
+#health-alerts { margin: 0 0 16px; }

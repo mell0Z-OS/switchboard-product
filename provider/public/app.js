@@ -23,7 +23,48 @@ function show(view) {
   }
   if (view === "records") loadRecords(true).catch(fail);
   if (view === "tenants") showTenantList().catch(fail);
+  if (view === "health") loadHealth().catch(fail);
 }
+
+// ---- site health ----
+
+function ago(iso, now) {
+  if (!iso) return "never";
+  const s = Math.max(0, Math.round((Date.parse(now) - Date.parse(iso)) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+async function loadHealth() {
+  const data = await api("/api/health");
+  const n = data.alerts.length;
+  $("health-badge").textContent = String(n);
+  $("health-badge").hidden = n === 0;
+  $("health-alerts").hidden = n === 0;
+  $("health-alerts-title").textContent = n === 1 ? "1 site has gone quiet" : `${n} sites have gone quiet`;
+  $("health-alerts-list").replaceChildren(...data.alerts.map((h) => {
+    const li = document.createElement("li");
+    li.textContent = `${h.tenant}: last heard from ${ago(h.lastCheckin, data.now)}, flagged ${ago(h.quietSince, data.now)}`;
+    return li;
+  }));
+  $("health-rows").replaceChildren(...data.hubs.map((h) => {
+    const tr = rowOf([h.tenant, h.state, ago(h.lastCheckin, data.now), h.floors ?? "", h.staff ?? "", h.version || "", h.id], h.state === "Quiet" ? "quiet" : "");
+    return tr;
+  }));
+  $("health-table").hidden = data.hubs.length === 0;
+  $("health-empty").hidden = data.hubs.length > 0;
+  $("health-note").textContent = data.hubs.length
+    ? `A hub is flagged quiet after ${data.quietAfterMin} minutes without a check-in. Hubs send their version and two counts, nothing else.`
+    : "";
+}
+
+// Keep the badge and the open view current.
+setInterval(() => {
+  if (document.hidden) return;
+  loadHealth().catch(() => {});
+}, 30_000);
 
 // ---- tenants ----
 
@@ -236,6 +277,8 @@ async function start() {
     await api("/api/session", {});
     try { sessionStorage.setItem("signed-in", me.email); } catch { /* storage blocked */ }
   }
+  loadHealth().catch(() => {});
+  if (location.hash === "#health") return show("health");
   const linked = /^#tenant=([\w%-]+)$/.exec(location.hash);
   if (linked) await showTenant(decodeURIComponent(linked[1])).catch(() => showTenantList());
   else await showTenantList();

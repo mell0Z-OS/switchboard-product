@@ -17,10 +17,12 @@ It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is
 | --- | --- | --- |
 | 1 | 1. Hub | Built. The lab's tests pass against the hub. Pointing the mellonbot floor at a hub on the network is the one step left (below). |
 | 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the Wardroom design system. Seeing the three real floors on it waits on the step above. |
-| 1 | 3. Discovery | Not started. Until then staff have no title, department or assignments, and there is no equipment list. |
+| 1 | 3. Discovery | Built: Claude Code sessions appear as assignments and person-installed systemd services appear for review, with no agents written in the floor's config. The owner gives staff a name, title and department and files everything else as equipment. Seeing HQ's and the laptop's sessions on a real hub waits on running the floor service there. |
+| 1 | 4. Direction | Not started. The Staff page is still read-only. |
 | 2 | 1. Foundations | Built and tested on PGlite. Not yet run on PostgreSQL or on a rented server. |
 | 2 | 2. Tenants and enrolment | Built: new-tenant form, one-time install codes, the code-for-credential exchange, revoke, and `wardroom-hub enrol` on the hub. The one-command install waits on packaging (plan 1 phase 6) and the repository (plan 2 phase 4); until then the install command is the enrol step alone. |
-| 2 | 3. Site health | Not started. A tenant shows as Enrolled, not Live, until hubs check in. |
+| 2 | 3. Site health | Built: hubs check in once a minute with their version and two counts, the console flags a hub that goes quiet (10 minutes by default) and clears the flag when it returns. Alerts show in the console only; nothing is emailed or pushed. Flagging out-of-date hubs waits on releases. |
+| 2 | 4. Releases | Not started. |
 
 ## Run it
 
@@ -37,7 +39,9 @@ node bin/wardroom-hub.mjs floor add mellonbot                          # prints 
 npm start                                                              # Staff page on http://<hub>:7420
 ```
 
-- People sign in on the Staff page with an account kept on the hub. There are two roles, owner and manager; today both see the same page.
+- People sign in on the Staff page with an account kept on the hub. There are two roles, owner and manager. Only the owner decides what is staff and what is equipment, and edits staff profiles.
+- Only staff take instructions. Equipment, and anything not yet reviewed, is refused.
+- An enrolled hub checks in to the provider once a minute with its version, floor count and staff count. Nothing else leaves the site.
 - A floor may call only `POST /api/report`, with its own bearer token.
 - `WARDROOM_DEV_NO_AUTH=1` lets a browser on the hub machine itself in as an owner without signing in. Development only.
 - The data is one file, `hub.db`, in `WARDROOM_DATA`.
@@ -51,7 +55,14 @@ node floor/floor.mjs --config floor.json            # see floor/examples/floor.j
 node floor/floor.mjs --config floor.json --print    # show what it would report, send nothing
 ```
 
-The config needs `endpoint`, the hub's `/api/report` URL. The wire protocol is the lab reporter's, unchanged.
+The config needs `machine` and `endpoint`, the hub's `/api/report` URL. `agents` is optional: with discovery on (the default) the floor reports
+
+- **Claude Code**, with each live session as an assignment. It reads `~/.claude/sessions/`, a layout that belongs to Claude Code and may change between versions; a file it cannot read is skipped.
+- **Services a person installed** under systemd (`~/.config/systemd/user`, `/etc/systemd/system`). The owner decides on the Staff page whether each is staff or equipment.
+
+Turn either off with `"discover": { "claudeCode": false, "systemd": false }`. An agent written in `agents` wins over a discovered one of the same name, so drop a hand-written `claude-code` entry to get live sessions. Discovered things are reported only: the floor runs commands just for agents in its config.
+
+The wire protocol is the lab reporter's, with three optional fields added (`source`, `detail`, `assignments`).
 
 ### Moving a lab machine onto a hub
 
@@ -75,7 +86,7 @@ Creating a tenant in the console gives an install code, shown once, and a comman
 wardroom-hub enrol --backend https://<backend> --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
 ```
 
-The hub swaps the code for its own credential and the code is spent. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Revoking a hub in the console stops that one credential. Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
+The hub swaps the code for its own credential and the code is spent. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Revoking a hub in the console stops that one credential. Site health lists every enrolled hub and flags one that has been silent for `QUIET_AFTER_MIN` minutes (default 10). Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
 
 Production settings are in `provider/env.example`. The console sits behind Cloudflare Access; the backend verifies the Access token itself and then checks the email against `OPERATOR_EMAILS`. Every action is written to `records`, which the database keeps append-only.
 

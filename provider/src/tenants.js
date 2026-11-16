@@ -114,15 +114,19 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       const res = await db.query(
         "SELECT t.*, " +
           "(SELECT count(*) FROM hubs h WHERE h.tenant_id = t.id AND h.revoked_at IS NULL) AS hubs, " +
-          "(SELECT count(*) FROM install_codes c WHERE c.tenant_id = t.id AND c.used_at IS NULL AND c.expires_at > now()) AS open_codes " +
+          "(SELECT count(*) FROM install_codes c WHERE c.tenant_id = t.id AND c.used_at IS NULL AND c.expires_at > now()) AS open_codes, " +
+          "(SELECT count(*) FROM hubs h WHERE h.tenant_id = t.id AND h.revoked_at IS NULL AND h.last_checkin IS NOT NULL AND h.floor_count >= 1) AS reporting, " +
+          "(SELECT count(*) FROM alerts a JOIN hubs h ON h.id = a.hub_id WHERE a.tenant_id = t.id AND a.closed_at IS NULL AND h.revoked_at IS NULL) AS quiet " +
           "FROM tenants t ORDER BY t.created_at DESC, t.id",
       );
       return {
         tenants: res.rows.map((r) => {
           const hubs = Number(r.hubs);
           const openCodes = Number(r.open_codes);
-          // "Live" needs a check-in, which arrives with site health.
-          const status = hubs > 0 ? "Enrolled" : openCodes > 0 ? "Waiting for install" : "No valid code";
+          // Live: a hub has checked in and at least one floor reports to it.
+          const status = Number(r.quiet) > 0 ? "Quiet"
+            : Number(r.reporting) > 0 ? "Live"
+              : hubs > 0 ? "Enrolled" : openCodes > 0 ? "Waiting for install" : "No valid code";
           return { ...publicTenant(r), logo: undefined, hubs, openCodes, status };
         }),
       };
@@ -141,6 +145,7 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
         tenant: publicTenant(res.rows[0]),
         hubs: hubs.rows.map((h) => ({
           id: h.id, enrolledAt: iso(h.enrolled_at), version: h.hub_version, revokedAt: iso(h.revoked_at), revokedBy: h.revoked_by,
+          lastCheckin: iso(h.last_checkin), floors: h.floor_count, staff: h.staff_count,
         })),
         codes: codes.rows.map((c) => ({
           createdAt: iso(c.created_at), createdBy: c.created_by, expiresAt: iso(c.expires_at), usedAt: iso(c.used_at),

@@ -12,7 +12,7 @@
     <span class="brand">mell0Z.wardroom</span>
     <nav id="nav" aria-label="Sections">
       <button type="button" data-view="tenants" aria-current="page">Tenants</button>
-      <button type="button" data-view="health">Site health</button>
+      <button type="button" data-view="health">Site health<span class="badge" id="health-badge" hidden></span></button>
       <button type="button" data-view="releases">Releases</button>
       <button type="button" data-view="records">Records</button>
     </nav>
@@ -95,7 +95,18 @@
 
     <section id="view-health" data-view="health" hidden>
       <h1>Site health</h1>
-      <p class="empty">No hubs are checking in yet. Site health is built in phase 3.</p>
+      <div class="notice" id="health-alerts" role="status" hidden>
+        <strong id="health-alerts-title"></strong>
+        <ul id="health-alerts-list"></ul>
+      </div>
+      <div class="scroll">
+        <table id="health-table" hidden>
+          <thead><tr><th>Company</th><th>State</th><th>Last check-in</th><th>Floors</th><th>Staff</th><th>Version</th><th>Hub</th></tr></thead>
+          <tbody id="health-rows"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="health-empty" hidden>No hub has enrolled yet. A hub appears here once a tenant runs its install code.</p>
+      <p class="empty" id="health-note"></p>
     </section>
 
     <section id="view-releases" data-view="releases" hidden>

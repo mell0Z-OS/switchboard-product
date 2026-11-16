@@ -71,6 +71,25 @@ export class ProviderLink {
     return { hubId: out.hubId, tenant: { id: out.tenant.id, name: out.tenant.name } };
   }
 
+  // Tell the provider this hub is alive. Sends the version and two counts,
+  // and nothing else. Returns "ok", "revoked" or "unreachable".
+  async checkin({ hubVersion, floors, staff }) {
+    const { url } = this.status();
+    const credential = this.#get(KEYS.credential);
+    if (!url || !credential) return "not_enrolled";
+    try {
+      const res = await this.fetch(new URL("/api/hub/checkin", url), {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
+        body: JSON.stringify({ hubVersion, floors, staff }),
+      });
+      if (res.status === 401) return "revoked";
+      return res.ok ? "ok" : "unreachable";
+    } catch {
+      return "unreachable";
+    }
+  }
+
   // True while the backend still accepts this hub's credential.
   async verify() {
     const { url } = this.status();
