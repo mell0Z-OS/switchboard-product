@@ -2,8 +2,9 @@
 // page shows, in the product's wording. No DOM in here, so it is tested on Node.
 //
 // Wording: an agent is a member of staff, a machine is a floor, a command is a
-// work order. States are Busy, Available and Out. ("On a schedule" arrives
-// with scheduled routines.)
+// work order, a live session is an assignment. States are Busy, Available and
+// Out. ("On a schedule" arrives with scheduled routines.) Things that fail the
+// staff test are equipment; things nobody has decided about are "to review".
 
 export const STATES = {
   Busy: { pill: "ms-pill--run", glyph: "ms-glyph--ring" },
@@ -29,14 +30,29 @@ export function initials(name) {
   return letters.toUpperCase();
 }
 
+function job(a, now) {
+  const meta = [];
+  if (a.startedAt) meta.push(`started ${span(now - a.startedAt)} ago`);
+  meta.push(a.status === "busy" ? "working now" : a.updatedAt ? `idle ${span(now - a.updatedAt)}` : "idle");
+  return { id: a.id, title: a.title, busy: a.status === "busy", meta: meta.join(" · "), where: a.where || "" };
+}
+
 export function staffMember(agent, now) {
   const offline = agent.presence === "offline";
+  const jobs = offline ? [] : (agent.assignments || []).map((a) => job(a, now));
+  const working = jobs.filter((j) => j.busy).length;
   let state = "Out";
   let task = "Not checking in.";
   if (!offline) {
     if (agent.status === "running") {
-      state = agent.currentTask ? "Busy" : "Available";
-      task = agent.currentTask || "Ready for instructions.";
+      state = agent.currentTask || working ? "Busy" : "Available";
+      if (jobs.length) {
+        const n = `${jobs.length} ${jobs.length === 1 ? "assignment" : "assignments"}`;
+        task = working ? `Working on ${working} of ${n}.` : `${n} open, none being worked on right now.`;
+        if (jobs.length === 1 && working) task = "Working on 1 assignment.";
+      } else {
+        task = agent.currentTask || "Ready for instructions.";
+      }
     } else {
       task = agent.status === "stopped" ? "Stopped." : "The floor cannot tell whether they are working.";
     }
@@ -44,7 +60,12 @@ export function staffMember(agent, now) {
   const age = span(now - agent.lastSeen);
   return {
     id: agent.id,
-    name: agent.name,
+    name: agent.displayName || agent.name,
+    reportedAs: agent.name,
+    title: agent.title || "",
+    department: agent.department || "",
+    role: [agent.title, agent.department].filter(Boolean).join(" · "),
+    jobs,
     floor: agent.machine,
     state,
     task,
@@ -56,6 +77,26 @@ export function staffMember(agent, now) {
     workspaceUrl: agent.playgroundUrl,
     logs: agent.logs || [],
     ...STATES[state],
+  };
+}
+
+// Equipment has a condition, not a state: it does not take instructions.
+export function equipmentItem(agent, now) {
+  const cond = agent.presence === "offline"
+    ? { cond: "Not reporting", pill: "ms-pill--off", glyph: "ms-glyph--hollow" }
+    : agent.status === "running"
+      ? { cond: "Running", pill: "ms-pill--ok", glyph: "ms-glyph--disc" }
+      : agent.status === "stopped"
+        ? { cond: "Stopped", pill: "ms-pill--off", glyph: "ms-glyph--hollow" }
+        : { cond: "Not known", pill: "ms-pill--off", glyph: "ms-glyph--dashed" };
+  return {
+    id: agent.id,
+    name: agent.displayName || agent.name,
+    reportedAs: agent.name,
+    what: agent.note || agent.detail || "",
+    where: agent.machine,
+    kind: agent.kind,
+    ...cond,
   };
 }
 
@@ -100,11 +141,18 @@ export function workOrder(command, now) {
 }
 
 const matches = (member, query) =>
-  !query || [member.name, member.floor, member.task].some((text) => String(text).toLowerCase().includes(query));
+  !query || [member.name, member.floor, member.task, member.role, ...member.jobs.map((j) => j.title)]
+    .some((text) => String(text).toLowerCase().includes(query));
 
 // Everything the page draws. filter is "all" or a state name; query is free text.
 export function buildView({ agents = [], floors = [], commands = [], now, filter = "all", query = "" }) {
-  const staff = agents.map((a) => staffMember(a, now));
+  // kind comes from the hub: staff, equipment, ignored, or review (undecided).
+  const kindOf = (a) => a.kind || "staff";
+  const staff = agents.filter((a) => kindOf(a) === "staff").map((a) => staffMember(a, now));
+  const byName = (a, b) => a.name.localeCompare(b.name) || a.where.localeCompare(b.where);
+  const equipment = agents.filter((a) => kindOf(a) === "equipment").map((a) => equipmentItem(a, now)).sort(byName);
+  const review = agents.filter((a) => kindOf(a) === "review").map((a) => equipmentItem(a, now)).sort(byName);
+  const ignored = agents.filter((a) => kindOf(a) === "ignored").map((a) => equipmentItem(a, now)).sort(byName);
   const count = (state) => staff.filter((m) => m.state === state).length;
   const q = query.trim().toLowerCase();
 
@@ -149,7 +197,12 @@ export function buildView({ agents = [], floors = [], commands = [], now, filter
 
   const openFloors = floorViews.filter((f) => f.status === "Open").length;
   const summary = floorViews.length
-    ? `${staff.length} on staff · ${floorViews.length} ${floorViews.length === 1 ? "floor" : "floors"}, ${openFloors} open`
+    ? [
+      `${staff.length} on staff`,
+      `${floorViews.length} ${floorViews.length === 1 ? "floor" : "floors"}, ${openFloors} open`,
+      equipment.length ? `${equipment.length} equipment` : null,
+      review.length ? `${review.length} to review` : null,
+    ].filter(Boolean).join(" · ")
     : "No floors yet";
 
   return {
@@ -159,6 +212,9 @@ export function buildView({ agents = [], floors = [], commands = [], now, filter
     chips: [["all", `All ${staff.length}`], ["Busy", `Busy ${count("Busy")}`], ["Available", `Available ${count("Available")}`], ["Out", `Out ${count("Out")}`]]
       .map(([id, label]) => ({ id, label, pressed: filter === id })),
     floors: floorViews,
+    equipment,
+    review,
+    ignored,
     noFloors: floorViews.length === 0,
     noMatches: floorViews.length > 0 && !floorViews.some((f) => f.visible),
     orders: commands.slice(0, 12).map((c) => workOrder(c, now)),

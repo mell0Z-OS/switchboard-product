@@ -15,6 +15,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
+import { discoverClaudeCode, discoverSystemd } from "./discover.mjs";
 
 const UNIT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9@:._-]{0,63}$/;
 
@@ -49,10 +50,19 @@ export function loadConfig(text, home = process.env.HOME || "") {
   const raw = JSON.parse(text);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("config must be an object");
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(raw.machine || "")) throw new Error("machine id missing or invalid");
-  if (!Array.isArray(raw.agents) || !raw.agents.length) throw new Error("config needs at least one agent");
+  if (raw.agents != null && !Array.isArray(raw.agents)) throw new Error("agents must be a list");
+  const listed = raw.agents || [];
+  // Discovery is on unless the config turns it off.
+  const discover = {
+    claudeCode: raw.discover?.claudeCode !== false,
+    systemd: raw.discover?.systemd !== false,
+  };
+  if (!listed.length && !discover.claudeCode && !discover.systemd) {
+    throw new Error("config needs at least one agent, or discovery left on");
+  }
   const interval = raw.intervalSec == null ? 15 : Number(raw.intervalSec);
   if (!Number.isFinite(interval)) throw new Error("intervalSec must be a number");
-  const agents = raw.agents.map((a, i) => {
+  const agents = listed.map((a, i) => {
     if (!a || typeof a !== "object" || typeof a.name !== "string" || !a.name.trim()) {
       throw new Error(`agents[${i}].name is required`);
     }
@@ -82,6 +92,8 @@ export function loadConfig(text, home = process.env.HOME || "") {
   });
   return {
     machine: raw.machine,
+    home,
+    discover,
     endpoint: cleanEndpoint(raw.endpoint),
     intervalSec: Math.min(120, Math.max(5, interval)),
     token: typeof raw.token === "string" ? raw.token.trim() : null,
@@ -247,7 +259,38 @@ export async function snapshot(cfg, deps = {}) {
       logs: await recentLogs(agent, deps),
     });
   }
+  // An agent written in the config wins over a discovered one of the same name.
+  const taken = new Set(agents.map((a) => slug(a.name)));
+  for (const found of await discovered(cfg, deps)) {
+    if (taken.has(slug(found.name))) continue;
+    taken.add(slug(found.name));
+    agents.push(found);
+  }
   return agents;
+}
+
+const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+async function discovered(cfg, deps) {
+  const out = [];
+  if (cfg.discover?.claudeCode) {
+    try {
+      const claude = await (deps.discoverClaudeCode || discoverClaudeCode)({ home: cfg.home });
+      if (claude) out.push(claude);
+    } catch (err) {
+      console.error(`claude code discovery failed: ${err.message}`);
+    }
+  }
+  if (cfg.discover?.systemd) {
+    try {
+      const run = (argv, opts) => runCaptured(argv, { timeoutMs: 8_000, ...opts, spawnImpl: deps.spawnImpl || spawn });
+      const skipUnits = cfg.agents.flatMap((a) => [a.unit, a.journal]).filter(Boolean);
+      out.push(...(await discoverSystemd({ home: cfg.home, run, skipUnits })));
+    } catch (err) {
+      console.error(`systemd discovery failed: ${err.message}`);
+    }
+  }
+  return out;
 }
 
 export function findAgent(cfg, cmd) {

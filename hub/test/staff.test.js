@@ -90,6 +90,60 @@ test("floors show enrolled machines, grouped staff, and honest empty states", ()
   assert.deepEqual([blank.noFloors, blank.summary, blank.attention.length, blank.orders.length], [true, "No floors yet", 0, 0]);
 });
 
+test("profiles name staff, and live sessions show as assignments", () => {
+  const claude = agent("laptop", "Claude Code", {
+    displayName: "Claude", title: "Executive Assistant", department: "Front Office", kind: "staff", source: "claude-code",
+    assignments: [
+      { id: "s1", title: "Write up what everyone did yesterday", status: "busy", startedAt: NOW - 14 * 60_000, updatedAt: NOW - 1000, where: "/home/u" },
+      { id: "s2", title: "Tidy the shared drive", status: "idle", startedAt: NOW - 62 * 60_000, updatedAt: NOW - 20 * 60_000 },
+    ],
+  });
+  const m = staffMember(claude, NOW);
+  assert.deepEqual([m.name, m.reportedAs, m.role, m.state, m.task], ["Claude", "Claude Code", "Executive Assistant · Front Office", "Busy", "Working on 1 of 2 assignments."]);
+  assert.deepEqual(m.jobs.map((j) => [j.title, j.busy, j.meta]), [
+    ["Write up what everyone did yesterday", true, "started 14m ago · working now"],
+    ["Tidy the shared drive", false, "started 1h ago · idle 20m"],
+  ]);
+
+  const idle = staffMember({ ...claude, assignments: [claude.assignments[1]] }, NOW);
+  assert.deepEqual([idle.state, idle.task], ["Available", "1 assignment open, none being worked on right now."]);
+  const one = staffMember({ ...claude, assignments: [claude.assignments[0]] }, NOW);
+  assert.equal(one.task, "Working on 1 assignment.");
+  const none = staffMember({ ...claude, assignments: [], title: null }, NOW);
+  assert.deepEqual([none.state, none.task, none.role], ["Available", "Ready for instructions.", "Front Office"]);
+  // Someone who is out has no live assignments, whatever was last reported.
+  assert.deepEqual(staffMember({ ...claude, presence: "offline" }, NOW).jobs, []);
+
+  const view = buildView({ agents: [claude], floors: [], commands: [], now: NOW, query: "shared drive" });
+  assert.deepEqual(view.floors.filter((f) => f.visible).map((f) => f.id), ["laptop"]);
+  assert.equal(buildView({ agents: [claude], now: NOW, query: "front office" }).floors[0].visible, true);
+});
+
+test("equipment and things to review stay off the staff floor", () => {
+  const agents = [
+    agent("laptop", "claude-code", { kind: "staff" }),
+    agent("laptop", "ollama", { kind: "equipment", source: "systemd", displayName: "Ollama", note: "Runs language models", detail: "Ollama Service" }),
+    agent("hq", "backup", { kind: "equipment", source: "systemd", status: "stopped", detail: "Nightly backup" }),
+    agent("hq", "old-box", { kind: "equipment", presence: "offline", status: "running" }),
+    agent("laptop", "melltron-status", { kind: "review", source: "systemd", detail: "status reporter" }),
+    agent("laptop", "noise", { kind: "ignored", source: "systemd" }),
+  ];
+  const view = buildView({ agents, floors: [{ id: "laptop", lastReport: NOW, presence: "online" }], commands: [], now: NOW });
+  assert.deepEqual(view.floors.flatMap((f) => f.staff.map((m) => m.name)), ["claude-code"]);
+  assert.deepEqual(view.equipment.map((e) => [e.name, e.what, e.where, e.cond]), [
+    ["backup", "Nightly backup", "hq", "Stopped"],
+    ["old-box", "", "hq", "Not reporting"],
+    ["Ollama", "Runs language models", "laptop", "Running"],
+  ]);
+  assert.deepEqual(view.review.map((r) => [r.reportedAs, r.what]), [["melltron-status", "status reporter"]]);
+  assert.deepEqual(view.ignored.map((r) => r.name), ["noise"]);
+  // hq reports only equipment and is not enrolled here, so it is not a staffed floor.
+  assert.equal(view.summary, "1 on staff · 1 floor, 1 open · 3 equipment · 1 to review");
+  assert.deepEqual(view.chips.map((c) => c.label), ["All 1", "Busy 0", "Available 1", "Out 0"]);
+  // Equipment going quiet is not a staff problem.
+  assert.equal(view.attention.length, 0);
+});
+
 test("old work orders leave the 24h tiles but stay in the list", () => {
   const old = command({ id: "cmd_old", createdAt: NOW - 25 * 3600_000, state: "failed", ok: false });
   const view = buildView({ commands: [command(), old], now: NOW });

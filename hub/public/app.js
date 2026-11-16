@@ -112,18 +112,54 @@ function card(m) {
     h("div", { class: "ms-card__head" },
       h("div", {},
         h("h3", { class: "ms-card__title" }, m.name),
+        m.role ? h("div", { class: "card__sub" }, m.role) : null,
         h("div", { class: "ms-meta" }, [m.checkin, m.version ? `version ${m.version}` : null].filter(Boolean).join(" · "))),
       pill(m.pill, m.glyph, m.state)),
     h("p", { class: `card__task${m.out ? " is-out" : ""}` }, m.task),
+    m.jobs.length
+      ? h("div", { class: "jobs" },
+        h("span", { class: "ms-meta" }, "Assignments"),
+        m.jobs.map((j) => h("div", { class: "job", title: j.where || null },
+          h("span", { class: `ms-glyph ${j.busy ? "ms-glyph--ring ms-spin" : "ms-glyph--hollow tone-off"}`, "aria-hidden": "true" }),
+          h("div", { class: "job__body" }, h("span", { class: "job__title" }, j.title), h("span", { class: "ms-meta" }, j.meta)))))
+      : null,
     log,
-    m.workspaceUrl
-      ? h("div", { class: "ms-card__row" }, h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, "Open workspace"))
+    m.workspaceUrl || owner()
+      ? h("div", { class: "ms-card__row" },
+        m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, "Open workspace") : null,
+        h("span", { class: "ms-spacer" }),
+        owner() ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-edit": m.id, "aria-label": `Edit profile for ${m.name}` }, "Edit profile") : null)
       : null);
+}
+
+const owner = () => me?.role === "owner";
+
+// A row in the review and ignored lists.
+function found(item, action) {
+  return h("div", { class: "ms-cmd" },
+    pill(item.pill, item.glyph, item.cond),
+    h("div", { class: "ms-cmd__body" },
+      h("span", { class: "ms-cmd__what" }, h("b", {}, item.reportedAs), item.what ? ` · ${item.what}` : ""),
+      h("span", { class: "ms-meta" }, `floor ${item.where}`)),
+    owner()
+      ? h("div", { class: "ms-cmd__actions" }, h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-edit": item.id }, action))
+      : null);
+}
+
+function equipmentRow(e) {
+  return h("tr", {},
+    h("td", { class: "equip__name" }, e.name),
+    h("td", {}, e.what),
+    h("td", { class: "ms-meta" }, e.where),
+    h("td", {}, pill(e.pill, e.glyph, e.cond)),
+    h("td", { class: "equip__act" }, owner()
+      ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--row", "data-edit": e.id, "aria-label": `Change ${e.name}` }, "Change")
+      : null));
 }
 
 function row(m) {
   return h("tr", {},
-    h("td", {}, m.name),
+    h("td", {}, m.name, m.role ? h("div", { class: "ms-meta" }, m.role) : null),
     h("td", { class: "rows__state" }, pill(m.pill, m.glyph, m.state)),
     h("td", { class: m.out ? "is-out" : null }, m.task),
     h("td", { class: "ms-meta" }, m.checkin));
@@ -201,6 +237,19 @@ function draw() {
   $("attention-head").textContent = `Needs your attention · ${view.attention.length}`;
   $("attention-list").replaceChildren(...view.attention.map(attentionItem));
 
+  $("review").hidden = view.review.length === 0;
+  $("review-head").textContent = `To review · ${view.review.length}`;
+  $("review-who").textContent = owner() ? "Say which each one is." : "The owner decides which each one is.";
+  $("review-list").replaceChildren(...view.review.map((item) => found(item, "Decide")));
+
+  $("equipment").hidden = view.equipment.length === 0;
+  $("equipment-head").textContent = `Equipment · ${view.equipment.length}`;
+  $("equipment-rows").replaceChildren(...view.equipment.map(equipmentRow));
+
+  $("ignored").hidden = view.ignored.length === 0 || !owner();
+  $("ignored-head").textContent = `Ignored · ${view.ignored.length}`;
+  $("ignored-list").replaceChildren(...view.ignored.map((item) => found(item, "Decide again")));
+
   $("chips").replaceChildren(...view.chips.map((c) =>
     h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-filter": c.id, "aria-pressed": String(c.pressed) }, c.label)));
 
@@ -248,6 +297,62 @@ $("floors").addEventListener("toggle", (event) => {
   if (event.target.open) ui.openLogs.add(id);
   else ui.openLogs.delete(id);
 }, true);
+
+// ---- profiles (owner) ----
+
+const profile = { id: null };
+
+function syncProfileFields() {
+  const kind = $("profile-form").elements.kind.value;
+  for (const field of $("profile-form").querySelectorAll("[data-for]")) {
+    field.hidden = !field.dataset.for.split(" ").includes(kind);
+  }
+}
+
+function openProfile(id) {
+  const agent = data?.agents.find((a) => a.id === id);
+  if (!agent || !owner()) return;
+  profile.id = id;
+  const f = $("profile-form").elements;
+  $("profile-title").textContent = agent.kind === "review" ? `What is ${agent.name}?` : `Profile for ${agent.displayName}`;
+  $("profile-reported").textContent = [`Reported as ${agent.name} on floor ${agent.machine}`, agent.detail].filter(Boolean).join(" · ");
+  f.kind.value = agent.kind === "review" ? "" : agent.kind;
+  f.displayName.value = agent.displayName || agent.name;
+  f.title.value = agent.title || "";
+  f.department.value = agent.department || "";
+  f.note.value = agent.note || "";
+  $("profile-error").hidden = true;
+  syncProfileFields();
+  $("profile").showModal();
+}
+
+document.addEventListener("click", (event) => {
+  const id = event.target.closest?.("[data-edit]")?.dataset.edit;
+  if (id) openProfile(id);
+});
+
+$("profile-form").addEventListener("change", syncProfileFields);
+$("profile-cancel").addEventListener("click", () => $("profile").close());
+
+$("profile-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  const fail = (text) => {
+    $("profile-error").textContent = text;
+    $("profile-error").hidden = false;
+  };
+  if (!f.kind.value) return fail("Choose staff, equipment or ignore.");
+  try {
+    await api("/api/profile", {
+      id: profile.id, kind: f.kind.value, displayName: f.displayName.value,
+      title: f.title.value, department: f.department.value, note: f.note.value,
+    });
+    $("profile").close();
+    refresh();
+  } catch (err) {
+    fail(err.status === 403 ? "Only the owner can change this." : "The hub did not save that. Try again.");
+  }
+});
 
 // ---- start ----
 

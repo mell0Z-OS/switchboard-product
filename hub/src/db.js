@@ -80,6 +80,26 @@ const MIGRATIONS = [
   -- Accounts replace the phase 1 admin token.
   DELETE FROM meta WHERE key = 'admin_token_hash';
   `,
+  `
+  -- What discovery reports alongside each agent.
+  ALTER TABLE agents ADD COLUMN source TEXT NOT NULL DEFAULT 'config';
+  ALTER TABLE agents ADD COLUMN detail TEXT;
+  ALTER TABLE agents ADD COLUMN assignments TEXT NOT NULL DEFAULT '[]';
+
+  -- What the owner decided about each thing a floor reports: whether it is
+  -- staff or equipment, and for staff a name, title and department. A profile
+  -- outlives the agent row, which is replaced on every report.
+  CREATE TABLE profiles (
+    agent_id     TEXT PRIMARY KEY,
+    kind         TEXT NOT NULL CHECK (kind IN ('staff', 'equipment', 'ignored')),
+    display_name TEXT,
+    title        TEXT,
+    department   TEXT,
+    note         TEXT,
+    decided_by   TEXT NOT NULL,
+    decided_at   INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export function openDb(path = ":memory:") {

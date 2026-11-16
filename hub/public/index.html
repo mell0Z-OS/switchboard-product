@@ -65,6 +65,12 @@
         <div class="ms-cmds" id="attention-list"></div>
       </section>
 
+      <section class="stack-3" id="review" aria-label="To review" hidden>
+        <h2 class="ms-label section-head" id="review-head">To review</h2>
+        <p class="lede">These were found on your floors. Staff make their own decisions, do the work and take direction. Anything else is equipment. <span id="review-who"></span></p>
+        <div class="ms-cmds" id="review-list"></div>
+      </section>
+
       <div class="columns">
         <section class="columns__main" aria-label="Staff">
           <h2 class="ms-label section-head">Staff by floor</h2>
@@ -79,6 +85,22 @@
             </div>
           </div>
           <div class="stack-4" id="floors"></div>
+
+          <section class="stack-3 equipment" id="equipment" aria-label="Equipment" hidden>
+            <h2 class="ms-label section-head" id="equipment-head">Equipment</h2>
+            <p class="lede">Staff make their own decisions, do the work and take direction. Equipment is what they use to do it. It is listed here so you know it is there, but it does not take instructions.</p>
+            <div class="ms-tablewrap">
+              <table class="equip">
+                <thead><tr><th>Equipment</th><th>What it is</th><th>Where</th><th>Condition</th><th><span class="ms-sr">Change</span></th></tr></thead>
+                <tbody id="equipment-rows"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <details class="ignored" id="ignored" hidden>
+            <summary class="ms-meta" id="ignored-head">Ignored</summary>
+            <div class="ms-cmds" id="ignored-list"></div>
+          </details>
         </section>
 
         <aside class="columns__side" aria-label="Recent work orders">
@@ -93,6 +115,40 @@
       </footer>
     </main>
   </div>
+
+  <dialog id="profile" class="dialog" aria-labelledby="profile-title">
+    <form id="profile-form" method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="profile-title"></h2>
+      <p class="ms-meta" id="profile-reported"></p>
+      <fieldset class="choices">
+        <legend class="ms-field__label">What is it?</legend>
+        <label class="choice"><input type="radio" name="kind" value="staff"> <span><b>Staff.</b> A model decides its next step, it acts, and it can be directed.</span></label>
+        <label class="choice"><input type="radio" name="kind" value="equipment"> <span><b>Equipment.</b> A tool staff use. It does not take instructions.</span></label>
+        <label class="choice"><input type="radio" name="kind" value="ignored"> <span><b>Ignore.</b> Leave it off this page.</span></label>
+      </fieldset>
+      <label class="ms-field" data-for="staff equipment">
+        <span class="ms-field__label">Name</span>
+        <input class="ms-input" name="displayName" maxlength="64" autocomplete="off">
+      </label>
+      <label class="ms-field" data-for="staff">
+        <span class="ms-field__label">Title</span>
+        <input class="ms-input" name="title" maxlength="64" autocomplete="off" placeholder="File Clerk">
+      </label>
+      <label class="ms-field" data-for="staff">
+        <span class="ms-field__label">Department</span>
+        <input class="ms-input" name="department" maxlength="64" autocomplete="off" placeholder="Records">
+      </label>
+      <label class="ms-field" data-for="equipment">
+        <span class="ms-field__label">What it is</span>
+        <input class="ms-input" name="note" maxlength="200" autocomplete="off" placeholder="Runs language models on this machine">
+      </label>
+      <p class="ms-field__error" id="profile-error" role="alert" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--secondary" id="profile-cancel">Cancel</button>
+        <button type="submit" class="ms-btn ms-btn--primary">Save</button>
+      </div>
+    </form>
+  </dialog>
 </div>
 
 </body>

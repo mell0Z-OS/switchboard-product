@@ -100,3 +100,33 @@ a:hover { color: var(--ink); }
   .page { gap: var(--space-6); }
   .page__title { font-size: 32px; }
 }
+
+/* Role line, assignments */
+.lede { margin: 0; max-width: 44rem; }
+.jobs { display: flex; flex-direction: column; gap: 6px; }
+.job { display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-3); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.job__body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.job__title { font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+
+/* Equipment */
+.equipment { margin-top: var(--space-4); }
+.equip { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 14px; }
+.equip th { padding: 10px var(--space-2); text-align: left; font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.equip td { padding: var(--space-2); border-bottom: 1px solid var(--line); vertical-align: middle; }
+.equip tr:last-child td { border-bottom: 0; }
+.equip th:first-child, .equip td:first-child { padding-left: var(--space-4); }
+.equip__name { font-weight: 600; overflow-wrap: anywhere; }
+.equip__act { text-align: right; padding-right: var(--space-3); white-space: nowrap; }
+.ignored > summary { cursor: pointer; width: fit-content; margin-bottom: var(--space-2); }
+
+/* Profile dialog */
+.dialog { width: min(480px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-overlay); }
+.dialog::backdrop { background: color-mix(in srgb, var(--ink) 40%, transparent); }
+.dialog__form { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-6); }
+.dialog__title { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+.dialog__actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.choices { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.choices legend { padding: 0; margin-bottom: var(--space-2); }
+.choice { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.choice input { margin: 4px 0 0; accent-color: var(--accent); }

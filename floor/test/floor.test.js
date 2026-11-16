@@ -112,6 +112,7 @@ test("snapshot reads systemctl and does not throw when it is missing", async () 
   const cfg = loadConfig(JSON.stringify({
     machine: "mellonbot",
     endpoint: "http://hub.example:7420/api/report",
+    discover: { claudeCode: false, systemd: false },
     agents: [
       { name: "filekeeper-bot", unit: "filekeeper-bot", version: "0.6.0", playgroundUrl: "http://pi:3000/playground" },
       { name: "quiet", status: "running" },
@@ -149,6 +150,7 @@ test("a crashed inflight command is finished, then a new one is acked and run on
   const cfg = loadConfig(JSON.stringify({
     machine: "mellonbot",
     endpoint: `http://127.0.0.1:${port}/api/report`,
+    discover: { claudeCode: false, systemd: false },
     token: TOKEN,
     stateFile: join(dir, "state.json"),
     agents: [{

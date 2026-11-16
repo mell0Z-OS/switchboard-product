@@ -71,6 +71,30 @@ function cleanLogs(v) {
   return lines.slice(-30);
 }
 
+const SOURCES = new Set(["config", "systemd", "claude-code"]);
+const MAX_ASSIGNMENTS = 20;
+const stamp = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : null);
+
+function cleanAssignments(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const raw of v.slice(0, MAX_ASSIGNMENTS)) {
+    if (!raw || typeof raw !== "object") continue;
+    const id = clip(raw.id, 80);
+    const title = clip(raw.title, 120);
+    if (!id || !title) continue;
+    out.push({
+      id,
+      title,
+      status: raw.status === "busy" ? "busy" : "idle",
+      startedAt: stamp(raw.startedAt),
+      updatedAt: stamp(raw.updatedAt),
+      where: orNull(raw.where, 200),
+    });
+  }
+  return out;
+}
+
 function normaliseAgent(raw, machine, now) {
   if (!raw || typeof raw !== "object") return null;
   const name = cleanName(raw.name);
@@ -86,6 +110,9 @@ function normaliseAgent(raw, machine, now) {
     playgroundUrl: cleanUrl(raw.playgroundUrl),
     currentTask: orNull(raw.currentTask, 200),
     logs: cleanLogs(raw.logs),
+    source: SOURCES.has(raw.source) ? raw.source : "config",
+    detail: orNull(raw.detail, 200),
+    assignments: cleanAssignments(raw.assignments),
   };
 }
 
@@ -101,6 +128,9 @@ function publicAgent(row, now) {
     playgroundUrl: row.playground_url,
     currentTask: row.current_task,
     logs: JSON.parse(row.logs),
+    source: row.source,
+    detail: row.detail,
+    assignments: JSON.parse(row.assignments),
   };
 }
 
@@ -141,8 +171,8 @@ export class Registry {
       ack: db.prepare("UPDATE commands SET state = 'acked', acked_at = ? WHERE id = ? AND machine = ? AND state = 'queued'"),
       dropAgents: db.prepare("DELETE FROM agents WHERE machine = ?"),
       putAgent: db.prepare(
-        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       agent: db.prepare("SELECT * FROM agents WHERE id = ?"),
       allAgents: db.prepare("SELECT * FROM agents"),
@@ -185,7 +215,7 @@ export class Registry {
       if (cleaned) {
         this.q.dropAgents.run(machine);
         for (const a of cleaned) {
-          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs));
+          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments));
         }
       }
       this.q.touchFloor.run(at, machine);
@@ -208,7 +238,9 @@ export class Registry {
   }
 
   // Staff page → queue. action is stop, restart, direct, or broadcast.
-  enqueue({ action, agentId, message, now }) {
+  // takesOrders(agentRow) says whether that agent may be given instructions;
+  // equipment and things awaiting review may not.
+  enqueue({ action, agentId, message, now, takesOrders = () => true }) {
     const at = Number(now) || Date.now();
     if (!ACTIONS.has(action)) return { error: "bad_action", status: 400 };
     const text = clip(message, 2000);
@@ -218,12 +250,13 @@ export class Registry {
       this.#expireAcks(at);
       const made = [];
       if (action === "broadcast") {
-        const targets = this.q.allAgents.all().filter((a) => presence(a.last_seen, at) === "online");
+        const targets = this.q.allAgents.all().filter((a) => presence(a.last_seen, at) === "online" && takesOrders(a));
         if (!targets.length) return { error: "no_online_agents", status: 409 };
         for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at));
       } else {
         const agent = this.q.agent.get(typeof agentId === "string" ? agentId : "");
         if (!agent) return { error: "unknown_agent", status: 404 };
+        if (!takesOrders(agent)) return { error: "not_staff", status: 409 };
         made.push(this.#add(agent, action, action === "direct" ? text : null, null, at));
       }
       const over = this.q.finishedCount.get().n - MAX_FINISHED;

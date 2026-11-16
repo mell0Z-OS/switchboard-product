@@ -16,6 +16,7 @@
 import { createHttpApp, json, readJson, reply } from "../../shared/http.js";
 import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
+import { Profiles } from "./profiles.js";
 
 export const APP = "wardroom-hub";
 
@@ -38,8 +39,10 @@ function sessionCookie(request, value, maxAgeSec) {
   return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${https ? "; Secure" : ""}`;
 }
 
-export function createApp({ registry, auth, site, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ registry, auth, site, profiles, version = "dev", publicDir = null, clock = Date.now }) {
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
+  const decided = profiles || new Profiles(registry.db, { clock });
+  const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
 
   // Wrap a handler so it only runs for a signed-in person.
   const person = (handler) => async (request, info, url) => {
@@ -72,7 +75,21 @@ export function createApp({ registry, auth, site, version = "dev", publicDir = n
 
     "GET /api/me": person((who) => json(who)),
 
-    "GET /api/agents": person(() => json(registry.agents(clock()))),
+    // Every reported agent with the owner's decision merged in: kind is staff,
+    // equipment, ignored or review; staff carry a name, title and department.
+    "GET /api/agents": person(() => {
+      const out = registry.agents(clock());
+      return json({ agents: decided.decorate(out.agents), now: out.now });
+    }),
+
+    // Owner only. Body: { id, kind, displayName?, title?, department?, note? }.
+    // kind is staff, equipment or ignored; "review" withdraws the decision.
+    "POST /api/profile": person(async (who, request) => {
+      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(decided.set(read.body.id, read.body, who.username));
+    }),
 
     // Enrolled floors, including ones with nobody on staff yet.
     "GET /api/floors": person(() => {
@@ -92,7 +109,8 @@ export function createApp({ registry, auth, site, version = "dev", publicDir = n
       const read = await readJson(request);
       if (read.error) return read.error;
       const { action, agentId, message } = read.body;
-      return reply(registry.enqueue({ action, agentId, message, now: clock() }));
+      // Only staff take instructions; equipment and things awaiting review do not.
+      return reply(registry.enqueue({ action, agentId, message, now: clock(), takesOrders: isStaff }));
     }),
 
     // Body: { agents?, acks?, results? }.
