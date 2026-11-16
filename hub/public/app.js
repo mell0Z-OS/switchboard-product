@@ -84,7 +84,7 @@ async function refresh() {
   clearTimeout(timer);
   try {
     const [agents, floors, commands] = await Promise.all([api("/api/agents"), api("/api/floors"), api("/api/commands")]);
-    data = { agents: agents.agents, floors: floors.floors, commands: commands.commands, now: agents.now, at: Date.now() };
+    data = { agents: agents.agents, floors: floors.floors, commands: commands.commands, pending: commands.pending || [], now: agents.now, at: Date.now() };
     $("stale").hidden = true;
   } catch (err) {
     if (err.status === 403) return showSignIn("You were signed out. Sign in again.");
@@ -124,6 +124,20 @@ function card(m) {
           h("div", { class: "job__body" }, h("span", { class: "job__title" }, j.title), h("span", { class: "ms-meta" }, j.meta)))))
       : null,
     log,
+    m.canRestart || m.canStop
+      ? h("div", { class: "ms-card__row" },
+        h("span", { class: "ms-spacer" }),
+        m.canRestart ? h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-act": "restart", "data-id": m.id, "data-name": m.name }, "Start over") : null,
+        m.canStop ? h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-act": "stop", "data-id": m.id, "data-name": m.name }, "Pull off the job") : null)
+      : null,
+    m.canDirect
+      ? h("form", { class: "ms-card__row", "data-direct": m.id },
+        h("input", { class: "ms-input", name: "message", maxlength: "2000", autocomplete: "off", placeholder: `Give ${m.name} instructions`, "aria-label": `Give ${m.name} instructions`, "data-keep": `direct:${m.id}` }),
+        h("button", { type: "submit", class: "ms-btn ms-btn--primary" }, "Send"))
+      : h("p", { class: "ms-meta card__note" }, m.canRestart || m.canStop
+        ? `${m.name} cannot take written instructions from this page.`
+        : `${m.name}'s floor reports their work but cannot pass on instructions yet.`),
+    m.canDirect && m.out ? h("p", { class: "ms-meta card__note" }, `${m.name} is out. Instructions wait until they check back in.`) : null,
     m.workspaceUrl || owner()
       ? h("div", { class: "ms-card__row" },
         m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, "Open workspace") : null,
@@ -181,7 +195,7 @@ function floor(f) {
 }
 
 function order(o) {
-  return h("div", { class: `ms-cmd${o.failed ? " ms-cmd--fail" : ""}` },
+  return h("div", { class: `ms-cmd${o.failed ? " ms-cmd--fail" : o.pending ? " ms-cmd--warn" : ""}` },
     pill(o.pill, o.glyph, o.state, o.mark),
     h("div", { class: "ms-cmd__body" },
       h("span", { class: "ms-cmd__what" }, h("b", {}, o.action), ` ${o.target}`),
@@ -191,6 +205,20 @@ function order(o) {
 }
 
 function attentionItem(item) {
+  if (item.kind === "signoff") {
+    const o = item.order;
+    return h("div", { class: "ms-cmd ms-cmd--warn" },
+      pill(o.pill, o.glyph, o.state, o.mark),
+      h("div", { class: "ms-cmd__body" },
+        h("span", { class: "ms-cmd__what" }, item.text),
+        o.message ? h("span", { class: "order__quote" }, `“${o.message}”`) : null,
+        h("span", { class: "ms-meta" }, item.meta)),
+      owner()
+        ? h("div", { class: "ms-cmd__actions" },
+          h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-signoff": item.id, "data-approve": "yes" }, "Sign off"),
+          h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-signoff": item.id, "data-approve": "no" }, "Decline"))
+        : h("div", { class: "ms-cmd__actions" }, h("span", { class: "ms-meta" }, "The owner decides")));
+  }
   if (item.kind === "failed") {
     const o = item.order;
     return h("div", { class: "ms-cmd ms-cmd--fail" },
@@ -254,6 +282,20 @@ function draw() {
     h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-filter": c.id, "aria-pressed": String(c.pressed) }, c.label)));
 
   const floors = $("floors");
+  // Redrawing replaces the cards; carry over anything being typed into them.
+  const typed = new Map([...floors.querySelectorAll("[data-keep]")].map((el) => [el.dataset.keep, el.value]));
+  const focus = document.activeElement?.dataset?.keep
+    ? { key: document.activeElement.dataset.keep, start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd }
+    : null;
+  queueMicrotask(() => {
+    for (const el of floors.querySelectorAll("[data-keep]")) {
+      if (typed.get(el.dataset.keep)) el.value = typed.get(el.dataset.keep);
+      if (focus?.key === el.dataset.keep) {
+        el.focus();
+        el.setSelectionRange(focus.start, focus.end);
+      }
+    }
+  });
   if (view.noFloors) {
     floors.replaceChildren(empty("No floors yet", "A floor is a machine that checks in to this hub. Enrol one on the hub with: wardroom-hub floor add <name>, then start the floor service on that machine with the token it prints."));
   } else if (view.noMatches) {
@@ -297,6 +339,92 @@ $("floors").addEventListener("toggle", (event) => {
   if (event.target.open) ui.openLogs.add(id);
   else ui.openLogs.delete(id);
 }, true);
+
+// ---- direction ----
+
+const ORDER_ERRORS = {
+  message_required: "Write the instructions first.",
+  not_staff: "Only staff take instructions.",
+  cannot_do_that: "That floor cannot carry this out for them.",
+  unknown_agent: "They are no longer on the staff list.",
+  no_online_agents: "Nobody who can take a memo is checked in right now.",
+  owner_only: "Only the owner can do that.",
+  not_pending: "That one has already been decided.",
+};
+
+let flashTimer = null;
+function flash(text, bad = false) {
+  const el = $("flash");
+  el.className = `ms-alert${bad ? " ms-alert--fail" : ""}`;
+  $("flash-text").textContent = text;
+  el.hidden = false;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { el.hidden = true; }, 7000);
+}
+
+// Send a work order. Returns true when the hub took it.
+async function sendOrder(body, done) {
+  try {
+    const res = await fetch("/api/commands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json();
+    if (res.status === 403 && out.error === "forbidden") return showSignIn("You were signed out. Sign in again."), false;
+    if (!res.ok) return flash(ORDER_ERRORS[out.error] || "The hub did not take that. Try again.", true), false;
+    flash(out.held ? "Sent to the owner for sign-off. It will not start until they sign off." : done);
+    refresh();
+    return true;
+  } catch {
+    flash("The hub did not answer. Nothing was sent.", true);
+    return false;
+  }
+}
+
+$("floors").addEventListener("submit", async (event) => {
+  const id = event.target.dataset?.direct;
+  if (!id) return;
+  event.preventDefault();
+  const input = event.target.elements.message;
+  const message = input.value.trim();
+  if (!message) return flash(ORDER_ERRORS.message_required, true);
+  if (await sendOrder({ action: "direct", agentId: id, message }, "Instructions sent.")) {
+    for (const el of document.querySelectorAll(`[data-keep="direct:${CSS.escape(id)}"]`)) el.value = "";
+  }
+});
+
+$("floors").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-act]");
+  if (!button) return;
+  const { act, id, name } = button.dataset;
+  const ask = act === "stop"
+    ? `Pull ${name} off the job? They stop what they are doing.`
+    : `Start ${name} over? They stop and begin again from the start.`;
+  if (confirm(ask)) sendOrder({ action: act, agentId: id }, act === "stop" ? `${name} is being pulled off the job.` : `${name} is starting over.`);
+});
+
+$("attention-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-signoff]");
+  if (!button) return;
+  const approve = button.dataset.approve === "yes";
+  try {
+    await api("/api/signoff", { id: button.dataset.signoff, approve });
+    flash(approve ? "Signed off. It starts at the next check-in." : "Declined. It will not be carried out.");
+  } catch (err) {
+    flash(err.status === 409 ? ORDER_ERRORS.not_pending : err.status === 403 ? ORDER_ERRORS.owner_only : "The hub did not take that. Try again.", true);
+  }
+  refresh();
+});
+
+$("memo-open").addEventListener("click", () => {
+  $("memo-form").reset();
+  $("memo").showModal();
+});
+$("memo-cancel").addEventListener("click", () => $("memo").close());
+$("memo-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = event.target.elements.message.value.trim();
+  if (!message) return;
+  $("memo").close();
+  await sendOrder({ action: "broadcast", message }, "Memo sent to all staff who are checked in.");
+});
 
 // ---- profiles (owner) ----
 

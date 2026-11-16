@@ -18,7 +18,8 @@ It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is
 | 1 | 1. Hub | Built. The lab's tests pass against the hub. Pointing the mellonbot floor at a hub on the network is the one step left (below). |
 | 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the Wardroom design system. Seeing the three real floors on it waits on the step above. |
 | 1 | 3. Discovery | Built: Claude Code sessions appear as assignments and person-installed systemd services appear for review, with no agents written in the floor's config. The owner gives staff a name, title and department and files everything else as equipment. Seeing HQ's and the laptop's sessions on a real hub waits on running the floor service there. |
-| 1 | 4. Direction | Not started. The Staff page is still read-only. |
+| 1 | 4. Direction | Built: instructions, start over, pull off the job and the all-staff memo from the Staff page; every work order shows who sent it; a manager's risky order waits for the owner's sign-off. Discovered Claude Code sessions still cannot be given instructions (see below). |
+| 1 | 5. Subcontractors | Not started. |
 | 2 | 1. Foundations | Built and tested on PGlite. Not yet run on PostgreSQL or on a rented server. |
 | 2 | 2. Tenants and enrolment | Built: new-tenant form, one-time install codes, the code-for-credential exchange, revoke, and `wardroom-hub enrol` on the hub. The one-command install waits on packaging (plan 1 phase 6) and the repository (plan 2 phase 4); until then the install command is the enrol step alone. |
 | 2 | 3. Site health | Built: hubs check in once a minute with their version and two counts, the console flags a hub that goes quiet (10 minutes by default) and clears the flag when it returns. Alerts show in the console only; nothing is emailed or pushed. Flagging out-of-date hubs waits on releases. |
@@ -41,6 +42,8 @@ npm start                                                              # Staff p
 
 - People sign in on the Staff page with an account kept on the hub. There are two roles, owner and manager. Only the owner decides what is staff and what is equipment, and edits staff profiles.
 - Only staff take instructions. Equipment, and anything not yet reviewed, is refused.
+- Every work order records who sent it. The owner's orders go straight out. A manager's order waits for the owner's sign-off when it pulls staff off the job, starts them over, is an all-staff memo, or its wording suggests deleting, sending something out, spending money, touching passwords or keys, or shipping a change (`hub/src/signoff.js`). The wording check reads the words only and errs towards asking.
+- A floor says what it can carry out for each member of staff, and the page offers only that. A floor never learns who sent an order.
 - An enrolled hub checks in to the provider once a minute with its version, floor count and staff count. Nothing else leaves the site.
 - A floor may call only `POST /api/report`, with its own bearer token.
 - `WARDROOM_DEV_NO_AUTH=1` lets a browser on the hub machine itself in as an owner without signing in. Development only.
@@ -60,7 +63,7 @@ The config needs `machine` and `endpoint`, the hub's `/api/report` URL. `agents`
 - **Claude Code**, with each live session as an assignment. It reads `~/.claude/sessions/`, a layout that belongs to Claude Code and may change between versions; a file it cannot read is skipped.
 - **Services a person installed** under systemd (`~/.config/systemd/user`, `/etc/systemd/system`). The owner decides on the Staff page whether each is staff or equipment.
 
-Turn either off with `"discover": { "claudeCode": false, "systemd": false }`. An agent written in `agents` wins over a discovered one of the same name, so drop a hand-written `claude-code` entry to get live sessions. Discovered things are reported only: the floor runs commands just for agents in its config.
+Turn either off with `"discover": { "claudeCode": false, "systemd": false }`. An agent written in `agents` wins over a discovered one of the same name, so drop a hand-written `claude-code` entry to get live sessions. Discovered things are reported only: the floor runs commands just for agents in its config. So a discovered Claude Code session shows its assignments but takes no instructions from the Staff page yet. How a floor should start or message a Claude Code session, and with what permissions, is not decided.
 
 The wire protocol is the lab reporter's, with three optional fields added (`source`, `detail`, `assignments`).
 

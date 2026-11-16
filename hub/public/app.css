@@ -130,3 +130,10 @@ a:hover { color: var(--ink); }
 .choice { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
 .choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .choice input { margin: 4px 0 0; accent-color: var(--accent); }
+
+/* Direction */
+.page__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.tone-warn { color: var(--status-warn); }
+.card__note { margin: 0; }
+.memo__text { min-height: 96px; padding: var(--space-2) var(--space-3); resize: vertical; }
+.ms-cmd__actions { align-items: center; flex-wrap: wrap; }

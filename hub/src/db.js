@@ -100,6 +100,22 @@ const MIGRATIONS = [
     decided_at   INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  -- Which actions a floor can carry out for an agent: a JSON list, or NULL
+  -- when the floor did not say (the lab reporter), which means "try anything".
+  ALTER TABLE agents ADD COLUMN can TEXT;
+
+  -- Work orders: who sent each command, and the owner's sign-off when the
+  -- sender needed one. state gains 'pending' (waiting for sign-off) and
+  -- 'declined'. batch ties together the commands of one all-staff memo.
+  ALTER TABLE commands ADD COLUMN sent_by TEXT;
+  ALTER TABLE commands ADD COLUMN sent_by_name TEXT;
+  ALTER TABLE commands ADD COLUMN sent_role TEXT;
+  ALTER TABLE commands ADD COLUMN batch TEXT;
+  ALTER TABLE commands ADD COLUMN risk TEXT;
+  ALTER TABLE commands ADD COLUMN decided_by TEXT;
+  ALTER TABLE commands ADD COLUMN decided_at INTEGER;
+  `,
 ];
 
 export function openDb(path = ":memory:") {

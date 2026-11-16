@@ -17,6 +17,7 @@ import { createHttpApp, json, readJson, reply } from "../../shared/http.js";
 import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
+import { holdReason } from "./signoff.js";
 
 export const APP = "wardroom-hub";
 
@@ -110,7 +111,18 @@ export function createApp({ registry, auth, site, profiles, version = "dev", pub
       if (read.error) return read.error;
       const { action, agentId, message } = read.body;
       // Only staff take instructions; equipment and things awaiting review do not.
-      return reply(registry.enqueue({ action, agentId, message, now: clock(), takesOrders: isStaff }));
+      // Every order records who sent it. A manager's risky order waits for the owner.
+      const hold = holdReason({ role: who.role, action, message });
+      return reply(registry.enqueue({ action, agentId, message, now: clock(), takesOrders: isStaff, sender: who, hold }));
+    }),
+
+    // Owner only. Body: { id, approve }. Signs off or declines a waiting order.
+    "POST /api/signoff": person(async (who, request) => {
+      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
+      return reply(registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() }));
     }),
 
     // Body: { agents?, acks?, results? }.

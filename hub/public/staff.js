@@ -66,6 +66,10 @@ export function staffMember(agent, now) {
     department: agent.department || "",
     role: [agent.title, agent.department].filter(Boolean).join(" · "),
     jobs,
+    // What this floor can carry out for them. No list from the floor means it did not say: offer everything.
+    canDirect: !agent.can || agent.can.includes("direct"),
+    canStop: !agent.can || agent.can.includes("stop"),
+    canRestart: !agent.can || agent.can.includes("restart"),
     floor: agent.machine,
     state,
     task,
@@ -118,18 +122,36 @@ const ORDER_STATES = {
   acked: { state: "In progress", pill: "ms-pill--run", glyph: "ms-glyph--ring", mark: "" },
   done: { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
   failed: { state: "Not done", pill: "ms-pill--fail ms-pill--solid", glyph: "ms-glyph--x", mark: "×" },
+  pending: { state: "Sign-off", pill: "ms-pill--warn ms-pill--solid", glyph: "ms-glyph--bang", mark: "!" },
+  declined: { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
+};
+
+// "Sam wants to …" on a sign-off.
+const WANTS = {
+  direct: (name) => `give ${name} instructions`,
+  restart: (name) => `start ${name} over`,
+  stop: (name) => `pull ${name} off the job`,
+  broadcast: (name, n) => `send an all-staff memo to ${n} staff`,
 };
 
 export function workOrder(command, now) {
   const action = ORDER_ACTIONS[command.action] || { label: command.action, to: false, failed: "did not finish" };
-  const meta = [`${span(now - command.createdAt)} ago`, `floor ${command.machine}`];
+  const meta = [command.sentByName || command.sentBy, `${span(now - command.createdAt)} ago`, `floor ${command.machine}`].filter(Boolean);
   if (command.state === "queued") meta.push("starts at the next check-in");
+  if (command.state === "pending") meta.push("waiting for the owner");
+  if (command.decidedBy && command.state !== "declined") meta.push(`signed off by ${command.decidedBy}`);
   if (command.state === "done" && command.finishedAt) meta.push(`done in ${span(command.finishedAt - command.createdAt)}`);
   const plain = command.output === "ok" || command.output === "failed" || !command.output;
   return {
     id: command.id,
     ...(ORDER_STATES[command.state] || ORDER_STATES.queued),
     failed: command.state === "failed",
+    pending: command.state === "pending",
+    sentBy: command.sentByName || command.sentBy || "Someone",
+    risk: command.risk || "",
+    batch: command.batch || null,
+    wants: (WANTS[command.action] || ((name) => `direct ${name}`)),
+    waiting: span(now - command.createdAt),
     action: action.label,
     target: `${action.to ? "to " : ""}${command.agentName}`,
     agentName: command.agentName,
@@ -145,7 +167,24 @@ const matches = (member, query) =>
     .some((text) => String(text).toLowerCase().includes(query));
 
 // Everything the page draws. filter is "all" or a state name; query is free text.
-export function buildView({ agents = [], floors = [], commands = [], now, filter = "all", query = "" }) {
+// One sign-off per order; an all-staff memo is one sign-off for all its copies.
+function signoffs(pending, now) {
+  const seen = new Map();
+  for (const c of pending) {
+    const key = c.batch || c.id;
+    if (seen.has(key)) seen.get(key).count += 1;
+    else seen.set(key, { order: workOrder(c, now), count: 1 });
+  }
+  return [...seen.values()].map(({ order, count }) => ({
+    kind: "signoff",
+    id: order.id,
+    order,
+    text: `${order.sentBy} wants to ${order.wants(order.agentName, count)}`,
+    meta: [`waiting ${order.waiting}`, order.risk].filter(Boolean).join(" · "),
+  }));
+}
+
+export function buildView({ agents = [], floors = [], commands = [], pending = [], now, filter = "all", query = "" }) {
   // kind comes from the hub: staff, equipment, ignored, or review (undecided).
   const kindOf = (a) => a.kind || "staff";
   const staff = agents.filter((a) => kindOf(a) === "staff").map((a) => staffMember(a, now));
@@ -182,15 +221,18 @@ export function buildView({ agents = [], floors = [], commands = [], now, filter
   const plus = (n) => (capped ? `${n}+` : String(n));
   const names = (list) => (list.length ? list.slice(0, 2).map((m) => m.name).join(", ") + (list.length > 2 ? ` +${list.length - 2}` : "") : "nobody");
 
+  const waiting = signoffs(pending, now);
   const tiles = [
     { label: "Busy", value: String(count("Busy")), sub: `of ${staff.length} on staff`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
     { label: "Available", value: String(count("Available")), sub: names(staff.filter((m) => m.state === "Available")), glyph: "ms-glyph--disc", mark: "", tone: "tone-ok" },
     { label: "Out", value: String(count("Out")), sub: names(staff.filter((m) => m.out)), glyph: "ms-glyph--hollow", mark: "", tone: "tone-off" },
+    { label: "Sign-offs", value: String(waiting.length), sub: waiting.length ? `waiting ${waiting[0].order.waiting}` : "none waiting", glyph: "ms-glyph--bang", mark: "!", tone: "tone-warn" },
     { label: "Not done 24h", value: plus(failed.length), sub: failed.length ? names(failed.map((c) => ({ name: c.agentName }))) : "nothing failed", glyph: "ms-glyph--x", mark: "×", tone: "tone-fail" },
     { label: "Instructions 24h", value: plus(recent.length), sub: `${recent.filter((c) => c.state === "done").length} done`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
   ];
 
   const attention = [
+    ...waiting,
     ...failed.slice(0, 5).map((c) => ({ kind: "failed", order: workOrder(c, now) })),
     ...staff.filter((m) => m.notCheckingIn).map((m) => ({ kind: "out", member: m })),
   ];

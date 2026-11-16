@@ -49,7 +49,14 @@
           <h1 class="page__title">Staff</h1>
           <span class="ms-meta" id="summary" aria-live="polite">Loading…</span>
         </div>
+        <div class="page__actions">
+          <button type="button" class="ms-btn ms-btn--secondary" id="memo-open">All-staff memo…</button>
+        </div>
       </section>
+
+      <div class="ms-alert" id="flash" role="status" hidden>
+        <div class="ms-alert__body"><p class="ms-alert__text" id="flash-text"></p></div>
+      </div>
 
       <div class="ms-alert ms-alert--warn" id="stale" role="status" hidden>
         <div class="ms-alert__body">
@@ -115,6 +122,21 @@
       </footer>
     </main>
   </div>
+
+  <dialog id="memo" class="dialog" aria-labelledby="memo-title">
+    <form id="memo-form" method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="memo-title">All-staff memo</h2>
+      <p class="ms-meta">Goes to every member of staff who is checked in and can take a message.</p>
+      <label class="ms-field">
+        <span class="ms-field__label">Memo</span>
+        <textarea class="ms-input memo__text" name="message" maxlength="2000" rows="4" required></textarea>
+      </label>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--secondary" id="memo-cancel">Cancel</button>
+        <button type="submit" class="ms-btn ms-btn--primary">Send memo</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="profile" class="dialog" aria-labelledby="profile-title">
     <form id="profile-form" method="dialog" class="dialog__form">

@@ -248,6 +248,16 @@ async function readVersion(agent) {
   }
 }
 
+// Which actions this floor can carry out for an agent. Mirrors executeCommand.
+export function capabilities(agent) {
+  const can = [];
+  if (agent.hooks?.direct || agent.messageUrl) can.push("direct");
+  for (const action of ["stop", "restart"]) {
+    if (agent.hooks?.[action] || agent.unit || agent.pm2) can.push(action);
+  }
+  return can;
+}
+
 export async function snapshot(cfg, deps = {}) {
   const agents = [];
   for (const agent of cfg.agents) {
@@ -257,6 +267,7 @@ export async function snapshot(cfg, deps = {}) {
       version: await readVersion(agent),
       playgroundUrl: agent.playgroundUrl,
       logs: await recentLogs(agent, deps),
+      can: capabilities(agent),
     });
   }
   // An agent written in the config wins over a discovered one of the same name.
@@ -264,7 +275,8 @@ export async function snapshot(cfg, deps = {}) {
   for (const found of await discovered(cfg, deps)) {
     if (taken.has(slug(found.name))) continue;
     taken.add(slug(found.name));
-    agents.push(found);
+    // Discovered things are reported, not controlled.
+    agents.push({ ...found, can: [] });
   }
   return agents;
 }

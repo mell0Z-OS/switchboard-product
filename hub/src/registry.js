@@ -72,6 +72,9 @@ function cleanLogs(v) {
 }
 
 const SOURCES = new Set(["config", "systemd", "claude-code"]);
+const CAN = ["direct", "stop", "restart"];
+// May this agent row be given this action? An all-staff memo is delivered as a direct message.
+const able = (row, action) => row.can === null || JSON.parse(row.can).includes(action === "broadcast" ? "direct" : action);
 const MAX_ASSIGNMENTS = 20;
 const stamp = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : null);
 
@@ -113,6 +116,7 @@ function normaliseAgent(raw, machine, now) {
     source: SOURCES.has(raw.source) ? raw.source : "config",
     detail: orNull(raw.detail, 200),
     assignments: cleanAssignments(raw.assignments),
+    can: Array.isArray(raw.can) ? CAN.filter((a) => raw.can.includes(a)) : null,
   };
 }
 
@@ -131,6 +135,7 @@ function publicAgent(row, now) {
     source: row.source,
     detail: row.detail,
     assignments: JSON.parse(row.assignments),
+    can: row.can === null ? null : JSON.parse(row.can),
   };
 }
 
@@ -149,6 +154,13 @@ function publicCommand(row) {
     finishedAt: row.finished_at,
     ok: row.ok === null ? null : row.ok === 1,
     output: row.output,
+    sentBy: row.sent_by,
+    sentByName: row.sent_by_name,
+    sentRole: row.sent_role,
+    batch: row.batch,
+    risk: row.risk,
+    decidedBy: row.decided_by,
+    decidedAt: row.decided_at,
   };
 }
 
@@ -171,20 +183,26 @@ export class Registry {
       ack: db.prepare("UPDATE commands SET state = 'acked', acked_at = ? WHERE id = ? AND machine = ? AND state = 'queued'"),
       dropAgents: db.prepare("DELETE FROM agents WHERE machine = ?"),
       putAgent: db.prepare(
-        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments, can) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       agent: db.prepare("SELECT * FROM agents WHERE id = ?"),
       allAgents: db.prepare("SELECT * FROM agents"),
       queued: db.prepare("SELECT * FROM commands WHERE machine = ? AND state = 'queued' ORDER BY seq LIMIT ?"),
       recent: db.prepare("SELECT * FROM commands ORDER BY seq DESC LIMIT 50"),
       addCommand: db.prepare(
-        "INSERT INTO commands (id, machine, agent_id, agent_name, action, via, message, state, created_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
+        "INSERT INTO commands (id, machine, agent_id, agent_name, action, via, message, state, created_at, sent_by, sent_by_name, sent_role, batch, risk) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
-      finishedCount: db.prepare("SELECT COUNT(*) AS n FROM commands WHERE state IN ('done', 'failed')"),
+      finishedCount: db.prepare("SELECT COUNT(*) AS n FROM commands WHERE state IN ('done', 'failed', 'declined')"),
       trim: db.prepare(
-        "DELETE FROM commands WHERE seq IN (SELECT seq FROM commands WHERE state IN ('done', 'failed') ORDER BY seq LIMIT ?)",
+        "DELETE FROM commands WHERE seq IN (SELECT seq FROM commands WHERE state IN ('done', 'failed', 'declined') ORDER BY seq LIMIT ?)",
+      ),
+      pending: db.prepare("SELECT * FROM commands WHERE state = 'pending' ORDER BY seq LIMIT 100"),
+      approve: db.prepare("UPDATE commands SET state = 'queued', decided_by = ?, decided_at = ? WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))"),
+      decline: db.prepare(
+        "UPDATE commands SET state = 'declined', ok = 0, output = ?, finished_at = ?, decided_by = ?, decided_at = ? " +
+          "WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))",
       ),
       // Never moves backwards, whatever time a caller passes.
       touchFloor: db.prepare("UPDATE floors SET last_report = MAX(COALESCE(last_report, 0), ?) WHERE id = ?"),
@@ -215,7 +233,7 @@ export class Registry {
       if (cleaned) {
         this.q.dropAgents.run(machine);
         for (const a of cleaned) {
-          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments));
+          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can));
         }
       }
       this.q.touchFloor.run(at, machine);
@@ -232,15 +250,35 @@ export class Registry {
     return { agents: list, now: at };
   }
 
+  // The latest work orders, plus every one still waiting for sign-off (those
+  // must not scroll out of the latest 50 unseen).
   history(now) {
     this.#expireAcks(Number(now) || Date.now());
-    return { commands: this.q.recent.all().map(publicCommand) };
+    return { commands: this.q.recent.all().map(publicCommand), pending: this.q.pending.all().map(publicCommand) };
+  }
+
+  // The owner signs off or declines a pending work order. An all-staff memo is
+  // decided as a whole. by is { username, displayName }.
+  decide({ id, approve, by, now }) {
+    const at = Number(now) || Date.now();
+    return tx(this.db, () => {
+      const cmd = this.q.command.get(typeof id === "string" ? id : "");
+      if (!cmd) return { error: "unknown_command", status: 404 };
+      if (cmd.state !== "pending") return { error: "not_pending", status: 409 };
+      const n = approve
+        ? this.q.approve.run(by.username, at, cmd.id, cmd.batch).changes
+        : this.q.decline.run(`Declined by ${by.displayName || by.username}`, at, by.username, at, cmd.id, cmd.batch).changes;
+      return { ok: true, decided: n, state: approve ? "queued" : "declined" };
+    });
   }
 
   // Staff page → queue. action is stop, restart, direct, or broadcast.
   // takesOrders(agentRow) says whether that agent may be given instructions;
   // equipment and things awaiting review may not.
-  enqueue({ action, agentId, message, now, takesOrders = () => true }) {
+  // sender is { username, displayName, role }. hold is a reason string when the
+  // order must wait for the owner's sign-off; it is then stored as pending and
+  // not delivered until decide() approves it.
+  enqueue({ action, agentId, message, now, takesOrders = () => true, sender = null, hold = null }) {
     const at = Number(now) || Date.now();
     if (!ACTIONS.has(action)) return { error: "bad_action", status: 400 };
     const text = clip(message, 2000);
@@ -250,24 +288,29 @@ export class Registry {
       this.#expireAcks(at);
       const made = [];
       if (action === "broadcast") {
-        const targets = this.q.allAgents.all().filter((a) => presence(a.last_seen, at) === "online" && takesOrders(a));
+        const targets = this.q.allAgents.all().filter((a) => presence(a.last_seen, at) === "online" && takesOrders(a) && able(a, "broadcast"));
         if (!targets.length) return { error: "no_online_agents", status: 409 };
-        for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at));
+        const batch = `memo_${randomUUID()}`;
+        for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at, sender, hold, batch));
       } else {
         const agent = this.q.agent.get(typeof agentId === "string" ? agentId : "");
         if (!agent) return { error: "unknown_agent", status: 404 };
         if (!takesOrders(agent)) return { error: "not_staff", status: 409 };
-        made.push(this.#add(agent, action, action === "direct" ? text : null, null, at));
+        if (!able(agent, action)) return { error: "cannot_do_that", status: 409 };
+        made.push(this.#add(agent, action, action === "direct" ? text : null, null, at, sender, hold, null));
       }
       const over = this.q.finishedCount.get().n - MAX_FINISHED;
       if (over > 0) this.q.trim.run(over);
-      return { ok: true, commands: made.map((id) => publicCommand(this.q.command.get(id))) };
+      return { ok: true, held: Boolean(hold), commands: made.map((id) => publicCommand(this.q.command.get(id))) };
     });
   }
 
-  #add(agent, action, message, via, now) {
+  #add(agent, action, message, via, now, sender, hold, batch) {
     const id = `cmd_${randomUUID()}`;
-    this.q.addCommand.run(id, agent.machine, agent.id, agent.name, action, via, message, now);
+    this.q.addCommand.run(
+      id, agent.machine, agent.id, agent.name, action, via, message, hold ? "pending" : "queued", now,
+      sender?.username ?? null, sender?.displayName ?? null, sender?.role ?? null, batch, hold,
+    );
     return id;
   }
 
@@ -277,6 +320,8 @@ export class Registry {
       if (!raw || typeof raw !== "object" || typeof raw.id !== "string") continue;
       const cmd = this.q.command.get(raw.id);
       if (!cmd || cmd.machine !== machine || cmd.state === "done") continue;
+      // A floor is never sent an order that is waiting for sign-off or was declined.
+      if (cmd.state === "pending" || cmd.state === "declined") continue;
       const ok = raw.ok === true;
       this.q.finish.run(ok ? "done" : "failed", ok ? 1 : 0, clip(raw.output, 2000) || (ok ? "ok" : "failed"), now, now, raw.id);
     }

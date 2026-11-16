@@ -75,7 +75,7 @@ test("floors show enrolled machines, grouped staff, and honest empty states", ()
   assert.equal(view.floors[0].empty, true);
   assert.deepEqual(view.floors[1].staff.map((m) => m.name), ["archivist", "copilot"]);
   assert.equal(view.summary, "4 on staff · 4 floors, 1 open");
-  assert.deepEqual(view.tiles.map((t) => [t.label, t.value]), [["Busy", "1"], ["Available", "1"], ["Out", "2"], ["Not done 24h", "1"], ["Instructions 24h", "1"]]);
+  assert.deepEqual(view.tiles.map((t) => [t.label, t.value]), [["Busy", "1"], ["Available", "1"], ["Out", "2"], ["Sign-offs", "0"], ["Not done 24h", "1"], ["Instructions 24h", "1"]]);
   assert.deepEqual(view.chips.map((c) => c.label), ["All 4", "Busy 1", "Available 1", "Out 2"]);
   assert.deepEqual(view.attention.map((a) => a.kind), ["failed", "out", "out"]);
 
@@ -144,10 +144,43 @@ test("equipment and things to review stay off the staff floor", () => {
   assert.equal(view.attention.length, 0);
 });
 
+test("sign-offs lead the attention list, and work orders name their sender", () => {
+  const waiting = command({ id: "cmd_w", state: "pending", sentBy: "sam", sentByName: "Sam", risk: "may send something outside the company",
+    message: "Send the weekly summary to the whole family list.", createdAt: NOW - 12 * 60_000, finishedAt: null, output: null, ok: null });
+  const memo = (id, agentName) => command({ id, agentName, action: "broadcast", state: "pending", batch: "memo_1", sentBy: "sam", sentByName: "Sam",
+    risk: "goes to all staff", message: "Building maintenance at 6pm.", createdAt: NOW - 60_000, finishedAt: null, output: null, ok: null });
+  const pending = [waiting, memo("cmd_m1", "claude"), memo("cmd_m2", "filekeeper"), memo("cmd_m3", "copilot")];
+  const failed = command({ id: "cmd_f", state: "failed", ok: false, sentByName: "Ethan" });
+  const view = buildView({ commands: [...pending, failed], pending, now: NOW });
+
+  assert.deepEqual(view.attention.map((a) => a.kind), ["signoff", "signoff", "failed"]);
+  const [first, second] = view.attention;
+  assert.deepEqual([first.id, first.text, first.meta], ["cmd_w", "Sam wants to give claude instructions", "waiting 12m · may send something outside the company"]);
+  assert.equal(first.order.message, "Send the weekly summary to the whole family list.");
+  // One sign-off for the whole memo, not one per copy.
+  assert.deepEqual([second.id, second.text], ["cmd_m1", "Sam wants to send an all-staff memo to 3 staff"]);
+  assert.deepEqual(view.tiles.find((t) => t.label === "Sign-offs").value, "2");
+
+  const row = workOrder(waiting, NOW);
+  assert.deepEqual([row.state, row.pending, row.meta], ["Sign-off", true, "Sam · 12m ago · floor hq · waiting for the owner"]);
+  assert.equal(workOrder(command({ sentByName: "Ethan", decidedBy: "ethan" }), NOW).meta, "Ethan · 1m ago · floor hq · signed off by ethan · done in 2s");
+  assert.deepEqual([workOrder(command({ state: "declined", output: "Declined by Ethan" }), NOW).state, workOrder(command({ state: "declined" }), NOW).failed], ["Declined", false]);
+  assert.equal(workOrder(command({ action: "restart", state: "pending", sentByName: "Sam" }), NOW).wants("claude"), "start claude over");
+});
+
+test("the page offers only what a member of staff's floor can carry out", () => {
+  const all = staffMember(agent("hq", "old-reporter"), NOW);
+  assert.deepEqual([all.canDirect, all.canStop, all.canRestart], [true, true, true]);
+  const service = staffMember(agent("hq", "service", { can: ["stop", "restart"] }), NOW);
+  assert.deepEqual([service.canDirect, service.canStop, service.canRestart], [false, true, true]);
+  const claude = staffMember(agent("hq", "Claude Code", { can: [] }), NOW);
+  assert.deepEqual([claude.canDirect, claude.canStop, claude.canRestart], [false, false, false]);
+});
+
 test("old work orders leave the 24h tiles but stay in the list", () => {
   const old = command({ id: "cmd_old", createdAt: NOW - 25 * 3600_000, state: "failed", ok: false });
   const view = buildView({ commands: [command(), old], now: NOW });
-  assert.deepEqual(view.tiles.slice(3).map((t) => t.value), ["0", "1"]);
+  assert.deepEqual(view.tiles.slice(4).map((t) => t.value), ["0", "1"]);
   assert.equal(view.orders.length, 2);
   assert.equal(view.attention.length, 0);
 });
