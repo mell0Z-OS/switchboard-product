@@ -114,6 +114,8 @@ wardroom-hub enrol --backend https://<backend> --code XXXXX-XXXXX-XXXXX-XXXXX-XX
 
 The hub swaps the code for its own credential and the code is spent. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Revoking a hub in the console stops that one credential. Site health lists every enrolled hub and flags one that has been silent for `QUIET_AFTER_MIN` minutes (default 10). Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
 
+A PGlite database can be used by one process at a time. With the backend running on PGlite, stop it before running `mell0z-wardroom release …` or `migrate`; they refuse to start otherwise. PostgreSQL has no such limit.
+
 ### Releases
 
 ```sh

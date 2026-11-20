@@ -7,7 +7,7 @@
 //   exec(text)                           several statements, no parameters
 //   close()
 
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,15 +27,56 @@ export async function openPg(connectionString) {
 }
 
 // dir is a folder for a persistent database; omit it for an in-memory one.
+// PGlite allows one process per database folder; a second one silently loses
+// writes or damages it. A lock file beside the folder makes a second process
+// fail with a plain reason instead. A lock left by a process that has gone is
+// taken over.
+async function lockFolder(dir) {
+  const lock = `${dir.replace(/\/+$/, "")}.lock`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await writeFile(lock, String(process.pid), { flag: "wx" });
+      return lock;
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+      const pid = Number(await readFile(lock, "utf8").catch(() => ""));
+      let alive = false;
+      try {
+        if (pid > 0) {
+          process.kill(pid, 0);
+          alive = true;
+        }
+      } catch (e) {
+        alive = e.code === "EPERM";
+      }
+      if (alive) {
+        throw new Error(`the development database ${dir} is in use by process ${pid} (the running backend?). Stop it first: PGlite allows one process at a time.`);
+      }
+      await rm(lock, { force: true });
+    }
+  }
+  throw new Error(`could not lock ${dir}`);
+}
+
 export async function openPglite(dir) {
   const { PGlite } = await import("@electric-sql/pglite");
-  const db = dir ? new PGlite(dir) : new PGlite();
-  await db.waitReady;
+  const lock = dir ? await lockFolder(dir) : null;
+  let db;
+  try {
+    db = dir ? new PGlite(dir) : new PGlite();
+    await db.waitReady;
+  } catch (err) {
+    if (lock) await rm(lock, { force: true });
+    throw err;
+  }
   return {
     kind: "pglite",
     query: (text, params) => db.query(text, params),
     exec: (text) => db.exec(text),
-    close: () => db.close(),
+    close: async () => {
+      await db.close();
+      if (lock) await rm(lock, { force: true });
+    },
   };
 }
 

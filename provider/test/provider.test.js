@@ -56,6 +56,26 @@ function console_(opts = {}) {
 const call = (app, path, init, info = LAN) => app.fetch(new Request(`https://console.example${path}`, init), info);
 const signed = async (claims, opts) => ({ "cf-access-jwt-assertion": await token(claims, opts) });
 
+test("a PGlite database folder is used by one process at a time", async () => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(join(tmpdir(), "wardroom-pglite-"));
+  const folder = join(dir, "pg");
+  try {
+    const first = await openPglite(folder);
+    await assert.rejects(openPglite(folder), /in use by process \d+.*one process at a time/);
+    await first.close();
+    const again = await openPglite(folder);
+    await again.close();
+    // A lock left by a process that died is taken over.
+    await writeFile(`${folder}.lock`, "999999999");
+    const after = await openPglite(folder);
+    await after.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("migrations are recorded and run once", async () => {
   assert.deepEqual(await migrate(db), []);
   const rows = (await db.query("SELECT name FROM schema_migrations")).rows;
