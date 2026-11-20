@@ -168,10 +168,11 @@ async function main(argv) {
     // Remote support: asks the provider for requests only while the owner has a grant open.
     const supportTimer = setInterval(() => app.support.poll(), 2_000);
     let linkTimer = null;
-    if (link.status().enrolled) {
-      checkin();
-      linkTimer = setInterval(checkin, 60_000);
-    }
+    // Always scheduled: a hub enrolled later, from the setup wizard, starts
+    // checking in within a minute without a restart. Until then it does nothing.
+    const tick = () => (link.status().enrolled ? checkin() : undefined);
+    tick();
+    linkTimer = setInterval(tick, 60_000);
     const stop = () => {
       clearInterval(linkTimer);
       clearInterval(subTimer);

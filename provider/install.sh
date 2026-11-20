@@ -87,6 +87,8 @@ say "Joining the hub as $FOR_USER"
 runuser -u "$FOR_USER" -- env HOME="$(getent passwd "$FOR_USER" | cut -d: -f6)" wardroom-floor join --hub "$HUB" --code "$CODE"
 loginctl enable-linger "$FOR_USER"
 systemctl --user -M "$FOR_USER@" daemon-reload
-systemctl --user -M "$FOR_USER@" enable --now wardroom-floor.service
+systemctl --user -M "$FOR_USER@" enable wardroom-floor.service
+# restart, not start: a machine joining again must pick up its new address and token.
+systemctl --user -M "$FOR_USER@" restart wardroom-floor.service
 systemctl enable --now wardroom-update.timer
 say "Done. This machine is now a floor of $HUB. It appears on the Staff page within a minute."
