@@ -137,7 +137,7 @@ async function main(argv) {
     const server = await serve(app, { host, port });
     console.log(JSON.stringify({ app: "wardroom-hub", version: pkg.version, listening: `${host}:${port}`, devNoAuth }));
     if (!devNoAuth && !auth.users().length) {
-      console.log("No accounts yet. Create the owner: wardroom-hub user add <username> --role owner");
+      console.log("Not set up yet. Get a link to the setup wizard: sudo wardroom-hub setup-link");
     }
     // The provider link: one outbound check-in a minute, counts only.
     const profiles = new Profiles(db);
