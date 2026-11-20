@@ -1,4 +1,4 @@
-# filekeeper-bot on the mellonbot Pi, as a user service.
+# filekeeper-bot on the service-bot Pi (formerly mellonbot), as a user service.
 # Copy to ~/.config/systemd/user/filekeeper-bot.service and fix ExecStart
 # so it is the npx you actually have (`command -v npx`). Then:
 #

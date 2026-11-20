@@ -1,5 +1,5 @@
 {
-  "machine": "mellonbot",
+  "machine": "service-bot",
   "endpoint": "http://REPLACE-WITH-HUB-HOST:7420/api/report",
   "intervalSec": 15,
   "tokenFile": "~/.config/wardroom/token",

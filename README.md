@@ -13,21 +13,25 @@ It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is
 
 ## Where the build stands
 
+Every phase of both plans is built except plan 1's pilot, which is running. As of 20 November 2026 the lab runs on it: the hub on reinforce-bot (installed from the package with one command and one code), this laptop as a floor, and the backend on this laptop. "Verified live" below means checked on those machines, not only in tests.
+
 | Plan | Phase | State |
 | --- | --- | --- |
-| 1 | 1. Hub | Built. The lab's tests pass against the hub. Pointing the mellonbot floor at a hub on the network is the one step left (below). |
-| 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the Wardroom design system. Seeing the three real floors on it waits on the step above. |
-| 1 | 3. Discovery | Built: Claude Code sessions appear as assignments and person-installed systemd services appear for review, with no agents written in the floor's config. The owner gives staff a name, title and department and files everything else as equipment. Seeing HQ's and the laptop's sessions on a real hub waits on running the floor service there. |
-| 1 | 4. Direction | Built: instructions, start over, pull off the job and the all-staff memo from the Staff page; every work order shows who sent it; a manager's risky order waits for the owner's sign-off. Discovered Claude Code sessions still cannot be given instructions (see below). |
-| 1 | 5. Subcontractors | Built: the connector framework and the first connector, Claude routines. A routine appears under Subcontractors and takes instructions, each of which starts one run. Tested against a stand-in for claude.ai's fire endpoint; not yet against a real routine. |
-| 1 | 6. Packaging | Built: the `wardroom` package for amd64 and arm64 with its own Node, the one-line installer the backend serves, the browser setup wizard, adding a floor from the Staff page, updates and nightly backups on timers, and restore. Run from the unpacked package on this laptop; **not yet installed on a clean machine**, which is the phase's real test. |
-| 1 | 7. Pilot | Not started. |
-| 2 | 1. Foundations | Built and tested on PGlite. Not yet run on PostgreSQL or on a rented server. |
-| 2 | 2. Tenants and enrolment | Built: new-tenant form, one-time install codes, the code-for-credential exchange, revoke, and `wardroom-hub enrol` on the hub. The one-command install waits on packaging (plan 1 phase 6) and the repository (plan 2 phase 4); until then the install command is the enrol step alone. |
-| 2 | 3. Site health | Built: hubs check in once a minute with their version and two counts, the console flags a hub that goes quiet (10 minutes by default) and clears the flag when it returns. Alerts show in the console only; nothing is emailed or pushed. Flagging out-of-date hubs waits on releases. |
-| 2 | 4. Releases | Built: a signed APT repository with pilot and stable channels, staged rollout of stable by percentage, and pulling a release back. Real `apt` installs from it and refuses a tampered index. Hubs are told which version to run on each check-in; installing it is plan 1 phase 6. Runs against a local folder until the backend has a home. |
-| 2 | 6. Remote support | Built: the owner grants View or View and act for 30 minutes, 1 hour or 4 hours; the hub then fetches support requests over its own outbound link and carries them out as "Provider support", with a manager's standing. Both sides check every request against the grant; sign-offs, accounts, floors, diagnostics and setup are never reachable. Both sides keep a record. One backend process holds the relay in memory. |
-| 2 | 5. Diagnostics | Built: the hub keeps its own log; the owner can send a diagnostics bundle (versions, counts, floor check-in times, the hub's log; never staff names, assignments, instructions or work logs) after seeing exactly what it holds. Operators read bundles on the tenant's page; every read is recorded and bundles are deleted after 30 days. Nothing lets the provider ask a hub for one. |
+| 1 | 1. Hub | Built. The lab's registry tests pass against it unchanged. Verified live: the packaged hub on reinforce-bot. |
+| 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the Wardroom design system, in the tenant's accent. Verified live. |
+| 1 | 3. Discovery | Built: Claude Code sessions appear as assignments and person-installed systemd services appear for review, with no agents written in the floor's config. Verified live on the laptop floor. |
+| 1 | 4. Direction | Built: instructions, start over, pull off the job, the all-staff memo, work orders that show their sender, and owner sign-offs for a manager's risky orders. Discovered Claude Code sessions cannot be given instructions yet: how a floor should pass them on is undecided. |
+| 1 | 5. Subcontractors | Built: the connector framework and the first connector, Claude routines. Tested against a stand-in for claude.ai's fire endpoint; the live check with a real routine needs a routine API token (see Subcontractors below). |
+| 1 | 6. Packaging | Built and verified live: a clean Debian 13 arm64 Pi became a hub from one command and one code; the laptop joined as a floor from the Staff page's line; updates (0.2.0 to 0.4.0) and a rollback (0.2.1 back to 0.2.0) went through the timers, with the floor following the hub by itself. |
+| 1 | 7. Pilot | Running since 20 November 2026 on Ethan's network, tenant one. Done after two weeks with no manual fixes on the hub (4 December 2026 at the earliest). An outside customer comes after. |
+| 2 | 1. Foundations | Built. Runs on PGlite on this laptop; not yet on PostgreSQL or a rented server. |
+| 2 | 2. Tenants and enrolment | Built and verified live: the Mellon Household tenant and its hub were created this way. |
+| 2 | 3. Site health | Built and verified: a stopped hub raised a quiet alert and cleared it on return. Hubs out of date are marked. Alerts show in the console only; nothing is emailed or pushed. |
+| 2 | 4. Releases | Built and verified live: a signed APT repository, pilot and stable channels, staged rollout and pull-back; real `apt` installs from it and refuses a tampered index. |
+| 2 | 5. Diagnostics | Built and verified live: the owner sent a bundle from reinforce-bot; it held versions, counts and the hub's log, and none of the real staff names or session titles. Every read is recorded; bundles are deleted after 30 days. |
+| 2 | 6. Remote support | Built and verified live: with the owner's View-and-act grant, the console read the Staff page through the hub's outbound link; a sign-off and diagnostics were refused; both sides recorded every step. The relay is held in one backend process's memory. |
+
+Still open (from the build plans): how Claude Code sessions take instructions; where the backend runs for customers (server, PostgreSQL, HTTPS); how browsers on the local network trust the hub's address; hub hardware; support terms before an outside customer.
 
 ## Run it
 
@@ -40,7 +44,7 @@ cd hub
 export WARDROOM_DATA=./data
 node bin/wardroom-hub.mjs site name "Mellon Household"
 node bin/wardroom-hub.mjs user add ethan --role owner --name "Ethan"   # asks for a password
-node bin/wardroom-hub.mjs floor add mellonbot                          # prints that floor's token once
+node bin/wardroom-hub.mjs floor add service-bot                        # prints that floor's token once
 npm start                                                              # Staff page on http://<hub>:7420
 ```
 
@@ -95,7 +99,7 @@ The wire protocol is the lab reporter's, with three optional fields added (`sour
 
 The lab reporter already speaks the hub's protocol, so a machine moves by changing one line.
 
-1. On the hub: `wardroom-hub floor import mellonbot <file holding that machine's existing token>`, or `floor add mellonbot` for a new token.
+1. On the hub: `wardroom-hub floor import service-bot <file holding that machine's existing token>`, or `floor add service-bot` for a new token. The hub takes the floor's name from its token, so the reporter's own `machine` setting does not have to match.
 2. On the machine: set `"endpoint": "http://<hub>:7420/api/report"` in `~/.config/sweatshop/reporter.json` and restart `sweatshop-reporter`.
 
 The machine then stops appearing on sweatshop.melltron.build, because a reporter has one endpoint.
