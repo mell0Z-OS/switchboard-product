@@ -16,6 +16,8 @@ import { createHttpApp, json, readJson } from "../../shared/http.js";
 import { append, list } from "./records.js";
 import { createTenants } from "./tenants.js";
 import { createHealth } from "./health.js";
+import { createReleases } from "./releases.js";
+import { finalizer } from "../../shared/http.js";
 
 export const APP = "mell0z-wardroom";
 
@@ -38,8 +40,9 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const ENROL_WINDOW_MS = 10 * 60_000;
 const ENROL_MAX_FAILURES = 10;
 
-export function createApp({ db, auth, tenants = createTenants({ db }), health, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, version = "dev", publicDir = null, clock = Date.now }) {
   const sites = health || createHealth({ db, clock });
+  const rel = releases || createReleases({ db });
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const reply = (out) => (out.error ? json({ error: out.error }, { status: out.status || 400 }) : json(out));
 
@@ -123,7 +126,38 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, v
 
     // ---- site health (operators) ----
 
-    "GET /api/health": operator(async () => json(await sites.overview())),
+    "GET /api/health": operator(async () => {
+      const view = await sites.overview();
+      const targets = await rel.targetsFor(view.hubs);
+      for (const h of view.hubs) {
+        h.target = targets.get(h.id);
+        if (h.state === "Live" && h.target && h.version !== h.target) h.state = "Out of date";
+      }
+      return json(view);
+    }),
+
+    // ---- releases (operators) ----
+
+    "GET /api/releases": operator(async () => json(await rel.list())),
+
+    // Body: { version, to: "pilot" | "stable", percent? } or { version, pull: reason }.
+    "POST /api/releases": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const { version, to, percent, pull } = read.body;
+      const v = typeof version === "string" ? version : "";
+      if (pull !== undefined) return reply(await rel.pull(v, pull, who.email));
+      if (to === "pilot") return reply(await rel.toPilot(v, who.email));
+      if (to === "stable") return reply(await rel.toStable(v, percent, who.email));
+      return json({ error: "bad_request" }, { status: 400 });
+    }),
+
+    // Body: { tenantId, channel }.
+    "POST /api/tenant/channel": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await rel.setChannel(read.body.tenantId, read.body.channel, who.email));
+    }),
 
     // ---- hubs ----
 
@@ -144,7 +178,9 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, v
       if (!hub) return json({ error: "unauthorized" }, { status: 401 });
       const read = await readJson(request);
       if (read.error) return read.error;
-      return json(await sites.checkin(hub, read.body));
+      // The answer tells the hub which version it should be running.
+      const out = await sites.checkin(hub, read.body);
+      return json({ ...out, target: await rel.targetFor(hub) });
     },
 
     // A hub checks its credential still stands.
@@ -154,7 +190,10 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, v
     },
   };
 
-  return createHttpApp({
+  // The package repository is public: hubs fetch it with apt, which has no
+  // Access login. Everything in it is signed.
+  const finalize = finalizer(SECURITY_HEADERS);
+  const inner = createHttpApp({
     name: APP,
     health: async () => {
       await db.query("SELECT 1");
@@ -164,4 +203,15 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, v
     publicDir,
     securityHeaders: SECURITY_HEADERS,
   });
+  return {
+    tooLarge: inner.tooLarge,
+    async fetch(request, info = {}) {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith("/repo/") && (request.method === "GET" || request.method === "HEAD")) {
+        const res = await rel.file(url.pathname.slice("/repo/".length));
+        return finalize(res || json({ error: "not_found" }, { status: 404 }), url.pathname, false);
+      }
+      return inner.fetch(request, info);
+    },
+  };
 }

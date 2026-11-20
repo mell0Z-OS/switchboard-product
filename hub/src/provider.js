@@ -84,10 +84,19 @@ export class ProviderLink {
         body: JSON.stringify({ hubVersion, floors, staff }),
       });
       if (res.status === 401) return "revoked";
-      return res.ok ? "ok" : "unreachable";
+      if (!res.ok) return "unreachable";
+      const out = await res.json().catch(() => ({}));
+      // The version the provider wants this hub on. Installing it is the packaging phase's job.
+      if (typeof out.target === "string") this.q.put.run("update_target", out.target);
+      return "ok";
     } catch {
       return "unreachable";
     }
+  }
+
+  // The version the provider last said this hub should run, or null.
+  updateTarget() {
+    return this.#get("update_target");
   }
 
   // True while the backend still accepts this hub's credential.

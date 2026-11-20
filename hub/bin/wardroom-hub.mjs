@@ -126,12 +126,18 @@ async function main(argv) {
     const link = new ProviderLink(db);
     const profiles = new Profiles(db);
     let linkState = null;
+    let announced = null;
     const checkin = async () => {
       const staff = registry.agents().agents.filter((a) => profiles.kindOf(a) === "staff").length;
       const floors = auth.floors().filter((f) => !f.revokedAt).length;
       const state = await link.checkin({ hubVersion: pkg.version, floors, staff });
       if (state !== linkState) console.log(JSON.stringify({ app: "wardroom-hub", providerLink: state }));
       linkState = state;
+      const target = link.updateTarget();
+      if (target && target !== pkg.version && target !== announced) {
+        console.log(JSON.stringify({ app: "wardroom-hub", updateAvailable: target, running: pkg.version }));
+        announced = target;
+      }
     };
     let linkTimer = null;
     if (link.status().enrolled) {

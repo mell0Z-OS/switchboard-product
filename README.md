@@ -23,7 +23,8 @@ It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is
 | 2 | 1. Foundations | Built and tested on PGlite. Not yet run on PostgreSQL or on a rented server. |
 | 2 | 2. Tenants and enrolment | Built: new-tenant form, one-time install codes, the code-for-credential exchange, revoke, and `wardroom-hub enrol` on the hub. The one-command install waits on packaging (plan 1 phase 6) and the repository (plan 2 phase 4); until then the install command is the enrol step alone. |
 | 2 | 3. Site health | Built: hubs check in once a minute with their version and two counts, the console flags a hub that goes quiet (10 minutes by default) and clears the flag when it returns. Alerts show in the console only; nothing is emailed or pushed. Flagging out-of-date hubs waits on releases. |
-| 2 | 4. Releases | Not started. |
+| 2 | 4. Releases | Built: a signed APT repository with pilot and stable channels, staged rollout of stable by percentage, and pulling a release back. Real `apt` installs from it and refuses a tampered index. Hubs are told which version to run on each check-in; installing it is plan 1 phase 6. Runs against a local folder until the backend has a home. |
+| 2 | 5. Diagnostics | Not started. |
 
 ## Run it
 
@@ -90,6 +91,17 @@ wardroom-hub enrol --backend https://<backend> --code XXXXX-XXXXX-XXXXX-XXXXX-XX
 ```
 
 The hub swaps the code for its own credential and the code is spent. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Revoking a hub in the console stops that one credential. Site health lists every enrolled hub and flags one that has been silent for `QUIET_AFTER_MIN` minutes (default 10). Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
+
+### Releases
+
+```sh
+mell0z-wardroom release key                   # once: create the signing key, export wardroom.asc
+mell0z-wardroom release add wardroom_1.2.0_all.deb
+```
+
+A build is on no channel until promoted in the console: to pilot first, then to stable for 10%, 25%, 50% and then all hubs. A hub's place in the rollout comes from a hash of its id and the version, so the same hubs get it as the share widens. Pulling a release takes it out of every channel and hubs fall back to the release before it. Each tenant follows stable unless set to pilot on its page. Versions must look like `1.2.3` and only go up.
+
+The repository is served at `/repo/` (`deb [signed-by=…] https://<backend>/repo stable main`) and is public: everything in it is signed. The signing key has no passphrase so releases can be signed unattended; keep `RELEASE_GNUPGHOME` readable only by the backend's user, outside `REPO_DIR`, and backed up.
 
 Production settings are in `provider/env.example`. The console sits behind Cloudflare Access; the backend verifies the Access token itself and then checks the email against `OPERATOR_EMAILS`. Every action is written to `records`, which the database keeps append-only.
 

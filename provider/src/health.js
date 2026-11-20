@@ -62,7 +62,7 @@ export function createHealth({ db, quietAfterMin = 10, clock = Date.now }) {
     // Everything the console's Site health view shows.
     async overview() {
       const res = await db.query(
-        "SELECT h.id, h.tenant_id, t.name AS tenant_name, h.hub_version, h.enrolled_at, h.last_checkin, h.floor_count, h.staff_count, " +
+        "SELECT h.id, h.tenant_id, t.name AS tenant_name, t.channel, h.hub_version, h.enrolled_at, h.last_checkin, h.floor_count, h.staff_count, " +
           "a.opened_at AS quiet_since " +
           "FROM hubs h JOIN tenants t ON t.id = h.tenant_id " +
           "LEFT JOIN alerts a ON a.hub_id = h.id AND a.kind = 'quiet' AND a.closed_at IS NULL " +
@@ -72,6 +72,7 @@ export function createHealth({ db, quietAfterMin = 10, clock = Date.now }) {
         id: r.id,
         tenantId: r.tenant_id,
         tenant: r.tenant_name,
+        channel: r.channel,
         version: r.hub_version,
         enrolledAt: iso(r.enrolled_at),
         lastCheckin: iso(r.last_checkin),

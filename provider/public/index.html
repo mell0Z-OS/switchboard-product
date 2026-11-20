@@ -58,6 +58,12 @@
         <button type="button" id="tenant-back">All tenants</button>
         <h1 id="detail-name"></h1>
         <p class="empty" id="detail-meta"></p>
+        <label class="channel">Update channel
+          <select id="detail-channel">
+            <option value="stable">Stable</option>
+            <option value="pilot">Pilot: gets new versions first</option>
+          </select>
+        </label>
 
         <div class="panel" id="install" hidden>
           <h2>Install code</h2>
@@ -101,7 +107,7 @@
       </div>
       <div class="scroll">
         <table id="health-table" hidden>
-          <thead><tr><th>Company</th><th>State</th><th>Last check-in</th><th>Floors</th><th>Staff</th><th>Version</th><th>Hub</th></tr></thead>
+          <thead><tr><th>Company</th><th>State</th><th>Last check-in</th><th>Floors</th><th>Staff</th><th>Version</th><th>Should run</th><th>Hub</th></tr></thead>
           <tbody id="health-rows"></tbody>
         </table>
       </div>
@@ -111,7 +117,14 @@
 
     <section id="view-releases" data-view="releases" hidden>
       <h1>Releases</h1>
-      <p class="empty">No releases published yet. The package repository is built in phase 4.</p>
+      <p class="empty">A build goes to pilot first, then to stable for a share of hubs, then all of them. Pulling a release sends hubs back to the one before it. Add builds on the server with <code>mell0z-wardroom release add &lt;file.deb&gt;</code>.</p>
+      <div class="scroll">
+        <table id="releases-table" hidden>
+          <thead><tr><th>Version</th><th>Builds</th><th>State</th><th>Added</th><th>Next step</th></tr></thead>
+          <tbody id="releases"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="releases-empty" hidden>No builds in the repository yet.</p>
     </section>
 
     <section id="view-records" data-view="records" hidden>

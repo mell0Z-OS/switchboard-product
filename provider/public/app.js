@@ -24,7 +24,72 @@ function show(view) {
   if (view === "records") loadRecords(true).catch(fail);
   if (view === "tenants") showTenantList().catch(fail);
   if (view === "health") loadHealth().catch(fail);
+  if (view === "releases") loadReleases().catch(fail);
 }
+
+// ---- releases ----
+
+function releaseActions(r) {
+  const wrap = document.createElement("div");
+  wrap.className = "acts";
+  const button = (label, data) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    Object.assign(b.dataset, data);
+    wrap.append(b);
+  };
+  if (r.state === "Pulled") {
+    wrap.textContent = `Pulled by ${r.pulledBy}: ${r.pullReason}`;
+    return wrap;
+  }
+  if (r.state === "Not released") button("Send to pilot", { version: r.version, to: "pilot" });
+  if (r.state === "Pilot") button("Stable for 10% of hubs", { version: r.version, to: "stable", percent: "10" });
+  if (r.stablePercent && r.stablePercent < 100) {
+    for (const p of [25, 50, 100]) if (p > r.stablePercent) button(p === 100 ? "All hubs" : `${p}%`, { version: r.version, to: "stable", percent: String(p) });
+  }
+  if (r.state !== "Not released") button("Pull back", { version: r.version, pull: "1" });
+  return wrap;
+}
+
+async function loadReleases() {
+  const { releases } = await api("/api/releases");
+  $("releases").replaceChildren(...releases.map((r) =>
+    rowOf([r.version, r.architectures.join(", "), r.state, `${when(r.addedAt)} by ${r.addedBy}`, releaseActions(r)], r.state === "Pulled" ? "pulled" : "")));
+  $("releases-table").hidden = releases.length === 0;
+  $("releases-empty").hidden = releases.length > 0;
+}
+
+$("releases").addEventListener("click", async (event) => {
+  const b = event.target.closest("button");
+  if (!b) return;
+  const { version, to, percent, pull } = b.dataset;
+  let body;
+  if (pull) {
+    const reason = prompt(`Pull ${version} back? Hubs on it go back to the release before. Say why, for the records:`);
+    if (!reason?.trim()) return;
+    body = { version, pull: reason };
+  } else {
+    const what = to === "pilot" ? "pilot tenants" : percent === "100" ? "every stable hub" : `${percent}% of stable hubs`;
+    if (!confirm(`Release ${version} to ${what}?`)) return;
+    body = { version, to, percent: percent ? Number(percent) : undefined };
+  }
+  try {
+    await api("/api/releases", body);
+    notice("");
+  } catch (err) {
+    notice(err.status === 409 ? "That step is not allowed from here. Reload and try again." : `Something went wrong: ${err.message}`);
+  }
+  loadReleases().catch(fail);
+});
+
+$("detail-channel").addEventListener("change", async (event) => {
+  try {
+    await api("/api/tenant/channel", { tenantId: openTenant, channel: event.target.value });
+  } catch (err) {
+    fail(err);
+  }
+});
 
 // ---- site health ----
 
@@ -50,7 +115,8 @@ async function loadHealth() {
     return li;
   }));
   $("health-rows").replaceChildren(...data.hubs.map((h) => {
-    const tr = rowOf([h.tenant, h.state, ago(h.lastCheckin, data.now), h.floors ?? "", h.staff ?? "", h.version || "", h.id], h.state === "Quiet" ? "quiet" : "");
+    const tr = rowOf([h.tenant, h.state, ago(h.lastCheckin, data.now), h.floors ?? "", h.staff ?? "", h.version || "", h.target || "", h.id],
+      h.state === "Quiet" ? "quiet" : h.state === "Out of date" ? "behind" : "");
     return tr;
   }));
   $("health-table").hidden = data.hubs.length === 0;
@@ -115,6 +181,7 @@ async function showTenant(id, install = null) {
   $("tenant-list").hidden = true;
   $("tenant-detail").hidden = false;
   $("detail-name").textContent = data.tenant.name;
+  $("detail-channel").value = data.tenant.channel || "stable";
   $("detail-meta").textContent = `${data.tenant.contactName} · ${data.tenant.contactEmail} · created ${when(data.tenant.createdAt)} by ${data.tenant.createdBy}`;
   showInstall(install);
   $("hubs").replaceChildren(...data.hubs.map((h) => {
@@ -279,6 +346,7 @@ async function start() {
   }
   loadHealth().catch(() => {});
   if (location.hash === "#health") return show("health");
+  if (location.hash === "#releases") return show("releases");
   const linked = /^#tenant=([\w%-]+)$/.exec(location.hash);
   if (linked) await showTenant(decodeURIComponent(linked[1])).catch(() => showTenantList());
   else await showTenantList();

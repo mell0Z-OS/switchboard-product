@@ -1,0 +1,161 @@
+// The package repository on disk: a signed APT repository with one suite per
+// channel (pilot, stable). Built with the standard Debian tools, so a hub
+// installs from it with apt like any other source.
+//
+//   <repo>/wardroom.asc                         public signing key
+//   <repo>/pool/main/w/wardroom/<file>.deb      every release ever added
+//   <repo>/dists/<channel>/InRelease            signed index
+//   <repo>/dists/<channel>/main/binary-<arch>/Packages(.gz)
+//
+// A suite lists every release on that channel that has not been pulled. Which
+// one a given hub should run is the backend's decision, sent on check-in.
+
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
+import { join } from "node:path";
+
+export const ARCHES = ["amd64", "arm64"];
+export const CHANNELS = ["pilot", "stable"];
+const KEY_UID = "mell0Z.wardroom releases <releases@wardroom.invalid>";
+
+function run(cmd, args, { input, env } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    // A tool may exit without reading its input; that is not an error here.
+    child.stdin?.on("error", () => {});
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", (err) => reject(err.code === "ENOENT" ? new Error(`${cmd} is not installed`) : err));
+    child.on("close", (code) => (code === 0 ? resolve(stdout) : reject(new Error(`${cmd} failed: ${stderr.trim() || `exit ${code}`}`))));
+    child.stdin?.end(input);
+  });
+}
+
+const gpg = (home, args, opts) => run("gpg", ["--batch", "--yes", "--homedir", home, ...args], opts);
+
+// Fingerprint of the signing key in this GnuPG home, or null.
+export async function keyFingerprint(home) {
+  try {
+    const out = await gpg(home, ["--with-colons", "--list-secret-keys", KEY_UID]);
+    return /^fpr:+([0-9A-F]{40}):/m.exec(out)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Create the signing key if it does not exist, and export its public half.
+// The key has no passphrase: it lives on the backend server, readable only by
+// the backend's user, so the release service can sign unattended.
+export async function ensureKey(home, repoDir) {
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  let fpr = await keyFingerprint(home);
+  if (!fpr) {
+    await gpg(home, ["--pinentry-mode", "loopback", "--passphrase", "", "--quick-gen-key", KEY_UID, "ed25519", "sign", "never"]);
+    fpr = await keyFingerprint(home);
+  }
+  await mkdir(repoDir, { recursive: true });
+  await writeFile(join(repoDir, "wardroom.asc"), await gpg(home, ["--armor", "--export", fpr]));
+  return fpr;
+}
+
+// The control fields of a .deb, checked to be ours.
+export async function inspectDeb(file) {
+  const text = (await run("dpkg-deb", ["--field", file])).trim();
+  const fields = {};
+  for (const line of text.split("\n")) {
+    const m = /^([A-Za-z0-9-]+):\s?(.*)$/.exec(line);
+    if (m) fields[m[1]] = m[2];
+  }
+  if (fields.Package !== "wardroom") throw new Error(`not a wardroom package (Package: ${fields.Package || "missing"})`);
+  if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(fields.Version || "")) throw new Error(`version must look like 1.2.3 (got ${fields.Version || "none"})`);
+  if (![...ARCHES, "all"].includes(fields.Architecture)) throw new Error(`architecture must be amd64, arm64 or all (got ${fields.Architecture || "none"})`);
+  const data = await readFile(file);
+  return {
+    version: fields.Version,
+    architecture: fields.Architecture,
+    control: text,
+    sha256: createHash("sha256").update(data).digest("hex"),
+    size: data.length,
+  };
+}
+
+export const poolPath = (version, arch) => `pool/main/w/wardroom/wardroom_${version}_${arch}.deb`;
+
+export async function addToPool(repoDir, file, { version, architecture }) {
+  const rel = poolPath(version, architecture);
+  await mkdir(join(repoDir, "pool/main/w/wardroom"), { recursive: true });
+  await copyFile(file, join(repoDir, rel));
+  return rel;
+}
+
+const hash = (algo, data) => createHash(algo).update(data).digest("hex");
+
+function paragraph(r) {
+  return `${r.control}\nFilename: ${r.filename}\nSize: ${r.size}\nSHA256: ${r.sha256}\n`;
+}
+
+// Rewrite dists/ from the given suites: { pilot: [release rows], stable: [...] }.
+// The new tree is built beside the old one and swapped in.
+export async function publish({ repoDir, gnupgHome, suites, now = new Date() }) {
+  const fpr = await keyFingerprint(gnupgHome);
+  if (!fpr) throw new Error("no signing key yet: run `mell0z-wardroom release key` first");
+  const build = join(repoDir, `.dists-${process.pid}-${Date.now()}`);
+  for (const channel of CHANNELS) {
+    const rows = suites[channel] || [];
+    const index = [];
+    for (const arch of ARCHES) {
+      const body = rows.filter((r) => r.architecture === arch || r.architecture === "all").map(paragraph).join("\n");
+      const dir = join(build, channel, "main", `binary-${arch}`);
+      await mkdir(dir, { recursive: true });
+      const gz = gzipSync(body);
+      await writeFile(join(dir, "Packages"), body);
+      await writeFile(join(dir, "Packages.gz"), gz);
+      index.push([`main/binary-${arch}/Packages`, body], [`main/binary-${arch}/Packages.gz`, gz]);
+    }
+    const release = [
+      "Origin: mell0Z.wardroom",
+      "Label: Wardroom",
+      `Suite: ${channel}`,
+      `Codename: ${channel}`,
+      `Date: ${now.toUTCString().replace("GMT", "UTC")}`,
+      `Architectures: ${ARCHES.join(" ")}`,
+      "Components: main",
+      "SHA256:",
+      ...index.map(([name, data]) => ` ${hash("sha256", data)} ${String(Buffer.byteLength(data)).padStart(8)} ${name}`),
+      "",
+    ].join("\n");
+    const releaseFile = join(build, channel, "Release");
+    await writeFile(releaseFile, release);
+    await gpg(gnupgHome, ["--local-user", fpr, "--clearsign", "--output", join(build, channel, "InRelease"), releaseFile]);
+    await gpg(gnupgHome, ["--local-user", fpr, "--armor", "--detach-sign", "--output", join(build, channel, "Release.gpg"), releaseFile]);
+  }
+  const live = join(repoDir, "dists");
+  const old = `${live}.old-${process.pid}-${Date.now()}`;
+  const had = await stat(live).then(() => true, () => false);
+  if (had) await rename(live, old);
+  await rename(build, live);
+  if (had) await rm(old, { recursive: true, force: true });
+}
+
+const REPO_TYPES = {
+  ".deb": "application/vnd.debian.binary-package",
+  ".gz": "application/gzip",
+  ".asc": "text/plain; charset=utf-8",
+  ".gpg": "application/pgp-signature",
+};
+
+// A file from the repository for GET /repo/<path>, or null.
+export async function repoFile(repoDir, path) {
+  if (!repoDir || !/^[A-Za-z0-9._/-]+$/.test(path) || path.split("/").some((part) => part === "" || part.startsWith("."))) return null;
+  try {
+    const data = await readFile(join(repoDir, path));
+    const ext = path.slice(path.lastIndexOf("."));
+    return new Response(data, { headers: { "content-type": REPO_TYPES[ext] || "text/plain; charset=utf-8", "cache-control": "no-cache" } });
+  } catch {
+    return null;
+  }
+}

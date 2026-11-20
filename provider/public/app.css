@@ -91,3 +91,12 @@ td button { padding: 3px 10px; }
 .notice ul { margin: 6px 0 0; padding-left: 18px; }
 tr.quiet td { color: var(--bad); }
 #health-alerts { margin: 0 0 16px; }
+
+/* Releases */
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--muted); }
+tr.pulled td { color: var(--muted); }
+tr.behind td:nth-child(2), tr.behind td:nth-child(7) { color: var(--bad); }
+code { font: 13px/1.4 var(--mono); }
+.channel { display: inline-flex; align-items: center; gap: 8px; font: 12px/1.4 var(--mono); color: var(--muted); }
+select { font: 14px/1.4 var(--sans); color: var(--fg); background: var(--panel); border: 1px solid var(--control); border-radius: 6px; padding: 5px 8px; }
+.badge[hidden] { display: none; }

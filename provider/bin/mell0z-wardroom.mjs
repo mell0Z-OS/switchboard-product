@@ -3,6 +3,8 @@
 //
 //   mell0z-wardroom serve      apply pending migrations, then run the backend
 //   mell0z-wardroom migrate    apply pending migrations and exit
+//   mell0z-wardroom release key          create the repository signing key (once) and export it
+//   mell0z-wardroom release add <.deb>   add a build to the repository; it is on no channel until promoted
 //
 // Settings come from the environment:
 //   DATABASE_URL        postgres://… connection string            (production)
@@ -12,6 +14,8 @@
 //   OPERATOR_EMAILS     comma-separated emails allowed to sign in
 //   PUBLIC_URL          https://… address hubs reach the backend at (printed in install commands)
 //   INSTALL_CODE_DAYS   days an unused install code stays valid   (default 7)
+//   REPO_DIR            folder holding the package repository     (served at /repo/)
+//   RELEASE_GNUPGHOME   folder holding the signing key; keep it off REPO_DIR
 //   QUIET_AFTER_MIN     minutes of silence before a hub is flagged quiet (default 10)
 //   HOST                address to listen on                      (default 127.0.0.1)
 //   PORT                port                                      (default 7430)
@@ -26,6 +30,8 @@ import { createApp } from "../src/app.js";
 import { append } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createHealth } from "../src/health.js";
+import { createReleases } from "../src/releases.js";
+import { ensureKey } from "../src/repo.js";
 import { serve } from "../../shared/server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,19 +45,40 @@ async function open() {
 }
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 19);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 23);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
 
-async function main([cmd]) {
-  if (cmd !== "serve" && cmd !== "migrate") usage(cmd === "help" || cmd === "--help" ? 0 : 2);
+async function main([cmd, sub, arg]) {
+  if (cmd !== "serve" && cmd !== "migrate" && cmd !== "release") usage(cmd === "help" || cmd === "--help" ? 0 : 2);
 
   const db = await open();
   const applied = await migrate(db);
   for (const name of applied) {
     await append(db, { actor: "backend", actorKind: "backend", action: "schema.migrate", target: name });
   }
+  const repoDir = env.REPO_DIR || null;
+  const gnupgHome = env.RELEASE_GNUPGHOME || null;
+  const releases = createReleases({ db, repoDir, gnupgHome });
+
+  if (cmd === "release") {
+    if (!repoDir || !gnupgHome) throw new Error("set REPO_DIR and RELEASE_GNUPGHOME");
+    if (sub === "key") {
+      const fpr = await ensureKey(gnupgHome, repoDir);
+      await append(db, { actor: "backend", actorKind: "backend", action: "release.key", detail: { fingerprint: fpr } });
+      await releases.republish();
+      console.log(`Signing key ${fpr}. Public key: ${repoDir}/wardroom.asc`);
+    } else if (sub === "add" && arg) {
+      const deb = await releases.add(arg, env.USER || "operator");
+      console.log(`Added wardroom ${deb.version} (${deb.architecture}). It is on no channel yet; send it to pilot from the console.`);
+    } else {
+      usage(2);
+    }
+    await db.close();
+    return;
+  }
+
   if (cmd === "migrate") {
     console.log(applied.length ? `applied: ${applied.join(", ")}` : "nothing to apply");
     await db.close();
@@ -67,7 +94,7 @@ async function main([cmd]) {
   const publicUrl = (env.PUBLIC_URL || "").replace(/\/+$/, "");
   const tenants = createTenants({ db, codeDays: Number(env.INSTALL_CODE_DAYS || 7), publicUrl });
   const health = createHealth({ db, quietAfterMin: Number(env.QUIET_AFTER_MIN || 10) });
-  const app = createApp({ db, auth, tenants, health, version: pkg.version, publicDir: join(here, "../public") });
+  const app = createApp({ db, auth, tenants, health, releases, version: pkg.version, publicDir: join(here, "../public") });
   const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `sweep: ${err.message}` })));
   const sweeper = setInterval(sweep, 30_000);
   sweep();

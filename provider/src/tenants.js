@@ -68,6 +68,7 @@ function publicTenant(r) {
     contactName: r.contact_name,
     contactEmail: r.contact_email,
     support: r.support,
+    channel: r.channel,
     createdAt: iso(r.created_at),
     createdBy: r.created_by,
   };
