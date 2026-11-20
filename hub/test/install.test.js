@@ -77,6 +77,18 @@ test("a setup token expires after a day, and a new link replaces the old one", a
   assert.equal((await h.call("/api/setup", { headers: { "x-setup-token": second } })).status, 403);
 });
 
+test("a boxed hub's setup link can last up to 60 days, never longer", async () => {
+  const h = hub();
+  const shipped = h.setup.newToken(30);
+  h.time.now += 29 * 24 * 3600_000;
+  assert.equal((await h.call("/api/setup", { headers: { "x-setup-token": shipped } })).status, 200);
+  h.time.now += 2 * 24 * 3600_000;
+  assert.equal((await h.call("/api/setup", { headers: { "x-setup-token": shipped } })).status, 403);
+  const capped = h.setup.newToken(365);
+  h.time.now += 61 * 24 * 3600_000;
+  assert.equal((await h.call("/api/setup", { headers: { "x-setup-token": capped } })).status, 403);
+});
+
 test("the wizard can enrol a hub whose install command had no code", async () => {
   const calls = [];
   const fakeBackend = async (url, init) => {

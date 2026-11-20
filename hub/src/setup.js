@@ -45,10 +45,13 @@ export class Setup {
   }
 
   // A fresh setup token (replacing any earlier one), or null once set up.
-  newToken() {
+  // days: how long the link works. One day by default; a hub that is boxed
+  // and shipped needs longer (at most 60).
+  newToken(days = 1) {
+    const valid = Math.min(60, Math.max(1, Math.floor(Number(days) || 1))) * SETUP_MS;
     if (!this.needed()) return null;
     const token = randomBytes(24).toString("base64url");
-    this.q.put.run("setup_token", JSON.stringify({ hash: hash(token), expires: this.clock() + SETUP_MS }));
+    this.q.put.run("setup_token", JSON.stringify({ hash: hash(token), expires: this.clock() + valid }));
     return token;
   }
 

@@ -6,3 +6,4 @@ data/
 packaging/.cache/
 packaging/dist/
 provider/deploy/dist/
+packaging/cards/

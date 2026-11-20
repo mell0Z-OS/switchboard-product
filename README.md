@@ -24,14 +24,16 @@ Every phase of both plans is built except plan 1's pilot, which is running. As o
 | 1 | 5. Subcontractors | Built: the connector framework and the first connector, Claude routines. Tested against a stand-in for claude.ai's fire endpoint; the live check with a real routine needs a routine API token (see Subcontractors below). |
 | 1 | 6. Packaging | Built and verified live: a clean Debian 13 arm64 Pi became a hub from one command and one code; the laptop joined as a floor from the Staff page's line; updates (0.2.0 to 0.4.0) and a rollback (0.2.1 back to 0.2.0) went through the timers, with the floor following the hub by itself. |
 | 1 | 7. Pilot | Running since 20 November 2026 on Ethan's network, tenant one. Done after two weeks with no manual fixes on the hub (4 December 2026 at the earliest). An outside customer comes after. |
-| 2 | 1. Foundations | Built. Runs on PGlite on this laptop; not yet on PostgreSQL or a rented server. |
+| 2 | 1. Foundations | Built. Every backend test also passes on PostgreSQL 16, and the server bundle ran against it. The lab install on this laptop uses PGlite; the rented server is not set up yet. |
 | 2 | 2. Tenants and enrolment | Built and verified live: the Mellon Household tenant and its hub were created this way. |
 | 2 | 3. Site health | Built and verified: a stopped hub raised a quiet alert and cleared it on return. Hubs out of date are marked. Alerts show in the console only; nothing is emailed or pushed. |
 | 2 | 4. Releases | Built and verified live: a signed APT repository, pilot and stable channels, staged rollout and pull-back; real `apt` installs from it and refuses a tampered index. |
 | 2 | 5. Diagnostics | Built and verified live: the owner sent a bundle from reinforce-bot; it held versions, counts and the hub's log, and none of the real staff names or session titles. Every read is recorded; bundles are deleted after 30 days. |
 | 2 | 6. Remote support | Built and verified live: with the owner's View-and-act grant, the console read the Staff page through the hub's outbound link; a sign-off and diagnostics were refused; both sides recorded every step. The relay is held in one backend process's memory. |
 
-Still open (from the build plans): how Claude Code sessions take instructions; where the backend runs for customers (server, PostgreSQL, HTTPS); how browsers on the local network trust the hub's address; hub hardware; support terms before an outside customer.
+Decided on 20 November 2026: we supply each hub as a Raspberry Pi 5 and recommend hardware for everything else ([docs/hardware.md](docs/hardware.md)); the backend runs on a rented Linux server for now.
+
+Still open: how Claude Code sessions take instructions; which server provider and domain; how browsers on the local network trust the hub's address; support terms before an outside customer.
 
 ## Run it
 
@@ -121,6 +123,31 @@ The hub swaps the code for its own credential and the code is spent. Codes last 
 
 A PGlite database can be used by one process at a time. With the backend running on PGlite, stop it before running `mell0z-wardroom release …` or `migrate`; they refuse to start otherwise. PostgreSQL has no such limit.
 
+### On a rented server
+
+Any small Debian 12 or 13 server will do (1 GB of memory is plenty). PostgreSQL runs on it; the backend listens on 127.0.0.1 only; a Cloudflare Tunnel carries two hostnames to it, so no port is opened:
+
+| Hostname | Who uses it | Cloudflare Access |
+| --- | --- | --- |
+| `console.<domain>` | you, in the browser | yes: an application allowing your operator emails |
+| `hubs.<domain>` | hubs, the installer, apt | none: hubs have no login |
+
+The backend checks the Access token itself on every console route, on either hostname, so a gap in Access cannot open the console.
+
+1. Build the bundle here: `provider/deploy/bundle.sh` (or `bundle.sh arm64` for an ARM server). It holds the backend, its own Node and its one dependency.
+2. In Cloudflare: create a tunnel and copy its token; give it the two public hostnames, both pointing at `http://127.0.0.1:7430`; create the Access application for the console hostname and copy its audience tag.
+3. Copy the bundle to the server, unpack it, and run as root:
+
+   ```sh
+   sudo ./setup-server.sh --hubs-url https://hubs.<domain> --operators you@example.com \
+     --access-team <team>.cloudflareaccess.com --access-aud <audience tag> --tunnel-token <token>
+   ```
+
+   It installs PostgreSQL, makes the `wardroom` user and database (local socket, no password), installs the backend in `/opt/mell0z-wardroom`, writes `/etc/mell0z-wardroom/env`, creates the signing key, and starts the backend and a nightly backup (database, package repository and signing key; 14 kept, in `/var/lib/mell0z-wardroom/backups`). Copy `/var/lib/mell0z-wardroom/gnupg` somewhere safe once: hubs trust packages signed with that key.
+4. Upgrades: build a new bundle and run `setup-server.sh` again from it; settings, data and the key are kept.
+
+Checked so far without a server: the bundle against PostgreSQL 16 over a socket (migrate, key, release add, serve, backup). `setup-server.sh` itself has not run on a real server yet.
+
 ### Releases
 
 ```sh
@@ -162,6 +189,20 @@ Updates may go down as well as up: that is how a pulled release rolls back. A fl
 **Restore.** `sudo systemctl stop wardroom-hub`, then `sudo wardroom-hub restore /var/lib/wardroom/backups/<file> --yes`, then start it again. It refuses a damaged file or one from a newer hub, and keeps the database it replaced.
 
 **Removing it** keeps `/var/lib/wardroom`, even on purge: it is the customer's business record.
+
+### Supplying a hub (Raspberry Pi 5)
+
+Each customer gets a Raspberry Pi 5 as their hub, prepared before it ships. Flash 64-bit Raspberry Pi OS Lite with Raspberry Pi Imager (with your SSH key), boot it on your network, then:
+
+```sh
+packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>
+```
+
+It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Wardroom yet, names it `wardroom`, installs the hub without enrolling it, makes a setup link valid for 30 days, writes a card for the box to `packaging/cards/`, and then removes your SSH key and turns SSH off, so you keep no way into the customer's hub. Print the card, put it in the box, delete the file.
+
+The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. Two supplied hubs on one network would both answer to `wardroom.local`; that is not handled yet.
+
+Not yet run on a fresh Pi: the steps it uses (the installer, `setup-link --days`) are tested, the script as a whole is not. `--keep-ssh` leaves SSH on, for trying it out.
 
 ## Rules carried over from the lab
 

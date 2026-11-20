@@ -19,7 +19,8 @@
 //   wardroom-hub subcontractor remove|list
 //
 //   wardroom-hub site name "Company Name"      the name shown on the Staff page
-//   wardroom-hub setup-link [--host <address>]  a one-time link to the setup wizard (until an owner exists)
+//   wardroom-hub setup-link [--host <address>] [--days 1-60]
+//                                              a one-time link to the setup wizard (until an owner exists)
 //   wardroom-hub backup [--dir <folder>] [--keep 14]
 //   wardroom-hub restore <backup file> [--yes]  put a backup back (stop the hub first)
 //   wardroom-hub update-target                  the version the provider wants this hub on
@@ -62,7 +63,7 @@ function open() {
 const when = (ms) => (ms ? new Date(ms).toISOString() : "never");
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 35);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 36);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -285,14 +286,16 @@ async function main(argv) {
   }
 
   if (cmd === "setup-link") {
-    const token = new Setup(open()).newToken();
+    const days = Math.min(60, Math.max(1, Number(flag([sub, ...rest], "--days")) || 1));
+    const token = new Setup(open()).newToken(days);
     if (!token) {
       console.log("This hub is already set up. Sign in on the Staff page.");
       return;
     }
     const host = flag([sub, ...rest], "--host") || "localhost";
     const port = process.env.WARDROOM_PORT || 7420;
-    console.log(`Open this link in a browser on your network, within 24 hours:\n  http://${host}:${port}/setup#${token}`);
+    const within = days === 1 ? "within 24 hours" : `within ${days} days`;
+    console.log(`Open this link in a browser on your network, ${within}:\n  http://${host}:${port}/setup#${token}`);
     return;
   }
 
