@@ -46,6 +46,7 @@
     </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
+    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="diag-open" hidden>Send diagnostics</button>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
   </header>
 
@@ -130,6 +131,24 @@
       </footer>
     </main>
   </div>
+
+  <dialog id="diag" class="dialog dialog--wide" aria-labelledby="diag-title">
+    <form id="diag-form" method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="diag-title">Send diagnostics to your provider</h2>
+      <p>If something is not working, this helps your provider see why. It is sent only when you press Send. Below is everything it contains: versions, counts, when each floor last checked in, and this hub's own log. It never includes staff names, assignments, instructions or work logs.</p>
+      <pre class="ms-cmd__out diag__preview" id="diag-preview" tabindex="0"></pre>
+      <label class="ms-field">
+        <span class="ms-field__label">Note for your provider, optional</span>
+        <textarea class="ms-input memo__text" name="note" maxlength="1000" rows="3" placeholder="What went wrong, and when"></textarea>
+      </label>
+      <p class="ms-meta" id="diag-history"></p>
+      <p class="ms-field__error" id="diag-error" role="alert" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--secondary" id="diag-cancel">Cancel</button>
+        <button type="submit" class="ms-btn ms-btn--primary" id="diag-send">Send</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="addfloor" class="dialog" aria-labelledby="addfloor-title">
     <div class="dialog__form">

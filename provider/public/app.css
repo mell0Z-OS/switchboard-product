@@ -100,3 +100,5 @@ code { font: 13px/1.4 var(--mono); }
 .channel { display: inline-flex; align-items: center; gap: 8px; font: 12px/1.4 var(--mono); color: var(--muted); }
 select { font: 14px/1.4 var(--sans); color: var(--fg); background: var(--panel); border: 1px solid var(--control); border-radius: 6px; padding: 5px 8px; }
 .badge[hidden] { display: none; }
+
+#diag-view { max-height: 480px; overflow: auto; white-space: pre; overflow-wrap: normal; }

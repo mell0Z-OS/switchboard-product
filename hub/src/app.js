@@ -19,6 +19,7 @@ import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
+import { Diagnostics } from "./diagnostics.js";
 import { finalizer } from "../../shared/http.js";
 
 export const APP = "wardroom-hub";
@@ -44,12 +45,13 @@ function sessionCookie(request, value, maxAgeSec) {
 
 // link is the hub's ProviderLink; backendUrl is where its installer lives
 // (WARDROOM_BACKEND), for enrolment from the wizard and floor join lines.
-export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now }) {
   const setup = new Setup(registry.db, { clock });
   const joinFailures = new Map();
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
+  const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
   const person = (handler) => async (request, info, url) => {
@@ -107,6 +109,27 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       const out = await auth.login({ username: b.username, password: b.password }, {});
       return json({ ok: true, user: out.user }, { headers: { "set-cookie": sessionCookie(request, out.token, Math.floor(SESSION_MS / 1000)) } });
     },
+
+    // ---- diagnostics (owner) ----
+
+    // Exactly what would be sent, and what was sent before.
+    "GET /api/diagnostics": person((who) => {
+      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      return json({ preview: diagnostics.build(), sent: diagnostics.history(), connected: Boolean(link?.status().enrolled) });
+    }),
+
+    // Body: { note? }. Builds the bundle afresh and sends it to the provider.
+    "POST /api/diagnostics": person(async (who, request) => {
+      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      if (!link?.status().enrolled) return json({ error: "not_enrolled" }, { status: 409 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      try {
+        return json(await diagnostics.send({ note: read.body.note, who }));
+      } catch (err) {
+        return json({ error: err.code || "failed", message: err.message }, { status: 502 });
+      }
+    }),
 
     // ---- adding a floor ----
 

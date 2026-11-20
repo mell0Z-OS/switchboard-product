@@ -56,6 +56,7 @@ function showApp(user) {
   $("who-avatar").textContent = initials(user.displayName);
   $("who-name").textContent = `${user.displayName} · ${user.role}`;
   $("floor-open").hidden = user.role !== "owner";
+  $("diag-open").hidden = user.role !== "owner";
   refresh();
 }
 
@@ -428,6 +429,50 @@ $("memo-form").addEventListener("submit", async (event) => {
   if (!message) return;
   $("memo").close();
   await sendOrder({ action: "broadcast", message }, "Memo sent to all staff who are checked in.");
+});
+
+// ---- diagnostics (owner) ----
+
+$("diag-open").addEventListener("click", async () => {
+  $("diag-form").reset();
+  $("diag-error").hidden = true;
+  $("diag-preview").textContent = "…";
+  $("diag-history").textContent = "";
+  $("diag-send").disabled = false;
+  $("diag").showModal();
+  try {
+    const out = await api("/api/diagnostics");
+    $("diag-preview").textContent = JSON.stringify(out.preview, null, 2);
+    const last = out.sent[0];
+    $("diag-history").textContent = last
+      ? `Last sent ${new Date(last.sentAt).toLocaleString()} by ${last.sentBy}. ${out.sent.length} sent in all.`
+      : "Nothing has been sent from this hub before.";
+    if (!out.connected) {
+      $("diag-send").disabled = true;
+      $("diag-error").textContent = "This hub is not connected to a provider, so there is nowhere to send it.";
+      $("diag-error").hidden = false;
+    }
+  } catch {
+    $("diag-preview").textContent = "";
+    $("diag-error").textContent = "The hub did not build the bundle. Try again.";
+    $("diag-error").hidden = false;
+  }
+});
+$("diag-cancel").addEventListener("click", () => $("diag").close());
+$("diag-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("diag-send").disabled = true;
+  try {
+    const res = await fetch("/api/diagnostics", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: event.target.elements.note.value }) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.message || "The hub could not send it.");
+    $("diag").close();
+    flash("Sent to your provider. They can now read it; it is deleted on their side after 30 days.");
+  } catch (err) {
+    $("diag-error").textContent = err.message;
+    $("diag-error").hidden = false;
+    $("diag-send").disabled = false;
+  }
 });
 
 // ---- adding a floor (owner) ----

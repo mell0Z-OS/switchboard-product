@@ -86,6 +86,17 @@
         </div>
         <p class="empty" id="hubs-empty" hidden>No hub has enrolled yet.</p>
 
+        <h2>Diagnostics sent by the owner</h2>
+        <p class="empty">Sent only when the customer chooses. Opening one is recorded. Each is deleted after 30 days.</p>
+        <div class="scroll">
+          <table id="diag-table" hidden>
+            <thead><tr><th>Received</th><th>Sent by</th><th>Note</th><th>Size</th><th></th></tr></thead>
+            <tbody id="diag-rows"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="diag-empty" hidden>Nothing sent.</p>
+        <pre id="diag-view" hidden></pre>
+
         <div class="head">
           <h2>Install codes</h2>
           <button type="button" id="code-new">New install code</button>

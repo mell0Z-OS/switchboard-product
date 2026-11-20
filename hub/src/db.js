@@ -142,6 +142,17 @@ const MIGRATIONS = [
     floor_id   TEXT
   ) STRICT;
   `,
+  `
+  -- Diagnostics bundles the owner has sent to the provider: the hub's own
+  -- record of what left the site, and when, and who sent it.
+  CREATE TABLE diagnostics_sent (
+    remote_id TEXT NOT NULL,
+    sent_at   INTEGER NOT NULL,
+    sent_by   TEXT NOT NULL,
+    note      TEXT,
+    size      INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

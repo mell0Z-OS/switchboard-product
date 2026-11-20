@@ -17,6 +17,7 @@ import { append, list } from "./records.js";
 import { createTenants } from "./tenants.js";
 import { createHealth } from "./health.js";
 import { createReleases } from "./releases.js";
+import { createDiagnostics } from "./diagnostics.js";
 import { finalizer } from "../../shared/http.js";
 import { readFileSync } from "node:fs";
 
@@ -46,6 +47,7 @@ const ENROL_MAX_FAILURES = 10;
 export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
   const sites = health || createHealth({ db, clock });
   const rel = releases || createReleases({ db });
+  const diag = createDiagnostics({ db });
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const reply = (out) => (out.error ? json({ error: out.error }, { status: out.status || 400 }) : json(out));
 
@@ -139,6 +141,12 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       return json(view);
     }),
 
+    // ---- diagnostics (operators) ----
+
+    "GET /api/diagnostics": operator(async (who, request, url) => json(await diag.list(url.searchParams.get("tenant")))),
+
+    "GET /api/diagnostic": operator(async (who, request, url) => reply(await diag.read(url.searchParams.get("id"), who.email))),
+
     // ---- releases (operators) ----
 
     "GET /api/releases": operator(async () => json(await rel.list())),
@@ -176,6 +184,15 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
     },
 
     // Body: { hubVersion?, floors?, staff? }. Nothing else is kept.
+    // Body: { bundle, note?, sentBy }. Sent only when the hub's owner chooses.
+    "POST /api/hub/diagnostics": async (request) => {
+      const hub = await tenants.hubFor(request);
+      if (!hub) return json({ error: "unauthorized" }, { status: 401 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await diag.receive(hub, read.body));
+    },
+
     "POST /api/hub/checkin": async (request) => {
       const hub = await tenants.hubFor(request);
       if (!hub) return json({ error: "unauthorized" }, { status: 401 });

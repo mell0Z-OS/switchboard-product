@@ -47,6 +47,7 @@ import { Connectors } from "../src/connectors.js";
 import { createApp } from "../src/app.js";
 import { Setup } from "../src/setup.js";
 import { backup, check, restore } from "../src/backup.js";
+import { startLogbook } from "../src/logbook.js";
 import { serve } from "../../shared/server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -121,6 +122,8 @@ async function main(argv) {
     const devNoAuth = process.env.WARDROOM_DEV_NO_AUTH === "1";
     const auth = new Auth(db, { devNoAuth });
     const registry = new Registry(db);
+    const dataDir = resolve(process.env.WARDROOM_DATA || "./data");
+    startLogbook(join(dataDir, "hub.log"));
     const backendUrl = process.env.WARDROOM_BACKEND || null;
     const link = new ProviderLink(db, { allowHttp: process.env.WARDROOM_INSECURE_BACKEND === "1" });
     const app = createApp({
@@ -128,6 +131,7 @@ async function main(argv) {
       auth,
       link,
       backendUrl,
+      dataDir,
       site: new Site(db),
       version: pkg.version,
       publicDir: join(here, "../public"),

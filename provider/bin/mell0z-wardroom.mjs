@@ -31,6 +31,7 @@ import { append } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createHealth } from "../src/health.js";
 import { createReleases } from "../src/releases.js";
+import { createDiagnostics } from "../src/diagnostics.js";
 import { ensureKey } from "../src/repo.js";
 import { serve } from "../../shared/server.js";
 
@@ -97,6 +98,11 @@ async function main([cmd, sub, arg]) {
   const app = createApp({ db, auth, tenants, health, releases, publicUrl: publicUrl || null, version: pkg.version, publicDir: join(here, "../public") });
   const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `sweep: ${err.message}` })));
   const sweeper = setInterval(sweep, 30_000);
+  // Diagnostics bundles older than 30 days are deleted, checked hourly.
+  const diag = createDiagnostics({ db });
+  const expire = () => diag.expire().catch((err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `expire: ${err.message}` })));
+  const expirer = setInterval(expire, 3600_000);
+  expire();
   sweep();
   const host = env.HOST || "127.0.0.1";
   const port = Number(env.PORT || 7430);
@@ -106,6 +112,7 @@ async function main([cmd, sub, arg]) {
 
   const stop = () => {
     clearInterval(sweeper);
+    clearInterval(expirer);
     server.close(async () => {
       await db.close();
       process.exit(0);

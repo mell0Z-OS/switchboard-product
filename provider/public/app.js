@@ -197,6 +197,17 @@ async function showTenant(id, install = null) {
   $("hubs-table").hidden = data.hubs.length === 0;
   $("hubs-empty").hidden = data.hubs.length > 0;
   $("codes").replaceChildren(...data.codes.map((c) => rowOf([when(c.createdAt), c.createdBy, when(c.expiresAt), c.state])));
+  const diag = await api(`/api/diagnostics?tenant=${encodeURIComponent(id)}`);
+  $("diag-view").hidden = true;
+  $("diag-rows").replaceChildren(...diag.diagnostics.map((d) => {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = "Open";
+    open.dataset.diag = d.id;
+    return rowOf([when(d.receivedAt), d.sentBy, d.note || "", `${Math.round(d.size / 1024)} KB`, open]);
+  }));
+  $("diag-table").hidden = diag.diagnostics.length === 0;
+  $("diag-empty").hidden = diag.diagnostics.length > 0;
 }
 
 const readFile = (file) => new Promise((done, bad) => {
@@ -260,6 +271,20 @@ $("tenants").addEventListener("click", pickTenant);
 $("tenants").addEventListener("keydown", pickTenant);
 
 $("tenant-back").addEventListener("click", () => showTenantList().catch(fail));
+
+$("diag-rows").addEventListener("click", async (event) => {
+  const id = event.target.dataset?.diag;
+  if (!id) return;
+  try {
+    const d = await api(`/api/diagnostic?id=${encodeURIComponent(id)}`);
+    const { log, ...rest } = d.bundle;
+    $("diag-view").textContent = `${JSON.stringify(rest, null, 2)}\n\n--- hub log ---\n${log || "(empty)"}`;
+    $("diag-view").hidden = false;
+    $("diag-view").scrollIntoView({ block: "nearest" });
+  } catch (err) {
+    fail(err);
+  }
+});
 
 $("code-new").addEventListener("click", async () => {
   if (!confirm("Issue a new install code? Any unused code for this tenant stops working.")) return;

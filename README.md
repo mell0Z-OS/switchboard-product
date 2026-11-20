@@ -26,7 +26,7 @@ It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is
 | 2 | 2. Tenants and enrolment | Built: new-tenant form, one-time install codes, the code-for-credential exchange, revoke, and `wardroom-hub enrol` on the hub. The one-command install waits on packaging (plan 1 phase 6) and the repository (plan 2 phase 4); until then the install command is the enrol step alone. |
 | 2 | 3. Site health | Built: hubs check in once a minute with their version and two counts, the console flags a hub that goes quiet (10 minutes by default) and clears the flag when it returns. Alerts show in the console only; nothing is emailed or pushed. Flagging out-of-date hubs waits on releases. |
 | 2 | 4. Releases | Built: a signed APT repository with pilot and stable channels, staged rollout of stable by percentage, and pulling a release back. Real `apt` installs from it and refuses a tampered index. Hubs are told which version to run on each check-in; installing it is plan 1 phase 6. Runs against a local folder until the backend has a home. |
-| 2 | 5. Diagnostics | Not started. |
+| 2 | 5. Diagnostics | Built: the hub keeps its own log; the owner can send a diagnostics bundle (versions, counts, floor check-in times, the hub's log; never staff names, assignments, instructions or work logs) after seeing exactly what it holds. Operators read bundles on the tenant's page; every read is recorded and bundles are deleted after 30 days. Nothing lets the provider ask a hub for one. |
 
 ## Run it
 

@@ -96,6 +96,29 @@ export class ProviderLink {
     }
   }
 
+  // Send a diagnostics bundle the owner chose to send. Returns { id }.
+  async sendDiagnostics(body) {
+    const { url } = this.status();
+    const credential = this.#get(KEYS.credential);
+    if (!url || !credential) throw Object.assign(new Error("this hub is not connected to a provider"), { code: "not_enrolled" });
+    let res;
+    try {
+      res = await this.fetch(new URL("/api/hub/diagnostics", url), {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      throw Object.assign(new Error(`could not reach your provider (${err.cause?.code || err.message})`), { code: "unreachable" });
+    }
+    if (res.status === 401) throw Object.assign(new Error("your provider no longer accepts this hub"), { code: "revoked" });
+    if (res.status === 413) throw Object.assign(new Error("the bundle is too large"), { code: "too_large" });
+    if (!res.ok) throw Object.assign(new Error(`your provider answered ${res.status}`), { code: "refused" });
+    const out = await res.json();
+    if (typeof out.id !== "string") throw Object.assign(new Error("your provider's answer was not understood"), { code: "refused" });
+    return out;
+  }
+
   // The version the provider last said this hub should run, or null.
   updateTarget() {
     return this.#get("update_target");
