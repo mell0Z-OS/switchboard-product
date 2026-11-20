@@ -202,7 +202,9 @@ It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Wardroom yet, names it 
 
 The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. Two supplied hubs on one network would both answer to `wardroom.local`; that is not handled yet.
 
-Not yet run on a fresh Pi: the steps it uses (the installer, `setup-link --days`) are tested, the script as a whole is not. `--keep-ssh` leaves SSH on, for trying it out.
+Run on reinforce-bot on 20 November 2026 (with `--keep-ssh`): it named the Pi `wardroom`, installed the hub unenrolled, wrote the card, and the name and hub came back after a cold reboot. `--keep-ssh` leaves SSH on, for trying it out; never ship a Pi with it.
+
+Removing the package prints a dpkg warning that `/lib/systemd/system` is not empty. It is harmless: on Debian 13 `/lib` is `/usr/lib`. The unit files stay under `/lib` on purpose, because moving them between those two names in an upgrade makes dpkg delete them.
 
 ## Rules carried over from the lab
 

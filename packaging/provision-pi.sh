@@ -51,8 +51,9 @@ SERIAL=$(get serial)
 
 echo "== Naming it wardroom"
 pi 'set -e
-  sudo hostnamectl set-hostname wardroom
+  # /etc/hosts first, so sudo can still resolve the machine once it is renamed.
   if grep -q "^127.0.1.1" /etc/hosts; then sudo sed -i "s/^127.0.1.1.*/127.0.1.1\twardroom/" /etc/hosts; else echo "127.0.1.1	wardroom" | sudo tee -a /etc/hosts >/dev/null; fi
+  sudo hostnamectl set-hostname wardroom
   # Raspberry Pi OS resets the name from cloud-init at boot unless told too.
   if [ -f /boot/firmware/user-data ] && grep -q "^hostname:" /boot/firmware/user-data; then sudo sed -i "s/^hostname:.*/hostname: wardroom/" /boot/firmware/user-data; fi
   sudo systemctl restart avahi-daemon 2>/dev/null || true'
