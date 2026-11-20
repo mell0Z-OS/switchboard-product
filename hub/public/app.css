@@ -137,3 +137,13 @@ a:hover { color: var(--ink); }
 .card__note { margin: 0; }
 .memo__text { min-height: 96px; padding: var(--space-2) var(--space-3); resize: vertical; }
 .ms-cmd__actions { align-items: center; flex-wrap: wrap; }
+
+/* Setup, logo, add a floor */
+.setup { max-width: 460px; }
+.setup__row { display: grid; grid-template-columns: auto 1fr; gap: var(--space-4); align-items: start; }
+.setup__colour { width: 64px; height: 44px; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); }
+.ms-bar__logo:has(.logo-img) { background: none; }
+.logo-img { width: 24px; height: 24px; object-fit: contain; border-radius: var(--radius-sm); }
+.addfloor__cmd { user-select: all; }
+code { font-family: var(--font-mono); font-size: 0.92em; }
+@media (max-width: 480px) { .setup__row { grid-template-columns: 1fr; } }

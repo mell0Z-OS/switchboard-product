@@ -1,0 +1,13 @@
+[Unit]
+Description=Wardroom floor service
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/wardroom/node/bin/node /opt/wardroom/app/floor/floor.mjs --config %h/.config/wardroom/floor.json
+# The floor exits by itself after an update so it comes back on the new version.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

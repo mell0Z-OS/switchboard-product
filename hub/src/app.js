@@ -18,6 +18,8 @@ import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
 import { holdReason } from "./signoff.js";
+import { Setup } from "./setup.js";
+import { finalizer } from "../../shared/http.js";
 
 export const APP = "wardroom-hub";
 
@@ -40,7 +42,11 @@ function sessionCookie(request, value, maxAgeSec) {
   return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${https ? "; Secure" : ""}`;
 }
 
-export function createApp({ registry, auth, site, profiles, version = "dev", publicDir = null, clock = Date.now }) {
+// link is the hub's ProviderLink; backendUrl is where its installer lives
+// (WARDROOM_BACKEND), for enrolment from the wizard and floor join lines.
+export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
+  const setup = new Setup(registry.db, { clock });
+  const joinFailures = new Map();
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
@@ -57,7 +63,79 @@ export function createApp({ registry, auth, site, profiles, version = "dev", pub
     "GET /api/ping": () => json({ ok: true, at: new Date(clock()).toISOString(), app: APP }),
 
     // The company name, for the sign-in page. Nothing else is public.
-    "GET /api/site": () => json({ name: site?.name() ?? null }),
+    "GET /api/site": () => json({ name: site?.name() ?? null, hasLogo: Boolean(site?.logo()), setupNeeded: setup.needed() }),
+
+    // ---- first-run setup (needs the setup token from the installer's link) ----
+
+    "GET /api/setup": (request) => {
+      if (!setup.tokenOk(request)) return json({ error: "setup_token" }, { status: 403 });
+      return json({ enrolled: Boolean(link?.status().enrolled), backend: link?.status().url || backendUrl, name: site?.name() ?? "", accent: site?.accent() ?? "#2847c9" });
+    },
+
+    // Body: { code }. Only needed when the install command had no code.
+    "POST /api/setup/enrol": async (request) => {
+      if (!setup.tokenOk(request)) return json({ error: "setup_token" }, { status: 403 });
+      if (!isJson(request)) return json({ error: "json_required" }, { status: 415 });
+      if (!link || !backendUrl) return json({ error: "no_backend" }, { status: 409 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      try {
+        const out = await link.enrol({ backend: backendUrl, code: read.body.code, hubVersion: version });
+        return json({ ok: true, tenant: out.tenant.name, accent: site?.accent(), name: site?.name() });
+      } catch (err) {
+        return json({ error: "enrol_failed", message: err.message }, { status: 400 });
+      }
+    },
+
+    // Body: { username, displayName, password, siteName, accent, logo? }.
+    // Creates the owner, applies the branding, and signs the owner in.
+    "POST /api/setup/finish": async (request) => {
+      if (!setup.tokenOk(request)) return json({ error: "setup_token" }, { status: 403 });
+      if (!isJson(request)) return json({ error: "json_required" }, { status: 415 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const b = read.body;
+      try {
+        site.setName(b.siteName);
+        site.setAccent(b.accent);
+        if (b.logo !== undefined) site.setLogo(b.logo);
+        await auth.addUser({ username: b.username, displayName: b.displayName, role: "owner", password: b.password });
+      } catch (err) {
+        return json({ error: "invalid", message: err.message }, { status: 400 });
+      }
+      setup.finish();
+      const out = await auth.login({ username: b.username, password: b.password }, {});
+      return json({ ok: true, user: out.user }, { headers: { "set-cookie": sessionCookie(request, out.token, Math.floor(SESSION_MS / 1000)) } });
+    },
+
+    // ---- adding a floor ----
+
+    // Owner only. A line to run on the new machine, with a 15-minute code.
+    "POST /api/floors/code": person(async (who, request) => {
+      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      const backend = link?.status().url || backendUrl;
+      if (!backend) return json({ error: "no_backend" }, { status: 409 });
+      const { code, expiresAt } = setup.issueJoinCode(who.username);
+      const hub = new URL(request.url).origin;
+      return json({ code, expiresAt, command: `curl -fsSL ${backend}/install.sh | sudo sh -s -- floor --hub ${hub} --code ${code}` });
+    }),
+
+    // The new machine swaps the code for its floor token. Body: { code, name }.
+    "POST /api/floor/join": async (request, info) => {
+      const key = info.remoteAddress || "?";
+      const f = joinFailures.get(key);
+      if (f && clock() < f.resetAt && f.count >= 10) return json({ error: "too_many_attempts" }, { status: 429 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const name = typeof read.body.name === "string" ? read.body.name : "";
+      if (!/^(?!subcontractors$)[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) return json({ error: "bad_name" }, { status: 400 });
+      if (!setup.spendJoinCode(read.body.code, name)) {
+        if (f && clock() < f.resetAt) f.count += 1;
+        else joinFailures.set(key, { count: 1, resetAt: clock() + 10 * 60_000 });
+        return json({ error: "bad_code" }, { status: 401 });
+      }
+      return json({ floor: name, token: auth.addFloor(name) });
+    },
 
     // Body: { username, password }.
     "POST /api/login": async (request, info) => {
@@ -136,11 +214,30 @@ export function createApp({ registry, auth, site, profiles, version = "dev", pub
     },
   };
 
-  return createHttpApp({
+  const inner = createHttpApp({
     name: APP,
     health: () => ({ app: APP, version }),
     routes,
     publicDir,
     securityHeaders: SECURITY_HEADERS,
   });
+  const finalize = finalizer(SECURITY_HEADERS);
+  return {
+    tooLarge: inner.tooLarge,
+    async fetch(request, info = {}) {
+      const url = new URL(request.url);
+      // The tenant's accent and logo, for every page including sign-in.
+      if (request.method === "GET" && url.pathname === "/site.css") {
+        return finalize(new Response(site?.css() ?? "", { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-cache" } }), url.pathname, false);
+      }
+      if (request.method === "GET" && url.pathname === "/logo") {
+        const logo = site?.logo();
+        if (!logo) return finalize(json({ error: "not_found" }, { status: 404 }), url.pathname, false);
+        const [, type, data] = /^data:(image\/\w+);base64,(.*)$/.exec(logo);
+        return finalize(new Response(Buffer.from(data, "base64"), { headers: { "content-type": type, "cache-control": "no-cache" } }), url.pathname, false);
+      }
+      if (request.method === "GET" && url.pathname === "/setup") url.pathname = "/setup.html";
+      return inner.fetch(url.pathname === new URL(request.url).pathname ? request : new Request(url, request), info);
+    },
+  };
 }

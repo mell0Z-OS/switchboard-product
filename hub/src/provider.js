@@ -16,8 +16,10 @@ const KEYS = {
 };
 
 export class ProviderLink {
-  constructor(db, { fetchImpl = fetch } = {}) {
+  // allowHttp is for testing a backend on the local network only.
+  constructor(db, { fetchImpl = fetch, allowHttp = false } = {}) {
     this.fetch = fetchImpl;
+    this.allowHttp = allowHttp;
     this.q = {
       get: db.prepare("SELECT value FROM meta WHERE key = ?"),
       put: db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
@@ -41,7 +43,7 @@ export class ProviderLink {
       throw new Error("backend is not a URL");
     }
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
-    if (base.protocol !== "https:" && !(base.protocol === "http:" && local)) throw new Error("backend must be an https:// address");
+    if (base.protocol !== "https:" && !(base.protocol === "http:" && (local || this.allowHttp))) throw new Error("backend must be an https:// address");
     if (this.status().enrolled) throw new Error("this hub is already enrolled; a hub enrols once");
 
     let res;

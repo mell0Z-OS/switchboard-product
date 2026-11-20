@@ -1,0 +1,10 @@
+[Unit]
+Description=Wardroom: nightly backup of the hub's data
+
+[Timer]
+OnCalendar=*-*-* 03:30
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

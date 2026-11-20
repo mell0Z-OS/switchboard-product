@@ -1,0 +1,10 @@
+[Unit]
+Description=Wardroom: check for the version this machine should run
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=3min
+
+[Install]
+WantedBy=timers.target

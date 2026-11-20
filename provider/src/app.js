@@ -18,6 +18,9 @@ import { createTenants } from "./tenants.js";
 import { createHealth } from "./health.js";
 import { createReleases } from "./releases.js";
 import { finalizer } from "../../shared/http.js";
+import { readFileSync } from "node:fs";
+
+const INSTALLER = readFileSync(new URL("../install.sh", import.meta.url), "utf8");
 
 export const APP = "mell0z-wardroom";
 
@@ -40,7 +43,7 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const ENROL_WINDOW_MS = 10 * 60_000;
 const ENROL_MAX_FAILURES = 10;
 
-export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
   const sites = health || createHealth({ db, clock });
   const rel = releases || createReleases({ db });
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
@@ -207,6 +210,13 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
     tooLarge: inner.tooLarge,
     async fetch(request, info = {}) {
       const url = new URL(request.url);
+      // The installer is public, like the repository: the customer runs it
+      // before anything is enrolled. It names this backend as its source.
+      if (url.pathname === "/install.sh" && request.method === "GET") {
+        const backend = publicUrl || url.origin;
+        const script = INSTALLER.replaceAll("@BACKEND@", backend);
+        return finalize(new Response(script, { headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "no-cache" } }), url.pathname, false);
+      }
       if (url.pathname.startsWith("/repo/") && (request.method === "GET" || request.method === "HEAD")) {
         const res = await rel.file(url.pathname.slice("/repo/".length));
         return finalize(res || json({ error: "not_found" }, { status: 404 }), url.pathname, false);

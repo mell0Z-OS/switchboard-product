@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set() };
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
+let setupNeeded = false;
 let timer = null;
 
 // h("div", { class: "x" }, child, "text") — attributes set to null or false are skipped.
@@ -40,6 +41,8 @@ function showSignIn(message = "") {
   data = null;
   $("app").hidden = true;
   $("signin").hidden = false;
+  $("signin-setup").hidden = !setupNeeded;
+  $("signin-form").querySelectorAll("label, button[type=submit]").forEach((el) => { el.hidden = setupNeeded; });
   $("signin-error").textContent = message;
   $("signin-error").hidden = !message;
   $("signin-password").value = "";
@@ -52,6 +55,7 @@ function showApp(user) {
   $("app").hidden = false;
   $("who-avatar").textContent = initials(user.displayName);
   $("who-name").textContent = `${user.displayName} · ${user.role}`;
+  $("floor-open").hidden = user.role !== "owner";
   refresh();
 }
 
@@ -426,6 +430,36 @@ $("memo-form").addEventListener("submit", async (event) => {
   await sendOrder({ action: "broadcast", message }, "Memo sent to all staff who are checked in.");
 });
 
+// ---- adding a floor (owner) ----
+
+$("floor-open").addEventListener("click", async () => {
+  $("addfloor-cmd").textContent = "…";
+  $("addfloor-expires").textContent = "";
+  $("addfloor-error").hidden = true;
+  $("addfloor").showModal();
+  try {
+    const out = await api("/api/floors/code", {});
+    $("addfloor-cmd").textContent = out.command;
+    $("addfloor-expires").textContent = `The code in it works once, until ${new Date(out.expiresAt).toLocaleTimeString()}.`;
+  } catch (err) {
+    $("addfloor-cmd").textContent = "";
+    $("addfloor-error").textContent = err.status === 409
+      ? "This hub is not connected to your provider yet, so it cannot print an install line."
+      : "The hub did not give a code. Try again.";
+    $("addfloor-error").hidden = false;
+  }
+});
+$("addfloor-close").addEventListener("click", () => { $("addfloor").close(); refresh(); });
+$("addfloor-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("addfloor-cmd").textContent);
+    $("addfloor-copy").textContent = "Copied";
+  } catch {
+    $("addfloor-copy").textContent = "Select it by hand";
+  }
+  setTimeout(() => { $("addfloor-copy").textContent = "Copy"; }, 2000);
+});
+
 // ---- profiles (owner) ----
 
 const profile = { id: null };
@@ -491,9 +525,13 @@ async function start() {
   } catch { /* storage blocked */ }
 
   const site = await api("/api/site").catch(() => ({ name: null }));
+  setupNeeded = site.setupNeeded === true;
   const name = site.name || "Wardroom";
   for (const id of ["site-name", "signin-site"]) $(id).textContent = name;
-  for (const id of ["site-logo", "signin-logo"]) $(id).textContent = initials(name);
+  for (const id of ["site-logo", "signin-logo"]) {
+    if (site.hasLogo) $(id).replaceChildren(h("img", { class: "logo-img", src: "/logo", alt: "" }));
+    else $(id).textContent = initials(name);
+  }
   $("foot-site").textContent = name;
   document.title = `Staff · ${name}`;
 

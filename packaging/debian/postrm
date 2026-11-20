@@ -1,0 +1,13 @@
+#!/bin/sh
+# After removal. The hub's data is the customer's business record, so it is
+# never deleted by the package, not even on purge.
+set -e
+if [ "$1" = "purge" ]; then
+  rm -f /etc/wardroom/role /etc/wardroom/hub-url
+  rmdir /etc/wardroom 2>/dev/null || true
+  if [ -d /var/lib/wardroom ]; then
+    echo "wardroom: the hub's data is still in /var/lib/wardroom (with its backups). Delete it yourself if you no longer need it."
+  fi
+fi
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+exit 0

@@ -1,0 +1,18 @@
+#!/bin/sh
+# The hub's command line. Its data belongs to the wardroom user, so run it with
+# sudo; it switches to that user before touching anything.
+set -e
+NODE=/opt/wardroom/node/bin/node
+APP=/opt/wardroom/app/hub/bin/wardroom-hub.mjs
+export WARDROOM_DATA="${WARDROOM_DATA:-/var/lib/wardroom}"
+[ -f /etc/wardroom/hub.env ] && . /etc/wardroom/hub.env && export WARDROOM_BACKEND WARDROOM_INSECURE_BACKEND 2>/dev/null || true
+
+if [ "$(id -u)" = 0 ]; then
+  exec runuser -u wardroom -- env WARDROOM_DATA="$WARDROOM_DATA" WARDROOM_BACKEND="${WARDROOM_BACKEND:-}" \
+    WARDROOM_INSECURE_BACKEND="${WARDROOM_INSECURE_BACKEND:-}" "$NODE" --disable-warning=ExperimentalWarning "$APP" "$@"
+fi
+if [ "$(id -un)" != wardroom ]; then
+  echo "Run it with sudo: sudo wardroom-hub $*" >&2
+  exit 1
+fi
+exec "$NODE" --disable-warning=ExperimentalWarning "$APP" "$@"

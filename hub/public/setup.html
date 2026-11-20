@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up · Wardroom</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/ds/tokens.css">
+  <link rel="stylesheet" href="/ds/components.css">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/setup.js" type="module"></script>
+</head>
+<body class="ms-root">
+<main class="signin">
+  <div class="ms-card signin__card setup">
+    <span class="ms-bar__brand"><span class="ms-bar__logo" aria-hidden="true">W</span>Wardroom</span>
+    <h1 class="signin__title">Set up this hub</h1>
+
+    <div class="ms-alert ms-alert--fail" id="setup-stop" role="alert" hidden>
+      <div class="ms-alert__body"><p class="ms-alert__title" id="setup-stop-title"></p><p class="ms-alert__text" id="setup-stop-text"></p></div>
+    </div>
+
+    <form id="enrol" class="stack-4" hidden>
+      <p class="ms-meta">Step 1 of 2 · Connect to your provider</p>
+      <label class="ms-field">
+        <span class="ms-field__label">Install code</span>
+        <span class="ms-field__help">From your provider, five groups of five letters and numbers.</span>
+        <input class="ms-input" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      </label>
+      <p class="ms-field__error" id="enrol-error" role="alert" hidden></p>
+      <button type="submit" class="ms-btn ms-btn--primary">Connect</button>
+    </form>
+
+    <form id="owner" class="stack-4" hidden>
+      <p class="ms-meta" id="owner-step">Step 2 of 2 · Your account and your company</p>
+      <label class="ms-field"><span class="ms-field__label">Company name</span>
+        <input class="ms-input" name="siteName" maxlength="80" required></label>
+      <div class="setup__row">
+        <label class="ms-field"><span class="ms-field__label">Accent colour</span>
+          <input class="setup__colour" name="accent" type="color" value="#2847c9"></label>
+        <label class="ms-field"><span class="ms-field__label">Logo, optional</span>
+          <span class="ms-field__help">PNG, JPEG or WebP, under 28 KB</span>
+          <input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      </div>
+      <label class="ms-field"><span class="ms-field__label">Your name</span>
+        <input class="ms-input" name="displayName" maxlength="64" autocomplete="name" required></label>
+      <label class="ms-field"><span class="ms-field__label">Username</span>
+        <input class="ms-input" name="username" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label class="ms-field"><span class="ms-field__label">Password</span>
+        <span class="ms-field__help">At least 10 characters. You are the owner: only you can sign off risky instructions and add floors.</span>
+        <input class="ms-input" name="password" type="password" minlength="10" autocomplete="new-password" required></label>
+      <p class="ms-field__error" id="owner-error" role="alert" hidden></p>
+      <button type="submit" class="ms-btn ms-btn--primary">Finish setup</button>
+    </form>
+  </div>
+  <p class="ms-meta signin__foot">Powered by Wardroom</p>
+</main>
+</body>
+</html>

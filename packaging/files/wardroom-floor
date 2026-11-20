@@ -1,0 +1,9 @@
+#!/bin/sh
+# The floor service's command line. Runs as the person whose agents it reports.
+#   wardroom-floor join --hub http://<hub>:7420 --code <code>   join a hub (the install command does this)
+#   wardroom-floor --print                                     show what this floor would report
+set -e
+NODE=/opt/wardroom/node/bin/node
+APP=/opt/wardroom/app/floor
+if [ "${1:-}" = join ]; then shift; exec "$NODE" "$APP/join.mjs" "$@"; fi
+exec "$NODE" "$APP/floor.mjs" --config "${WARDROOM_FLOOR_CONFIG:-$HOME/.config/wardroom/floor.json}" "$@"

@@ -19,6 +19,10 @@
 //   wardroom-hub subcontractor remove|list
 //
 //   wardroom-hub site name "Company Name"      the name shown on the Staff page
+//   wardroom-hub setup-link [--host <address>]  a one-time link to the setup wizard (until an owner exists)
+//   wardroom-hub backup [--dir <folder>] [--keep 14]
+//   wardroom-hub restore <backup file> [--yes]  put a backup back (stop the hub first)
+//   wardroom-hub update-target                  the version the provider wants this hub on
 //   wardroom-hub enrol --backend <url> --code <install code>
 //                                              join the provider with a one-time code
 //
@@ -41,6 +45,8 @@ import { ProviderLink } from "../src/provider.js";
 import { Profiles } from "../src/profiles.js";
 import { Connectors } from "../src/connectors.js";
 import { createApp } from "../src/app.js";
+import { Setup } from "../src/setup.js";
+import { backup, check, restore } from "../src/backup.js";
 import { serve } from "../../shared/server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -55,7 +61,7 @@ function open() {
 const when = (ms) => (ms ? new Date(ms).toISOString() : "never");
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 31);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 35);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -115,9 +121,13 @@ async function main(argv) {
     const devNoAuth = process.env.WARDROOM_DEV_NO_AUTH === "1";
     const auth = new Auth(db, { devNoAuth });
     const registry = new Registry(db);
+    const backendUrl = process.env.WARDROOM_BACKEND || null;
+    const link = new ProviderLink(db, { allowHttp: process.env.WARDROOM_INSECURE_BACKEND === "1" });
     const app = createApp({
       registry,
       auth,
+      link,
+      backendUrl,
       site: new Site(db),
       version: pkg.version,
       publicDir: join(here, "../public"),
@@ -130,7 +140,6 @@ async function main(argv) {
       console.log("No accounts yet. Create the owner: wardroom-hub user add <username> --role owner");
     }
     // The provider link: one outbound check-in a minute, counts only.
-    const link = new ProviderLink(db);
     const profiles = new Profiles(db);
     let linkState = null;
     let announced = null;
@@ -263,8 +272,44 @@ async function main(argv) {
     const backend = flag(args, "--backend");
     const code = flag(args, "--code");
     if (!backend || !code) throw new Error("usage: wardroom-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX");
-    const out = await new ProviderLink(open()).enrol({ backend, code, hubVersion: pkg.version });
+    const out = await new ProviderLink(open(), { allowHttp: process.env.WARDROOM_INSECURE_BACKEND === "1" }).enrol({ backend, code, hubVersion: pkg.version });
     console.log(`Enrolled as ${out.hubId} for ${out.tenant.name}. The install code is now spent.`);
+    return;
+  }
+
+  if (cmd === "setup-link") {
+    const token = new Setup(open()).newToken();
+    if (!token) {
+      console.log("This hub is already set up. Sign in on the Staff page.");
+      return;
+    }
+    const host = flag([sub, ...rest], "--host") || "localhost";
+    const port = process.env.WARDROOM_PORT || 7420;
+    console.log(`Open this link in a browser on your network, within 24 hours:\n  http://${host}:${port}/setup#${token}`);
+    return;
+  }
+
+  if (cmd === "update-target") {
+    const target = new ProviderLink(open()).updateTarget();
+    if (target) console.log(target);
+    return;
+  }
+
+  if (cmd === "backup") {
+    const dir = flag([sub, ...rest], "--dir") || join(resolve(process.env.WARDROOM_DATA || "./data"), "backups");
+    console.log(`Backed up to ${await backup(open(), dir, { keep: Number(flag([sub, ...rest], "--keep") || 14) })}`);
+    return;
+  }
+
+  if (cmd === "restore" && sub) {
+    const info = check(sub);
+    if (!rest.includes("--yes")) {
+      console.log(`${sub} is a good hub backup (schema v${info.schema}).`);
+      console.log("Stop the hub first (sudo systemctl stop wardroom-hub), then run this again with --yes.");
+      return;
+    }
+    const aside = await restore(sub, resolve(process.env.WARDROOM_DATA || "./data"));
+    console.log(`Restored. ${aside ? `The database it replaced is at ${aside}. ` : ""}Start the hub: sudo systemctl start wardroom-hub`);
     return;
   }
 

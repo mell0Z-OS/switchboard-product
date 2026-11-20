@@ -1,0 +1,24 @@
+[Unit]
+Description=Wardroom hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wardroom
+Group=wardroom
+Environment=WARDROOM_DATA=/var/lib/wardroom
+Environment=WARDROOM_PORT=7420
+EnvironmentFile=-/etc/wardroom/hub.env
+ExecStart=/opt/wardroom/node/bin/node --disable-warning=ExperimentalWarning /opt/wardroom/app/hub/bin/wardroom-hub.mjs serve
+Restart=on-failure
+RestartSec=5
+StateDirectory=wardroom
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

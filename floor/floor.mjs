@@ -446,6 +446,10 @@ async function main() {
   }
   const token = await readToken(cfg);
   const state = await loadState(cfg.stateFile);
+  // Installed from the package, VERSION sits next to this folder. When an
+  // update replaces it, exit so systemd starts the new version.
+  const versionFile = new URL("../VERSION", import.meta.url);
+  const startedOn = await readFile(versionFile, "utf8").catch(() => null);
   let stop = false;
   const halt = () => { stop = true; };
   process.on("SIGINT", halt);
@@ -458,6 +462,10 @@ async function main() {
     }
     if (args.once || stop) break;
     await sleep(cfg.intervalSec * 1000);
+    if (startedOn !== null && (await readFile(versionFile, "utf8").catch(() => null)) !== startedOn) {
+      console.log("updated on disk; restarting on the new version");
+      break;
+    }
   } while (!stop);
 }
 

@@ -94,7 +94,7 @@ async function main([cmd, sub, arg]) {
   const publicUrl = (env.PUBLIC_URL || "").replace(/\/+$/, "");
   const tenants = createTenants({ db, codeDays: Number(env.INSTALL_CODE_DAYS || 7), publicUrl });
   const health = createHealth({ db, quietAfterMin: Number(env.QUIET_AFTER_MIN || 10) });
-  const app = createApp({ db, auth, tenants, health, releases, version: pkg.version, publicDir: join(here, "../public") });
+  const app = createApp({ db, auth, tenants, health, releases, publicUrl: publicUrl || null, version: pkg.version, publicDir: join(here, "../public") });
   const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `sweep: ${err.message}` })));
   const sweeper = setInterval(sweep, 30_000);
   sweep();

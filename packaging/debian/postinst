@@ -1,0 +1,25 @@
+#!/bin/sh
+# Runs after the package is unpacked: on first install and on every update.
+set -e
+
+if [ "$1" = "configure" ]; then
+  # The hub runs as its own unprivileged user.
+  if ! getent passwd wardroom > /dev/null; then
+    useradd --system --user-group --home-dir /var/lib/wardroom --no-create-home --shell /usr/sbin/nologin wardroom
+  fi
+  install -d -o wardroom -g wardroom -m 0700 /var/lib/wardroom /var/lib/wardroom/backups
+  install -d -m 0755 /etc/wardroom
+
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    ROLE=$(cat /etc/wardroom/role 2>/dev/null || true)
+    case "$ROLE" in
+      hub)
+        # An update restarts the hub on the new version.
+        systemctl try-restart wardroom-hub.service || true
+        ;;
+    esac
+    # Floors restart themselves when they see the new version on disk.
+  fi
+fi
+exit 0

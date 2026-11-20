@@ -209,9 +209,9 @@ test("a signed-in POST that is not JSON is refused, so a cross-site form cannot 
 
 test("the site name is public; floors are listed for people, including empty ones", async () => {
   const { app, auth, site, time } = await hub();
-  assert.deepEqual(await (await call(app, "/api/site")).json(), { name: null });
+  assert.deepEqual(await (await call(app, "/api/site")).json(), { name: null, hasLogo: false, setupNeeded: false });
   site.setName("  Mellon Household ");
-  assert.deepEqual(await (await call(app, "/api/site")).json(), { name: "Mellon Household" });
+  assert.deepEqual(await (await call(app, "/api/site")).json(), { name: "Mellon Household", hasLogo: false, setupNeeded: false });
   assert.throws(() => site.setName("   "), /empty/);
 
   const headers = await signIn(app);

@@ -1,0 +1,210 @@
+// What phase 6 adds to the hub: the setup wizard's API, branding, adding a
+// floor with a short-lived code, and backup and restore.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDb } from "../src/db.js";
+import { Registry } from "../src/registry.js";
+import { Auth } from "../src/auth.js";
+import { Site } from "../src/site.js";
+import { Setup, JOIN_MS } from "../src/setup.js";
+import { ProviderLink } from "../src/provider.js";
+import { createApp } from "../src/app.js";
+import { backup, check, restore } from "../src/backup.js";
+import { join as joinHub } from "../../floor/join.mjs";
+
+const JSON_TYPE = { "content-type": "application/json" };
+const LAN = { remoteAddress: "192.168.1.50" };
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const OWNER = { username: "ethan", displayName: "Ethan", password: "correct horse battery", siteName: "Mellon Household", accent: "#0F6E6A" };
+
+function hub({ file = ":memory:", backendUrl = "https://wardroom.example.com", link = undefined } = {}) {
+  const db = openDb(file);
+  const time = { now: Date.now() };
+  const clock = () => time.now;
+  const registry = new Registry(db);
+  const auth = new Auth(db, { clock });
+  const site = new Site(db);
+  const setup = new Setup(db, { clock });
+  const publicDir = join(new URL("../public", import.meta.url).pathname);
+  const app = createApp({ registry, auth, site, link: link === undefined ? new ProviderLink(db) : link, backendUrl, version: "0.3.0", clock, publicDir });
+  const call = (path, init, info = LAN) => app.fetch(new Request(`http://hub.lan:7420${path}`, init), info);
+  const post = (path, body, headers = JSON_TYPE, info) => call(path, { method: "POST", headers, body: JSON.stringify(body) }, info);
+  return { db, auth, site, setup, app, call, post, time };
+}
+
+test("the setup wizard needs the installer's one-time token, and closes once there is an owner", async () => {
+  const h = hub();
+  assert.equal((await (await h.call("/api/site")).json()).setupNeeded, true);
+  assert.equal((await h.call("/api/setup")).status, 403);
+  assert.equal((await h.post("/api/setup/finish", OWNER)).status, 403);
+  assert.equal((await h.post("/api/setup/finish", OWNER, { ...JSON_TYPE, "x-setup-token": "guess-guess-guess-guess" })).status, 403);
+
+  const token = h.setup.newToken();
+  const t = { ...JSON_TYPE, "x-setup-token": token };
+  const state = await (await h.call("/api/setup", { headers: t })).json();
+  assert.deepEqual(state, { enrolled: false, backend: "https://wardroom.example.com", name: "", accent: "#2847c9" });
+
+  // Bad input leaves no half-made owner behind.
+  const bad = await h.post("/api/setup/finish", { ...OWNER, password: "short" }, t);
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).message, /at least 10/);
+  assert.equal((await h.post("/api/setup/finish", { ...OWNER, accent: "teal" }, t)).status, 400);
+  assert.equal(h.auth.users().length, 0);
+
+  const done = await h.post("/api/setup/finish", { ...OWNER, logo: PNG }, t);
+  assert.equal(done.status, 200);
+  assert.deepEqual((await done.json()).user, { username: "ethan", displayName: "Ethan", role: "owner" });
+  const cookie = done.headers.get("set-cookie").split(";")[0];
+  assert.equal((await h.call("/api/me", { headers: { cookie } })).status, 200);
+
+  // Closed for good: the token no longer works, and no new one is issued.
+  assert.equal((await h.call("/api/setup", { headers: t })).status, 403);
+  assert.equal((await h.post("/api/setup/finish", { ...OWNER, username: "mallory" }, t)).status, 403);
+  assert.equal(h.setup.newToken(), null);
+  assert.deepEqual(await (await h.call("/api/site")).json(), { name: "Mellon Household", hasLogo: true, setupNeeded: false });
+});
+
+test("a setup token expires after a day, and a new link replaces the old one", async () => {
+  const h = hub();
+  const first = h.setup.newToken();
+  const second = h.setup.newToken();
+  assert.equal((await h.call("/api/setup", { headers: { "x-setup-token": first } })).status, 403);
+  assert.equal((await h.call("/api/setup", { headers: { "x-setup-token": second } })).status, 200);
+  h.time.now += 24 * 3600_000 + 1;
+  assert.equal((await h.call("/api/setup", { headers: { "x-setup-token": second } })).status, 403);
+});
+
+test("the wizard can enrol a hub whose install command had no code", async () => {
+  const calls = [];
+  const fakeBackend = async (url, init) => {
+    calls.push([String(url), JSON.parse(init.body)]);
+    const ok = JSON.parse(init.body).code === "GOOD";
+    return new Response(JSON.stringify(ok ? { hubId: "hub_1", credential: "c".repeat(43), tenant: { id: "ten_1", name: "Acme Plumbing", accent: "#aa3300", logo: null } } : { error: "bad_code" }), { status: ok ? 200 : 401 });
+  };
+  const db = openDb(":memory:");
+  const h = hub({ link: null });
+  const link = new ProviderLink(h.db, { fetchImpl: fakeBackend });
+  const app = createApp({ registry: new Registry(h.db), auth: h.auth, site: h.site, link, backendUrl: "https://wardroom.example.com", version: "0.3.0" });
+  const t = { ...JSON_TYPE, "x-setup-token": h.setup.newToken() };
+  const post = (body) => app.fetch(new Request("http://hub.lan:7420/api/setup/enrol", { method: "POST", headers: t, body: JSON.stringify(body) }), LAN);
+  const wrong = await post({ code: "BAD" });
+  assert.equal(wrong.status, 400);
+  assert.match((await wrong.json()).message, /wrong, already used, or expired/);
+  const right = await (await post({ code: "GOOD" })).json();
+  assert.deepEqual(right, { ok: true, tenant: "Acme Plumbing", accent: "#aa3300", name: "Acme Plumbing" });
+  assert.equal(calls[1][0], "https://wardroom.example.com/api/hub/enrol");
+  db.close();
+});
+
+test("the tenant's accent and logo reach every page", async () => {
+  const h = hub();
+  assert.match(await (await h.call("/site.css")).text(), /no tenant accent/);
+  assert.equal((await h.call("/logo")).status, 404);
+  h.site.setAccent("#0F6E6A");
+  h.site.setLogo(PNG);
+  const css = await (await h.call("/site.css")).text();
+  assert.match(css, /--accent: #0f6e6a; --on-accent: #ffffff;/);
+  h.site.setAccent("#f5d90a");
+  assert.match(await (await h.call("/site.css")).text(), /--on-accent: #15191c;/, "a pale accent gets dark text");
+  const logo = await h.call("/logo");
+  assert.equal(logo.headers.get("content-type"), "image/png");
+  assert.equal(logo.headers.get("x-content-type-options"), "nosniff");
+  assert.equal((await logo.arrayBuffer()).byteLength, 70);
+  assert.throws(() => h.site.setAccent("red"), /colour/);
+  assert.throws(() => h.site.setLogo("data:image/svg+xml;base64,PHN2Zz4="), /PNG/);
+  const page = await h.call("/setup");
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Set up/);
+});
+
+test("adding a floor: the owner gets a one-line command with a code good once, for 15 minutes", async () => {
+  const h = hub();
+  await h.auth.addUser({ username: "ethan", displayName: "Ethan", role: "owner", password: OWNER.password });
+  await h.auth.addUser({ username: "sam", displayName: "Sam", role: "manager", password: OWNER.password });
+  const signIn = async (username) => {
+    const res = await h.post("/api/login", { username, password: OWNER.password });
+    return { cookie: res.headers.get("set-cookie").split(";")[0], ...JSON_TYPE };
+  };
+  assert.equal((await h.post("/api/floors/code", {}, await signIn("sam"))).status, 403);
+  const made = await (await h.post("/api/floors/code", {}, await signIn("ethan"))).json();
+  assert.match(made.code, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+  assert.equal(made.command, `curl -fsSL https://wardroom.example.com/install.sh | sudo sh -s -- floor --hub http://hub.lan:7420 --code ${made.code}`);
+
+  assert.equal((await h.post("/api/floor/join", { code: made.code, name: "Bad Name" })).status, 400);
+  assert.equal((await h.post("/api/floor/join", { code: made.code, name: "subcontractors" })).status, 400);
+  const joined = await (await h.post("/api/floor/join", { code: made.code.toLowerCase().replace("-", ""), name: "laptop" })).json();
+  assert.equal(joined.floor, "laptop");
+  assert.equal((await h.post("/api/report", { agents: [] }, { authorization: `Bearer ${joined.token}`, ...JSON_TYPE })).status, 200);
+  assert.equal((await h.post("/api/floor/join", { code: made.code, name: "laptop" })).status, 401, "a code works once");
+
+  const late = h.setup.issueJoinCode("ethan");
+  h.time.now += JOIN_MS + 1;
+  assert.equal((await h.post("/api/floor/join", { code: late.code, name: "late" })).status, 401);
+
+  // Guessing is cut off per address.
+  for (let i = 0; i < 10; i++) await h.post("/api/floor/join", { code: "AAAA-AAAA", name: "x" }, JSON_TYPE, { remoteAddress: "192.168.1.66" });
+  const fresh = h.setup.issueJoinCode("ethan");
+  assert.equal((await h.post("/api/floor/join", { code: fresh.code, name: "y" }, JSON_TYPE, { remoteAddress: "192.168.1.66" })).status, 429);
+  assert.equal((await h.post("/api/floor/join", { code: fresh.code, name: "y" })).status, 200);
+});
+
+test("a hub that is not enrolled and has no backend address cannot print a join line", async () => {
+  const h = hub({ backendUrl: null });
+  await h.auth.addUser({ username: "ethan", displayName: "Ethan", role: "owner", password: OWNER.password });
+  const res = await h.post("/api/login", { username: "ethan", password: OWNER.password });
+  const cookie = res.headers.get("set-cookie").split(";")[0];
+  assert.equal((await h.post("/api/floors/code", {}, { cookie, ...JSON_TYPE })).status, 409);
+});
+
+test("the floor's join step writes its config and token from the code", async () => {
+  const home = await mkdtemp(join(tmpdir(), "wardroom-join-"));
+  const h = hub();
+  try {
+    const { code } = h.setup.issueJoinCode("ethan");
+    const fetchImpl = (url, init) => h.app.fetch(new Request(url, init), LAN);
+    const out = await joinHub({ hub: "http://hub.lan:7420", code, name: "Office PC", home, fetchImpl });
+    assert.equal(out.floor, "office-pc");
+    const cfg = JSON.parse(await (await import("node:fs/promises")).readFile(out.configFile, "utf8"));
+    assert.deepEqual([cfg.machine, cfg.endpoint], ["office-pc", "http://hub.lan:7420/api/report"]);
+    const token = (await (await import("node:fs/promises")).readFile(cfg.tokenFile, "utf8")).trim();
+    assert.equal((await h.post("/api/report", {}, { authorization: `Bearer ${token}`, ...JSON_TYPE })).status, 200);
+    const { stat } = await import("node:fs/promises");
+    assert.equal((await stat(cfg.tokenFile)).mode & 0o777, 0o600);
+    await assert.rejects(joinHub({ hub: "http://hub.lan:7420", code, name: "Office PC", home, fetchImpl }), /wrong, used or expired/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("backup copies the live database, keeps the newest, and restore puts one back", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wardroom-backup-"));
+  try {
+    const live = join(dir, "hub.db");
+    const db = openDb(live);
+    new Site(db).setName("Before");
+    const backups = join(dir, "backups");
+    let day = Date.parse("2026-11-01T03:30:00Z");
+    for (let i = 0; i < 4; i++) await backup(db, backups, { keep: 3, now: new Date((day += 86_400_000)) });
+    const kept = (await readdir(backups)).sort();
+    assert.deepEqual(kept, ["hub-2026-11-03T033000Z.db", "hub-2026-11-04T033000Z.db", "hub-2026-11-05T033000Z.db"]);
+    assert.ok(check(join(backups, kept[2])).schema >= 1);
+
+    new Site(db).setName("After");
+    db.close();
+    const aside = await restore(join(backups, kept[2]), dir);
+    assert.match(aside, /hub\.db\.before-restore-/);
+    const back = openDb(live);
+    assert.equal(new Site(back).name(), "Before");
+    back.close();
+    assert.equal(new Site(openDb(aside)).name(), "After", "the replaced database is kept");
+
+    await writeFile(join(dir, "junk.db"), "not a database at all");
+    assert.throws(() => check(join(dir, "junk.db")), /not a hub database/);
+    await assert.rejects(restore(join(dir, "junk.db"), dir), /not a hub database/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

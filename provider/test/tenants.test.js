@@ -39,6 +39,21 @@ function backend(opts = {}) {
 
 const actions = async (n) => (await list(db, { limit: n })).records.map((r) => r.action);
 
+test("the installer is served publicly and names this backend as its source", async () => {
+  const { call } = backend();
+  const res = await call("/install.sh");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /shellscript/);
+  const script = await res.text();
+  assert.match(script, /^#!\/bin\/sh\n/);
+  assert.ok(!script.includes("@BACKEND@"));
+  assert.match(script, /BACKEND="https:\/\/console\.example"/);
+  const named = createApp({ db, auth, version: "test", publicUrl: "https://wardroom.example.com" });
+  const again = await (await named.fetch(new Request("http://127.0.0.1:7430/install.sh"), LAN)).text();
+  assert.match(again, /BACKEND="https:\/\/wardroom\.example\.com"/);
+  assert.match(again, /curl -fsSL https:\/\/wardroom\.example\.com\/install\.sh \| sudo sh -s -- hub --code/);
+});
+
 test("install codes are typeable and forgiving about how they are typed", () => {
   const code = newCode();
   assert.match(code, /^([2-9A-HJKMNP-Z]{5}-){4}[2-9A-HJKMNP-Z]{5}$/);
@@ -82,7 +97,7 @@ test("creating a tenant gives a one-time code and an install command, and record
   const { tenant, install } = await res.json();
   assert.match(tenant.id, /^ten_[0-9a-f]{16}$/);
   assert.deepEqual([tenant.name, tenant.accent, tenant.contactEmail, tenant.support, tenant.createdBy], ["Acme Plumbing", "#0f6e6a", "pat@acme.example", "off", OPERATOR]);
-  assert.equal(install.command, `wardroom-hub enrol --backend https://wardroom.example.com --code ${install.code}`);
+  assert.equal(install.command, `curl -fsSL https://wardroom.example.com/install.sh | sudo sh -s -- hub --code ${install.code}`);
   const days = (Date.parse(install.expiresAt) - Date.now()) / 86_400_000;
   assert.ok(days > 6.9 && days < 7.1, `expires in ${days} days`);
   assert.deepEqual(await actions(2), ["install_code.issue", "tenant.create"]);

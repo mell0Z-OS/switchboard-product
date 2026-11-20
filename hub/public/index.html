@@ -7,6 +7,7 @@
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/ds/tokens.css">
   <link rel="stylesheet" href="/ds/components.css">
+  <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" type="module"></script>
 </head>
@@ -25,6 +26,12 @@
       <input class="ms-input" id="signin-password" name="password" type="password" autocomplete="current-password" required>
     </label>
     <p class="ms-field__error" id="signin-error" role="alert" hidden></p>
+    <div class="ms-alert" id="signin-setup" hidden>
+      <div class="ms-alert__body">
+        <p class="ms-alert__title">This hub is not set up yet</p>
+        <p class="ms-alert__text">Open the setup link the installer printed. To get a new one, run on the hub: <code>sudo wardroom-hub setup-link</code></p>
+      </div>
+    </div>
     <button type="submit" class="ms-btn ms-btn--primary" id="signin-submit">Sign in</button>
     <p class="ms-meta">Accounts are kept on this hub. The owner creates them.</p>
   </form>
@@ -51,6 +58,7 @@
         </div>
         <div class="page__actions">
           <button type="button" class="ms-btn ms-btn--secondary" id="memo-open">All-staff memo…</button>
+          <button type="button" class="ms-btn ms-btn--primary" id="floor-open" hidden>Add a floor</button>
         </div>
       </section>
 
@@ -122,6 +130,20 @@
       </footer>
     </main>
   </div>
+
+  <dialog id="addfloor" class="dialog" aria-labelledby="addfloor-title">
+    <div class="dialog__form">
+      <h2 class="dialog__title" id="addfloor-title">Add a floor</h2>
+      <p>Run this line on the new machine, signed in as the person whose agents it should report. It installs the floor service and joins this hub.</p>
+      <pre class="ms-cmd__out addfloor__cmd" id="addfloor-cmd" tabindex="0"></pre>
+      <p class="ms-meta" id="addfloor-expires"></p>
+      <p class="ms-field__error" id="addfloor-error" role="alert" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--secondary" id="addfloor-copy">Copy</button>
+        <button type="button" class="ms-btn ms-btn--primary" id="addfloor-close">Done</button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="memo" class="dialog" aria-labelledby="memo-title">
     <form id="memo-form" method="dialog" class="dialog__form">

@@ -76,7 +76,7 @@ function publicTenant(r) {
 
 export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
   // What the customer runs on the machine that will be the hub.
-  const installCommand = (code) => `wardroom-hub enrol --backend ${publicUrl || "https://<your backend>"} --code ${code}`;
+  const installCommand = (code) => `curl -fsSL ${publicUrl || "https://<your backend>"}/install.sh | sudo sh -s -- hub --code ${code}`;
 
   async function issueCode(tenantId, actor) {
     const code = newCode();

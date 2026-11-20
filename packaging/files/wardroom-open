@@ -1,0 +1,4 @@
+#!/bin/sh
+# Open the Staff page in the browser (the app-menu launcher runs this).
+URL=$(cat /etc/wardroom/hub-url 2>/dev/null || echo "http://localhost:7420")
+exec xdg-open "$URL/"

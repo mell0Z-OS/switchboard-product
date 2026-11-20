@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wardroom
+Comment=See and direct every agent on your network
+Exec=wardroom-open
+Icon=applications-office
+Terminal=false
+Categories=Office;Network;
