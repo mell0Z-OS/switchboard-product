@@ -177,6 +177,30 @@ test("the page offers only what a member of staff's floor can carry out", () => 
   assert.deepEqual([claude.canDirect, claude.canStop, claude.canRestart], [false, false, false]);
 });
 
+test("a timer-started agent is On a schedule between runs and Busy during one", () => {
+  const sched = { next: NOW + 3 * 3600_000, last: NOW - 2 * 3600_000, timer: "mell0z-core.timer" };
+  const waiting = staffMember(agent("service-bot", "mell0z-core", { source: "systemd", kind: "staff", status: "stopped", schedule: sched }), NOW);
+  assert.equal(waiting.state, "On a schedule");
+  assert.match(waiting.task, /^Next run in 3h \(\d{1,2}:\d\d( [AP]M)?\)\. Last ran 2h ago\.$/);
+  assert.equal(waiting.pill, "ms-pill--off");
+  const running = staffMember(agent("service-bot", "mell0z-core", { source: "systemd", kind: "staff", status: "running", schedule: sched }), NOW);
+  assert.deepEqual([running.state, running.task], ["Busy", "Doing its scheduled run now."]);
+  const soon = staffMember(agent("service-bot", "x", { source: "systemd", status: "stopped", schedule: { next: NOW + 40_000, last: null } }), NOW);
+  assert.equal(soon.task, "Next run in 40s.");
+  const none = staffMember(agent("service-bot", "x", { source: "systemd", status: "stopped", schedule: { next: null, last: null } }), NOW);
+  assert.equal(none.task, "No run scheduled.");
+  // A machine that has gone quiet is Out, schedule or not.
+  assert.equal(staffMember(agent("service-bot", "x", { presence: "offline", status: "stopped", schedule: sched }), NOW).state, "Out");
+
+  const view = buildView({ agents: [
+    agent("service-bot", "mell0z-core", { source: "systemd", kind: "staff", status: "stopped", schedule: sched }),
+    agent("service-bot", "backup", { source: "systemd", kind: "equipment", status: "stopped", note: "Backs up Nextcloud", schedule: sched }),
+  ], now: NOW });
+  assert.deepEqual(view.chips.map((c) => c.label), ["All 1", "Busy 0", "Available 0", "Out 0", "On a schedule 1"]);
+  assert.deepEqual([view.equipment[0].cond, view.equipment[0].what.startsWith("Backs up Nextcloud · next run in 3h")], ["On a schedule", true]);
+  assert.equal(buildView({ agents: [agent("service-bot", "mell0z-core", { source: "systemd", kind: "staff", status: "stopped", schedule: sched })], now: NOW, filter: "On a schedule" }).floors[0].visible, true);
+});
+
 test("old work orders leave the 24h tiles but stay in the list", () => {
   const old = command({ id: "cmd_old", createdAt: NOW - 25 * 3600_000, state: "failed", ok: false });
   const view = buildView({ commands: [command(), old], now: NOW });

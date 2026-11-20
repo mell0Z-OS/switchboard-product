@@ -109,6 +109,31 @@ test("systemd discovery keeps services a person installed and leaves the OS's al
   assert.ok(calls.every((c) => !c.includes("evil")));
 });
 
+test("a service a timer starts is reported with its next and last run", async () => {
+  const next = 1795176000000;
+  const last = 1795164661741;
+  const run = async (argv) => {
+    const user = argv.includes("--user");
+    if (argv.includes("list-timers")) {
+      return { ok: true, output: JSON.stringify(user ? [] : [
+        { next: next * 1000, left: next * 1000, last: last * 1000, passed: 1, unit: "mell0z-core.timer", activates: "mell0z-core.service" },
+        { next: 0, left: 0, last: 0, passed: 0, unit: "odd.timer", activates: "not a unit name" },
+      ]) };
+    }
+    if (user) return { ok: true, output: "" };
+    if (argv.includes("list-units")) return { ok: true, output: "mell0z-core.service loaded inactive dead Mell0Z core\nollama.service loaded active running Ollama" };
+    return { ok: true, output: "Id=mell0z-core.service\nDescription=Mell0Z core\nActiveState=inactive\nFragmentPath=/etc/systemd/system/mell0z-core.service\n\nId=ollama.service\nDescription=Ollama\nActiveState=active\nFragmentPath=/etc/systemd/system/ollama.service" };
+  };
+  const found = await discoverSystemd({ home: "/home/u", run });
+  const core = found.find((u) => u.name === "mell0z-core");
+  assert.deepEqual(core.schedule, { next, last, timer: "mell0z-core.timer" });
+  assert.equal(core.status, "stopped");
+  assert.equal(found.find((u) => u.name === "ollama").schedule, null);
+  // A systemd too old for JSON timers just reports no schedule.
+  const old = async (argv) => (argv.includes("list-timers") ? { ok: false, output: "unknown option" } : run(argv));
+  assert.equal((await discoverSystemd({ home: "/home/u", run: old })).find((u) => u.name === "mell0z-core").schedule, null);
+});
+
 test("no systemd, or a systemctl that fails, finds nothing and does not throw", async () => {
   assert.deepEqual(await discoverSystemd({ home: "/home/u", run: async () => ({ ok: false, output: "command not found: systemctl" }) }), []);
   assert.deepEqual(await discoverSystemd({ home: "/home/u", run: async () => ({ ok: true, output: "" }) }), []);

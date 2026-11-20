@@ -69,6 +69,17 @@ test("assignments are cleaned and capped", async () => {
   assert.deepEqual([again.assignments, again.source], [[], "config"]);
 });
 
+test("a timer's next and last run are kept, and nonsense times dropped", async () => {
+  const h = await hub();
+  const now = Date.now();
+  await h.report([{ name: "mell0z-core", source: "systemd", status: "stopped", schedule: { next: now + 3600_000, last: now - 60_000, timer: "mell0z-core.timer" } }, { ...OLLAMA, schedule: { next: 1, last: "soon" } }]);
+  const a = await h.agents(h.owner);
+  assert.deepEqual(a["laptop/mell0z-core"].schedule, { next: now + 3600_000, last: now - 60_000, timer: "mell0z-core.timer" });
+  assert.deepEqual(a["laptop/ollama"].schedule, { next: null, last: null, timer: null });
+  await h.report([{ name: "plain", status: "running" }]);
+  assert.equal((await h.agents(h.owner))["laptop/plain"].schedule, null);
+});
+
 test("only the owner decides what is staff and what is equipment", async () => {
   const h = await hub();
   await h.report([CLAUDE, OLLAMA]);

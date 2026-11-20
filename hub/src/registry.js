@@ -78,6 +78,15 @@ const able = (row, action) => row.can === null || JSON.parse(row.can).includes(a
 const MAX_ASSIGNMENTS = 20;
 const stamp = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : null);
 
+// { next, last } in epoch ms from a timer, or null. Times more than a year
+// away either side are dropped as nonsense.
+function cleanSchedule(v, now) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const year = 366 * 24 * 3600_000;
+  const t = (x) => (Number.isFinite(x) && x > 0 && Math.abs(x - now) < year ? Math.floor(x) : null);
+  return { next: t(v.next), last: t(v.last), timer: typeof v.timer === "string" ? v.timer.slice(0, 64) : null };
+}
+
 function cleanAssignments(v) {
   if (!Array.isArray(v)) return [];
   const out = [];
@@ -117,6 +126,7 @@ function normaliseAgent(raw, machine, now) {
     detail: orNull(raw.detail, 200),
     assignments: cleanAssignments(raw.assignments),
     can: Array.isArray(raw.can) ? CAN.filter((a) => raw.can.includes(a)) : null,
+    schedule: cleanSchedule(raw.schedule, now),
   };
 }
 
@@ -136,6 +146,7 @@ function publicAgent(row, now) {
     detail: row.detail,
     assignments: JSON.parse(row.assignments),
     can: row.can === null ? null : JSON.parse(row.can),
+    schedule: row.schedule ? JSON.parse(row.schedule) : null,
   };
 }
 
@@ -183,8 +194,8 @@ export class Registry {
       ack: db.prepare("UPDATE commands SET state = 'acked', acked_at = ? WHERE id = ? AND machine = ? AND state = 'queued'"),
       dropAgents: db.prepare("DELETE FROM agents WHERE machine = ?"),
       putAgent: db.prepare(
-        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments, can) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments, can, schedule) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       agent: db.prepare("SELECT * FROM agents WHERE id = ?"),
       allAgents: db.prepare("SELECT * FROM agents"),
@@ -233,7 +244,7 @@ export class Registry {
       if (cleaned) {
         this.q.dropAgents.run(machine);
         for (const a of cleaned) {
-          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can));
+          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can), a.schedule ? JSON.stringify(a.schedule) : null);
         }
       }
       this.q.touchFloor.run(at, machine);

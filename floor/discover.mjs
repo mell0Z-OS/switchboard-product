@@ -113,22 +113,46 @@ function showBlocks(text) {
   });
 }
 
+// Services a timer starts: service name -> { next, last } in epoch ms (null when none).
+async function timers(run, scopeArgs) {
+  const listed = await run(["systemctl", ...scopeArgs, "list-timers", "--all", "--output=json", "--no-pager"], { maxBytes: 128_000 });
+  const out = new Map();
+  if (!listed.ok) return out;
+  let rows;
+  try {
+    rows = JSON.parse(listed.output);
+  } catch {
+    return out;
+  }
+  if (!Array.isArray(rows)) return out;
+  const ms = (us) => (Number.isFinite(us) && us > 0 ? Math.round(us / 1000) : null);
+  for (const t of rows) {
+    if (typeof t?.activates !== "string" || !UNIT.test(t.activates)) continue;
+    out.set(t.activates.replace(/\.service$/, ""), { next: ms(t.next), last: ms(t.last), timer: String(t.unit || "").slice(0, 64) });
+  }
+  return out;
+}
+
 async function scope(run, scopeArgs, roots, label) {
   const listed = await run(["systemctl", ...scopeArgs, "list-units", "--type=service", "--all", "--plain", "--no-legend", "--no-pager"], { maxBytes: 64_000 });
   if (!listed.ok) return [];
   const names = unitNames(listed.output);
   if (!names.length) return [];
+  const scheduled = await timers(run, scopeArgs);
   const shown = await run(["systemctl", ...scopeArgs, "show", ...names, "-p", "Id,FragmentPath,Description,ActiveState"], { maxBytes: 128_000 });
   if (!shown.ok) return [];
   const found = [];
   for (const u of showBlocks(shown.output)) {
     if (!u.Id || !UNIT.test(u.Id) || !u.FragmentPath) continue;
     if (!roots.some((root) => u.FragmentPath.startsWith(root))) continue;
+    const name = u.Id.replace(/\.service$/, "");
+    const busy = u.ActiveState === "active" || u.ActiveState === "activating" || u.ActiveState === "reloading";
     found.push({
-      name: u.Id.replace(/\.service$/, ""),
+      name,
       source: "systemd",
-      status: u.ActiveState === "active" ? "running" : "stopped",
+      status: busy ? "running" : "stopped",
       detail: [u.Description && u.Description !== u.Id ? u.Description : null, label].filter(Boolean).join(" · "),
+      schedule: scheduled.get(name) || null,
       logs: [],
     });
   }

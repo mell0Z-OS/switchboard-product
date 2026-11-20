@@ -174,6 +174,10 @@ const MIGRATIONS = [
     status   INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  -- When a timer starts an agent: its next and last run, as JSON.
+  ALTER TABLE agents ADD COLUMN schedule TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

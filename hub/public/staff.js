@@ -27,6 +27,13 @@ export function span(ms) {
   return `${Math.floor(s / 86_400)}d`;
 }
 
+// "in 2h (06:00)", "in 40s"; a time already past reads "now".
+export function whenNext(at, now) {
+  if (at <= now) return "now";
+  const clock = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return at - now < 60 * 60_000 ? `in ${span(at - now)}` : `in ${span(at - now)} (${clock})`;
+}
+
 export function initials(name) {
   const words = String(name || "").trim().split(/[\s._-]+/).filter(Boolean);
   if (!words.length) return "?";
@@ -47,7 +54,18 @@ export function staffMember(agent, now) {
   const working = jobs.filter((j) => j.busy).length;
   let state = "Out";
   let task = "Not checking in.";
-  if (!offline && agent.source === "routine") {
+  const sched = agent.schedule;
+  if (!offline && sched && agent.source !== "routine") {
+    // A service a timer starts: busy during a run, otherwise waiting for the next.
+    if (agent.status === "running") {
+      state = "Busy";
+      task = "Doing its scheduled run now.";
+    } else {
+      state = "On a schedule";
+      task = sched.next ? `Next run ${whenNext(sched.next, now)}.` : "No run scheduled.";
+      if (sched.last) task += ` Last ran ${span(now - sched.last)} ago.`;
+    }
+  } else if (!offline && agent.source === "routine") {
     state = "On a schedule";
     task = agent.currentTask || "Runs on its own schedule. Instructions start a run.";
   } else if (!offline) {
@@ -96,6 +114,8 @@ export function staffMember(agent, now) {
 export function equipmentItem(agent, now) {
   const cond = agent.presence === "offline"
     ? { cond: "Not reporting", pill: "ms-pill--off", glyph: "ms-glyph--hollow" }
+    : agent.schedule && agent.status !== "running"
+      ? { cond: "On a schedule", pill: "ms-pill--off", glyph: "ms-glyph--dashed" }
     : agent.status === "running"
       ? { cond: "Running", pill: "ms-pill--ok", glyph: "ms-glyph--disc" }
       : agent.status === "stopped"
@@ -105,7 +125,8 @@ export function equipmentItem(agent, now) {
     id: agent.id,
     name: agent.displayName || agent.name,
     reportedAs: agent.name,
-    what: agent.note || agent.detail || "",
+    what: [agent.note || agent.detail || "", agent.schedule?.next && agent.status !== "running" ? `next run ${whenNext(agent.schedule.next, now)}` : null]
+      .filter(Boolean).join(" · "),
     where: agent.machine,
     kind: agent.kind,
     ...cond,
@@ -282,7 +303,7 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
     summary,
     tiles,
     attention,
-    chips: [["all", `All ${staff.length}`], ["Busy", `Busy ${count("Busy")}`], ["Available", `Available ${count("Available")}`], ["Out", `Out ${count("Out")}`], ...(staff.some((m) => m.floor === SUBCONTRACTORS) ? [["sub", `Subcontractors ${staff.filter((m) => m.floor === SUBCONTRACTORS).length}`]] : [])]
+    chips: [["all", `All ${staff.length}`], ["Busy", `Busy ${count("Busy")}`], ["Available", `Available ${count("Available")}`], ["Out", `Out ${count("Out")}`], ...(count("On a schedule") ? [["On a schedule", `On a schedule ${count("On a schedule")}`]] : []), ...(staff.some((m) => m.floor === SUBCONTRACTORS) ? [["sub", `Subcontractors ${staff.filter((m) => m.floor === SUBCONTRACTORS).length}`]] : [])]
       .map(([id, label]) => ({ id, label, pressed: filter === id })),
     floors: floorViews,
     equipment,
