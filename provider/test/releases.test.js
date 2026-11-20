@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrate, openPglite } from "../src/db.js";
+import { testDb } from "./db.js";
 import { list } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createHealth } from "../src/health.js";
@@ -31,7 +32,11 @@ before(async () => {
   // One key for every test: generating keys is the slow part.
   await ensureKey(gnupgHome, join(dir, "keyonly"));
 });
-after(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
+const opened = [];
+after(async () => {
+  for (const db of opened) await db.close();
+  if (dir) await rm(dir, { recursive: true, force: true });
+});
 
 // A minimal .deb with the given control fields.
 async function deb(version, { pkg = "wardroom", arch = "all" } = {}) {
@@ -46,7 +51,8 @@ async function deb(version, { pkg = "wardroom", arch = "all" } = {}) {
 }
 
 async function backend() {
-  const db = await openPglite();
+  const db = await testDb();
+  opened.push(db);
   await migrate(db);
   const repoDir = await mkdtemp(join(dir, "repo-"));
   await ensureKey(gnupgHome, repoDir);

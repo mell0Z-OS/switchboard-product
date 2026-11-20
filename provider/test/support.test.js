@@ -5,6 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { migrate, openPglite } from "../src/db.js";
+import { testDb } from "./db.js";
 import { list as records } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createSupport } from "../src/support.js";
@@ -25,7 +26,7 @@ const cleanup = [];
 after(async () => { for (const f of cleanup.reverse()) await f(); });
 
 async function world() {
-  const db = await openPglite();
+  const db = await testDb();
   await migrate(db);
   cleanup.push(() => db.close());
   const time = { now: Date.now() };

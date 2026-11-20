@@ -2,6 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { migrate, openPglite } from "../src/db.js";
+import { testDb } from "./db.js";
 import { list } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createHealth } from "../src/health.js";
@@ -18,7 +19,7 @@ const auth = { operator: async (request) => (request.headers.get("x-test-operato
 
 // Each test gets its own database, so hubs from one do not go quiet in another.
 async function backend({ quietAfterMin = 10 } = {}) {
-  const db = await openPglite();
+  const db = await testDb();
   await migrate(db);
   // A little ahead of the wall clock, so enrolment (stamped by the database) is in the past.
   const time = { now: Date.now() + 1000 };
@@ -84,7 +85,7 @@ test("a hub that goes quiet raises one alert, and checking in again clears it", 
   assert.deepEqual(await b.health.sweep(), [hub.hubId]);
   // Sweeping again does not pile up alerts.
   assert.deepEqual(await b.health.sweep(), []);
-  assert.equal((await b.db.query("SELECT count(*) AS n FROM alerts")).rows[0].n, 1);
+  assert.equal((await b.db.query("SELECT count(*)::int AS n FROM alerts")).rows[0].n, 1);
 
   view = await b.overview();
   assert.deepEqual([view.hubs[0].state, view.alerts.length, view.alerts[0].tenant], ["Quiet", 1, "Acme Plumbing"]);
@@ -104,7 +105,7 @@ test("a hub that goes quiet raises one alert, and checking in again clears it", 
   // And it can go quiet again later, as a new alert.
   b.time.now += 11 * MIN;
   assert.deepEqual(await b.health.sweep(), [hub.hubId]);
-  assert.equal((await b.db.query("SELECT count(*) AS n FROM alerts")).rows[0].n, 2);
+  assert.equal((await b.db.query("SELECT count(*)::int AS n FROM alerts")).rows[0].n, 2);
 });
 
 test("a hub that enrolled but never checked in is flagged too; one with no floors is not Live", async () => {
@@ -138,7 +139,7 @@ test("a revoked hub cannot check in, is not flagged, and leaves no alert open", 
   assert.deepEqual(await b.health.sweep(), []);
   const view = await b.overview();
   assert.deepEqual([view.hubs.length, view.alerts.length], [0, 0]);
-  assert.equal((await b.db.query("SELECT count(*) AS n FROM alerts WHERE closed_at IS NULL")).rows[0].n, 0);
+  assert.equal((await b.db.query("SELECT count(*)::int AS n FROM alerts WHERE closed_at IS NULL")).rows[0].n, 0);
   b.time.now += 60 * MIN;
   assert.deepEqual(await b.health.sweep(), []);
 });

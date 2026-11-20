@@ -3,6 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { migrate, openPglite } from "../src/db.js";
+import { testDb } from "./db.js";
 import { list } from "../src/records.js";
 import { createTenants, newCode, normaliseCode } from "../src/tenants.js";
 import { createApp } from "../src/app.js";
@@ -18,7 +19,7 @@ const ACME = { name: "Acme Plumbing", accent: "#0F6E6A", contactName: "Pat Doe",
 
 let db;
 before(async () => {
-  db = await openPglite();
+  db = await testDb();
   await migrate(db);
 });
 after(() => db.close());

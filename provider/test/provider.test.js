@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate, openPglite } from "../src/db.js";
+import { testDb } from "./db.js";
 import { append, list } from "../src/records.js";
 import { createAuth } from "../src/auth.js";
 import { SECURITY_HEADERS, createApp } from "../src/app.js";
@@ -27,7 +28,7 @@ before(async () => {
     ["sign", "verify"],
   );
   jwk = { ...(await crypto.subtle.exportKey("jwk", keys.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
-  db = await openPglite();
+  db = await testDb();
   assert.deepEqual(await migrate(db), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql"]);
 });
 
@@ -190,7 +191,7 @@ test("security headers, health and the console page", async () => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(res.headers.get(k), v, `${path} ${k}`);
   }
   const health = await (await call(app, "/_health")).json();
-  assert.deepEqual(health, { app: "mell0z-wardroom", version: "test", database: "pglite" });
+  assert.deepEqual(health, { app: "mell0z-wardroom", version: "test", database: db.kind });
   const page = await call(app, "/");
   assert.match(await page.text(), /mell0Z\.wardroom/);
   assert.equal((await call(app, "/../package.json")).status, 404);

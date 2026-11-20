@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile, stat, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrate, openPglite } from "../src/db.js";
+import { testDb } from "./db.js";
 import { list as records } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createDiagnostics, KEEP_DAYS } from "../src/diagnostics.js";
@@ -28,7 +29,7 @@ const cleanup = [];
 after(async () => { for (const f of cleanup.reverse()) await f(); });
 
 async function world() {
-  const db = await openPglite();
+  const db = await testDb();
   await migrate(db);
   cleanup.push(() => db.close());
   const backend = createBackend({ db, auth, tenants: createTenants({ db }), version: "test" });
