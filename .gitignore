@@ -5,3 +5,4 @@ data/
 .claude/worktrees/
 packaging/.cache/
 packaging/dist/
+provider/deploy/dist/

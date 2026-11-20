@@ -16,32 +16,12 @@ umask 022
 VERSION="${1:?usage: packaging/build.sh <version, like 1.2.3>}"
 echo "$VERSION" | grep -Eq '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$' || { echo "version must look like 1.2.3" >&2; exit 2; }
 
-NODE_VERSION=22.23.5
-# From https://nodejs.org/dist/v22.23.5/SHASUMS256.txt. Change both together.
-NODE_SHA_x64=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
-NODE_SHA_arm64=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09
-
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 CACHE="$HERE/.cache"
 DIST="$HERE/dist"
 mkdir -p "$CACHE" "$DIST"
-
-node_tarball() { # $1 = x64 | arm64
-  file="$CACHE/node-v$NODE_VERSION-linux-$1.tar.xz"
-  if [ ! -f "$file" ]; then
-    curl -fsSL --proto '=https' -o "$file.part" "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$1.tar.xz"
-    mv "$file.part" "$file"
-  fi
-  eval want=\$NODE_SHA_$1
-  got=$(sha256sum "$file" | cut -d' ' -f1)
-  if [ "$got" != "$want" ]; then
-    rm -f "$file"
-    echo "Node download for $1 does not match its pinned hash; removed it. Try again, or check the pin." >&2
-    exit 1
-  fi
-  echo "$file"
-}
+. "$HERE/node-pin.sh"
 
 for ARCH in amd64 arm64; do
   case "$ARCH" in amd64) NARCH=x64 ;; arm64) NARCH=arm64 ;; esac
