@@ -64,6 +64,7 @@ for ARCH in amd64 arm64; do
   done
   install -m 0644 "$HERE/files/wardroom-floor.service" "$STAGE/usr/lib/systemd/user/wardroom-floor.service"
   install -m 0644 "$HERE/files/wardroom.desktop" "$STAGE/usr/share/applications/wardroom.desktop"
+  install -D -m 0644 "$HERE/files/wardroom.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/wardroom.svg"
   install -m 0644 "$STAGE/opt/wardroom/node/LICENSE" "$STAGE/usr/share/doc/wardroom/node-LICENSE"
 
   for script in postinst prerm postrm; do install -m 0755 "$HERE/debian/$script" "$STAGE/DEBIAN/$script"; done

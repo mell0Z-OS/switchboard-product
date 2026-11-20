@@ -10,4 +10,5 @@ if [ "$1" = "purge" ]; then
   fi
 fi
 if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+if command -v gtk-update-icon-cache > /dev/null && [ -d /usr/share/icons/hicolor ]; then gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true; fi
 exit 0

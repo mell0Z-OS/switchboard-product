@@ -1,8 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Wardroom
+GenericName=Staff page
 Comment=See and direct every agent on your network
 Exec=wardroom-open
-Icon=applications-office
+Icon=wardroom
 Terminal=false
-Categories=Office;Network;
+StartupNotify=true
+StartupWMClass=Wardroom
+Categories=Office;
+Keywords=agents;staff;hub;

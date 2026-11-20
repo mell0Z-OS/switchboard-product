@@ -1,4 +1,41 @@
 #!/bin/sh
-# Open the Staff page in the browser (the app-menu launcher runs this).
-URL=$(cat /etc/wardroom/hub-url 2>/dev/null || echo "http://localhost:7420")
-exec xdg-open "$URL/"
+# Open the Staff page as an app window (the app-menu entry runs this).
+#
+#   Chromium, Chrome, Brave, Edge, Vivaldi: their app mode, a window with no tabs or address bar.
+#   Firefox: a profile kept only for Wardroom, with tabs and toolbars hidden,
+#            in its own window class so the panel shows it as its own app.
+#   Anything else: the default browser.
+URL="$(cat /etc/wardroom/hub-url 2>/dev/null || echo http://localhost:7420)/"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/wardroom"
+
+for b in chromium chromium-browser google-chrome google-chrome-stable brave-browser microsoft-edge vivaldi; do
+  if command -v "$b" > /dev/null; then
+    exec "$b" --app="$URL" --class=Wardroom --user-data-dir="$DATA/chromium-profile"
+  fi
+done
+
+if command -v firefox > /dev/null; then
+  P="$DATA/firefox-profile"
+  mkdir -p "$P/chrome"
+  cat > "$P/user.js" <<'EOF'
+// Written by wardroom-open each time it starts; edits here are replaced.
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("startup.homepage_welcome_url", "");
+user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.tabs.warnOnClose", false);
+// The desktop's own title bar, so hiding Firefox's keeps the window buttons.
+user_pref("browser.tabs.inTitlebar", 0);
+user_pref("signon.rememberSignons", true);
+EOF
+  cat > "$P/chrome/userChrome.css" <<'EOF'
+/* Wardroom's app window: the page only, no tabs, address bar or bookmarks. */
+#TabsToolbar, #nav-bar, #PersonalToolbar, #sidebar-box, #titlebar { visibility: collapse !important; }
+EOF
+  exec firefox --profile "$P" --class Wardroom --name Wardroom --new-window "$URL"
+fi
+
+exec xdg-open "$URL"

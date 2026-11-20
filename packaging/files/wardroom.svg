@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Wardroom</title>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#2847c9"/>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="none" stroke="#15191c" stroke-opacity=".18" stroke-width="2"/>
+  <!-- A W drawn as four strokes: the staff. -->
+  <path d="M28 40 L44 90 L64 54 L84 90 L100 40" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- The floor line under them. -->
+  <path d="M30 104 H98" stroke="#ffffff" stroke-opacity=".55" stroke-width="6" stroke-linecap="round"/>
+</svg>
