@@ -96,6 +96,41 @@ export class ProviderLink {
     }
   }
 
+  // Remote support calls. All go out from the hub; nothing comes in.
+  async #support(path, { method = "POST", body } = {}) {
+    const { url } = this.status();
+    const credential = this.#get(KEYS.credential);
+    if (!url || !credential) throw new Error("this hub is not connected to a provider");
+    let res;
+    try {
+      res = await this.fetch(new URL(path, url), {
+        method,
+        headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (err) {
+      throw new Error(`could not reach your provider (${err.cause?.code || err.message})`);
+    }
+    if (!res.ok) throw new Error(`your provider answered ${res.status}`);
+    return res.json();
+  }
+
+  supportOpen(grant) {
+    return this.#support("/api/hub/support/open", { body: grant });
+  }
+
+  supportEnd(body) {
+    return this.#support("/api/hub/support/end", { body });
+  }
+
+  supportPoll(id) {
+    return this.#support(`/api/hub/support/poll?id=${encodeURIComponent(id)}`, { method: "GET" });
+  }
+
+  supportReply(body) {
+    return this.#support("/api/hub/support/reply", { body });
+  }
+
   // Send a diagnostics bundle the owner chose to send. Returns { id }.
   async sendDiagnostics(body) {
     const { url } = this.status();

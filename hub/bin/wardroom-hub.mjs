@@ -164,6 +164,8 @@ async function main(argv) {
     const subTick = () => connectors.tick().catch((err) => console.error(JSON.stringify({ app: "wardroom-hub", error: `subcontractors: ${err.message}` })));
     subTick();
     const subTimer = setInterval(subTick, 15_000);
+    // Remote support: asks the provider for requests only while the owner has a grant open.
+    const supportTimer = setInterval(() => app.support.poll(), 2_000);
     let linkTimer = null;
     if (link.status().enrolled) {
       checkin();
@@ -172,6 +174,7 @@ async function main(argv) {
     const stop = () => {
       clearInterval(linkTimer);
       clearInterval(subTimer);
+      clearInterval(supportTimer);
       server.close(() => {
         db.close();
         process.exit(0);

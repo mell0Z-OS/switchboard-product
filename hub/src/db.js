@@ -153,6 +153,27 @@ const MIGRATIONS = [
     size      INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  -- Remote support the owner granted, and everything support did under it.
+  CREATE TABLE support_grants (
+    id         TEXT PRIMARY KEY,
+    level      TEXT NOT NULL CHECK (level IN ('view', 'act')),
+    granted_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    ended_at   INTEGER,
+    ended_by   TEXT,
+    end_reason TEXT
+  ) STRICT;
+  CREATE TABLE support_log (
+    grant_id TEXT NOT NULL,
+    at       INTEGER NOT NULL,
+    operator TEXT NOT NULL,
+    method   TEXT NOT NULL,
+    path     TEXT NOT NULL,
+    status   INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

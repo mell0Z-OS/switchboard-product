@@ -46,6 +46,7 @@
     </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
+    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="support-open" hidden>Remote support</button>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="diag-open" hidden>Send diagnostics</button>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
   </header>
@@ -62,6 +63,17 @@
           <button type="button" class="ms-btn ms-btn--primary" id="floor-open" hidden>Add a floor</button>
         </div>
       </section>
+
+      <div class="ms-alert ms-alert--warn" id="support-banner" role="status" hidden>
+        <div class="ms-alert__body">
+          <p class="ms-alert__title" id="support-banner-title"></p>
+          <p class="ms-alert__text" id="support-banner-text"></p>
+        </div>
+        <div class="ms-alert__actions">
+          <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact" id="support-banner-log">What they did</button>
+          <button type="button" class="ms-btn ms-btn--danger ms-btn--compact" id="support-banner-end" hidden>End now</button>
+        </div>
+      </div>
 
       <div class="ms-alert" id="flash" role="status" hidden>
         <div class="ms-alert__body"><p class="ms-alert__text" id="flash-text"></p></div>
@@ -131,6 +143,38 @@
       </footer>
     </main>
   </div>
+
+  <dialog id="support" class="dialog" aria-labelledby="support-title">
+    <form id="support-form" method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="support-title">Remote support</h2>
+      <div id="support-start" class="stack-4">
+        <p>Let your provider look at this Staff page for a while, to help with a problem. They cannot start this themselves, they never get a command line on your machines, and it ends on its own.</p>
+        <fieldset class="choices">
+          <legend class="ms-field__label">What may they do?</legend>
+          <label class="choice"><input type="radio" name="level" value="view" checked> <span><b>View.</b> See the Staff page as you see it.</span></label>
+          <label class="choice"><input type="radio" name="level" value="act"> <span><b>View and act.</b> Also give instructions and change staff profiles. Risky instructions still wait for your sign-off.</span></label>
+        </fieldset>
+        <label class="ms-field"><span class="ms-field__label">For how long?</span>
+          <select class="ms-input" name="minutes">
+            <option value="30">30 minutes</option>
+            <option value="60" selected>1 hour</option>
+            <option value="240">4 hours</option>
+          </select>
+        </label>
+      </div>
+      <div id="support-now" class="stack-3" hidden>
+        <p id="support-now-text"></p>
+        <span class="ms-meta">What support did</span>
+        <div class="ms-cmds" id="support-log"></div>
+      </div>
+      <p class="ms-field__error" id="support-error" role="alert" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--secondary" id="support-cancel">Close</button>
+        <button type="submit" class="ms-btn ms-btn--primary" id="support-go">Start</button>
+        <button type="button" class="ms-btn ms-btn--danger" id="support-end" hidden>End now</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="diag" class="dialog dialog--wide" aria-labelledby="diag-title">
     <form id="diag-form" method="dialog" class="dialog__form">

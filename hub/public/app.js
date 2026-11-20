@@ -10,6 +10,7 @@ const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
 let setupNeeded = false;
+let support = null;
 let timer = null;
 
 // h("div", { class: "x" }, child, "text") — attributes set to null or false are skipped.
@@ -57,6 +58,7 @@ function showApp(user) {
   $("who-name").textContent = `${user.displayName} · ${user.role}`;
   $("floor-open").hidden = user.role !== "owner";
   $("diag-open").hidden = user.role !== "owner";
+  $("support-open").hidden = user.role !== "owner";
   refresh();
 }
 
@@ -88,7 +90,8 @@ $("signout").addEventListener("click", async () => {
 async function refresh() {
   clearTimeout(timer);
   try {
-    const [agents, floors, commands] = await Promise.all([api("/api/agents"), api("/api/floors"), api("/api/commands")]);
+    const [agents, floors, commands, supportNow] = await Promise.all([api("/api/agents"), api("/api/floors"), api("/api/commands"), api("/api/support").catch(() => null)]);
+    support = supportNow;
     data = { agents: agents.agents, floors: floors.floors, commands: commands.commands, pending: commands.pending || [], now: agents.now, at: Date.now() };
     $("stale").hidden = true;
   } catch (err) {
@@ -260,6 +263,17 @@ function draw() {
 
   $("summary").textContent = view.summary;
 
+  const open = support?.active;
+  $("support-banner").hidden = !open;
+  if (open) {
+    const until = new Date(open.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("support-banner-title").textContent = open.level === "act"
+      ? `Your provider can see this page and give instructions until ${until}`
+      : `Your provider can see this page until ${until}`;
+    $("support-banner-text").textContent = `Granted by ${open.grantedBy}. ${open.log.length} ${open.log.length === 1 ? "request" : "requests"} so far.`;
+    $("support-banner-end").hidden = !owner();
+  }
+
   $("tiles").replaceChildren(...view.tiles.map((t) =>
     h("div", { class: `tile${t.value === "0" ? " tile--zero" : ""}` },
       h("span", { class: "ms-label tile__label" }, h("span", { class: `ms-glyph ${t.glyph} ${t.tone}`, "aria-hidden": "true" }, t.mark), t.label),
@@ -430,6 +444,60 @@ $("memo-form").addEventListener("submit", async (event) => {
   $("memo").close();
   await sendOrder({ action: "broadcast", message }, "Memo sent to all staff who are checked in.");
 });
+
+// ---- remote support ----
+
+function showSupport() {
+  const open = support?.active;
+  $("support-error").hidden = true;
+  $("support-start").hidden = Boolean(open);
+  $("support-now").hidden = !open;
+  $("support-go").hidden = Boolean(open) || !owner();
+  $("support-end").hidden = !open || !owner();
+  if (open) {
+    const until = new Date(open.expiresAt).toLocaleString();
+    $("support-now-text").textContent = `${open.level === "act" ? "View and act" : "View only"}, granted by ${open.grantedBy}, until ${until}.`;
+    $("support-log").replaceChildren(...(open.log.length ? open.log : [null]).map((l) => l
+      ? h("div", { class: "ms-cmd" },
+        pill(l.status < 400 ? "ms-pill--ok" : "ms-pill--off", l.status < 400 ? "ms-glyph--check" : "ms-glyph--x", l.status < 400 ? "Done" : "Refused", l.status < 400 ? "✓" : "×"),
+        h("div", { class: "ms-cmd__body" },
+          h("span", { class: "ms-cmd__what" }, h("b", {}, `${l.method} ${l.path}`)),
+          h("span", { class: "ms-meta" }, `${l.operator} · ${new Date(l.at).toLocaleTimeString()}`)))
+      : h("p", { class: "ms-meta" }, "Nothing yet.")));
+  }
+  if (!$("support").open) $("support").showModal();
+}
+
+for (const id of ["support-open", "support-banner-log"]) {
+  $(id).addEventListener("click", async () => {
+    support = await api("/api/support").catch(() => support);
+    showSupport();
+  });
+}
+$("support-cancel").addEventListener("click", () => $("support").close());
+$("support-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  try {
+    const res = await fetch("/api/support", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ level: f.level.value, minutes: Number(f.minutes.value) }) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error === "not_enrolled" ? "This hub is not connected to a provider." : out.message || "Your provider could not be reached, so nothing was granted.");
+    $("support").close();
+    flash("Remote support is open. Your provider can now see this page; it ends on its own.");
+    refresh();
+  } catch (err) {
+    $("support-error").textContent = err.message;
+    $("support-error").hidden = false;
+  }
+});
+const endSupport = async () => {
+  await api("/api/support/end", {}).catch(() => {});
+  if ($("support").open) $("support").close();
+  flash("Remote support ended.");
+  refresh();
+};
+$("support-end").addEventListener("click", endSupport);
+$("support-banner-end").addEventListener("click", endSupport);
 
 // ---- diagnostics (owner) ----
 

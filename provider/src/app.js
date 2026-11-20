@@ -18,6 +18,7 @@ import { createTenants } from "./tenants.js";
 import { createHealth } from "./health.js";
 import { createReleases } from "./releases.js";
 import { createDiagnostics } from "./diagnostics.js";
+import { createSupport } from "./support.js";
 import { finalizer } from "../../shared/http.js";
 import { readFileSync } from "node:fs";
 
@@ -44,10 +45,19 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const ENROL_WINDOW_MS = 10 * 60_000;
 const ENROL_MAX_FAILURES = 10;
 
-export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, support, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
   const sites = health || createHealth({ db, clock });
   const rel = releases || createReleases({ db });
   const diag = createDiagnostics({ db });
+  const relay = support || createSupport({ db, clock });
+  const asHub = (handler) => async (request, info, url) => {
+    const hub = await tenants.hubFor(request);
+    if (!hub) return json({ error: "unauthorized" }, { status: 401 });
+    if (request.method === "GET") return handler(hub, {}, url);
+    const read = await readJson(request);
+    if (read.error) return read.error;
+    return handler(hub, read.body, url);
+  };
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const reply = (out) => (out.error ? json({ error: out.error }, { status: out.status || 400 }) : json(out));
 
@@ -141,6 +151,18 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       return json(view);
     }),
 
+    // ---- remote support: the operator's side ----
+
+    "GET /api/support": operator(async (who, request, url) => json(await relay.list(url.searchParams.get("tenant")))),
+
+    // Body: { grantId, method, path, body? }. Answered by the hub, if the grant allows.
+    "POST /api/support/request": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const out = await relay.request({ grantId: read.body.grantId, method: read.body.method, path: read.body.path, body: read.body.body }, who.email);
+      return json(out.body, { status: out.status });
+    }),
+
     // ---- diagnostics (operators) ----
 
     "GET /api/diagnostics": operator(async (who, request, url) => json(await diag.list(url.searchParams.get("tenant")))),
@@ -184,6 +206,13 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
     },
 
     // Body: { hubVersion?, floors?, staff? }. Nothing else is kept.
+    // ---- remote support: the hub's side (always outbound from the hub) ----
+
+    "POST /api/hub/support/open": asHub(async (hub, body) => reply(await relay.hubOpen(hub, body))),
+    "POST /api/hub/support/end": asHub(async (hub, body) => reply(await relay.hubEnd(hub, body))),
+    "GET /api/hub/support/poll": asHub(async (hub, body, url) => json(await relay.hubPoll(hub, url.searchParams.get("id")))),
+    "POST /api/hub/support/reply": asHub(async (hub, body) => reply(await relay.hubReply(hub, body))),
+
     // Body: { bundle, note?, sentBy }. Sent only when the hub's owner chooses.
     "POST /api/hub/diagnostics": async (request) => {
       const hub = await tenants.hubFor(request);

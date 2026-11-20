@@ -20,6 +20,7 @@ import { Profiles } from "./profiles.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { Diagnostics } from "./diagnostics.js";
+import { Support } from "./support.js";
 import { finalizer } from "../../shared/http.js";
 
 export const APP = "wardroom-hub";
@@ -54,8 +55,11 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
+  // Requests the hub makes itself for remote support carry their identity
+  // here, keyed by the Request object, which nothing outside can forge.
+  const supportWho = new WeakMap();
   const person = (handler) => async (request, info, url) => {
-    const who = auth.viewer(request, info);
+    const who = supportWho.get(request) || auth.viewer(request, info);
     if (!who) return forbidden();
     if (request.method === "POST" && !isJson(request)) return json({ error: "json_required" }, { status: 415 });
     return handler(who, request, url);
@@ -110,17 +114,39 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return json({ ok: true, user: out.user }, { headers: { "set-cookie": sessionCookie(request, out.token, Math.floor(SESSION_MS / 1000)) } });
     },
 
+    // ---- remote support ----
+
+    // Everyone signed in can see whether support is open and what it did.
+    "GET /api/support": person((who) => {
+      if (who.support) return forbidden();
+      return json(support.view());
+    }),
+
+    // Owner only. Body: { level: "view" | "act", minutes: 30 | 60 | 240 }.
+    "POST /api/support": person(async (who, request) => {
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
+      if (!link?.status().enrolled) return json({ error: "not_enrolled" }, { status: 409 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await support.grant({ level: read.body.level, minutes: read.body.minutes, who }));
+    }),
+
+    "POST /api/support/end": person(async (who) => {
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
+      return reply(await support.end(who));
+    }),
+
     // ---- diagnostics (owner) ----
 
     // Exactly what would be sent, and what was sent before.
     "GET /api/diagnostics": person((who) => {
-      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
       return json({ preview: diagnostics.build(), sent: diagnostics.history(), connected: Boolean(link?.status().enrolled) });
     }),
 
     // Body: { note? }. Builds the bundle afresh and sends it to the provider.
     "POST /api/diagnostics": person(async (who, request) => {
-      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
       if (!link?.status().enrolled) return json({ error: "not_enrolled" }, { status: 409 });
       const read = await readJson(request);
       if (read.error) return read.error;
@@ -135,7 +161,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
 
     // Owner only. A line to run on the new machine, with a 15-minute code.
     "POST /api/floors/code": person(async (who, request) => {
-      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
       const backend = link?.status().url || backendUrl;
       if (!backend) return json({ error: "no_backend" }, { status: 409 });
       const { code, expiresAt } = setup.issueJoinCode(who.username);
@@ -187,7 +213,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     // Owner only. Body: { id, kind, displayName?, title?, department?, note? }.
     // kind is staff, equipment or ignored; "review" withdraws the decision.
     "POST /api/profile": person(async (who, request) => {
-      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      if (who.role !== "owner" && who.support !== "act") return json({ error: "owner_only" }, { status: 403 });
       const read = await readJson(request);
       if (read.error) return read.error;
       return reply(decided.set(read.body.id, read.body, who.username));
@@ -219,7 +245,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
 
     // Owner only. Body: { id, approve }. Signs off or declines a waiting order.
     "POST /api/signoff": person(async (who, request) => {
-      if (who.role !== "owner") return json({ error: "owner_only" }, { status: 403 });
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
       const read = await readJson(request);
       if (read.error) return read.error;
       if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
@@ -244,8 +270,27 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     publicDir,
     securityHeaders: SECURITY_HEADERS,
   });
+  // Carry out one support request as the support user, through the same
+  // routes and checks as a person. Support has a manager's standing, so a
+  // risky instruction still waits for the owner's sign-off.
+  const support = new Support(registry.db, {
+    link,
+    clock,
+    run: async (method, path, body, operator, level) => {
+      const request = new Request(`http://hub.internal${path}`, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+      });
+      supportWho.set(request, { username: `support:${operator}`, displayName: `Provider support (${operator})`, role: "manager", support: level });
+      const res = await inner.fetch(request, {});
+      return { status: res.status, body: await res.json().catch(() => null) };
+    },
+  });
+
   const finalize = finalizer(SECURITY_HEADERS);
   return {
+    support,
     tooLarge: inner.tooLarge,
     async fetch(request, info = {}) {
       const url = new URL(request.url);

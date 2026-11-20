@@ -197,6 +197,21 @@ async function showTenant(id, install = null) {
   $("hubs-table").hidden = data.hubs.length === 0;
   $("hubs-empty").hidden = data.hubs.length > 0;
   $("codes").replaceChildren(...data.codes.map((c) => rowOf([when(c.createdAt), c.createdBy, when(c.expiresAt), c.state])));
+  const sup = await api(`/api/support?tenant=${encodeURIComponent(id)}`);
+  $("sup-view").hidden = true;
+  $("sup-rows").replaceChildren(...sup.sessions.map((s) => {
+    let action = "";
+    if (s.open) {
+      action = document.createElement("button");
+      action.type = "button";
+      action.textContent = "Open support view";
+      action.dataset.grant = s.id;
+      action.dataset.level = s.level;
+    }
+    return rowOf([when(s.openedAt), s.grantedBy, s.level === "act" ? "View and act" : "View", when(s.expiresAt), s.open ? "Open" : `Ended: ${s.endReason}`, action]);
+  }));
+  $("sup-table").hidden = sup.sessions.length === 0;
+  $("sup-empty").hidden = sup.sessions.length > 0;
   const diag = await api(`/api/diagnostics?tenant=${encodeURIComponent(id)}`);
   $("diag-view").hidden = true;
   $("diag-rows").replaceChildren(...diag.diagnostics.map((d) => {
@@ -271,6 +286,57 @@ $("tenants").addEventListener("click", pickTenant);
 $("tenants").addEventListener("keydown", pickTenant);
 
 $("tenant-back").addEventListener("click", () => showTenantList().catch(fail));
+
+// ---- remote support view ----
+
+let supGrant = null;
+async function relay(method, path, body) {
+  const res = await fetch("/api/support/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ grantId: supGrant.id, method, path, body }) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(out.error || String(res.status)), { status: res.status });
+  return out;
+}
+
+async function loadSupportView() {
+  $("sup-view-note").textContent = "Asking the hub…";
+  try {
+    const { agents } = await relay("GET", "/api/agents");
+    $("sup-staff").replaceChildren(...agents.map((a) => rowOf([a.displayName || a.name, a.machine, a.kind, a.presence, a.currentTask || ""])));
+    const staff = agents.filter((a) => a.kind === "staff");
+    $("sup-order-to").replaceChildren(...staff.map((a) => {
+      const o = document.createElement("option");
+      o.value = a.id;
+      o.textContent = a.displayName || a.name;
+      return o;
+    }));
+    $("sup-order").hidden = supGrant.level !== "act" || staff.length === 0;
+    $("sup-view-note").textContent = `Read through the hub at ${new Date().toLocaleTimeString()}. Every request is recorded on both sides.`;
+  } catch (err) {
+    $("sup-view-note").textContent = err.message === "no_open_grant"
+      ? "The session has ended."
+      : err.status === 504 ? "The hub did not answer in time. It may be offline." : `The hub refused: ${err.message}`;
+  }
+}
+
+$("sup-rows").addEventListener("click", (event) => {
+  const b = event.target.closest("button[data-grant]");
+  if (!b) return;
+  supGrant = { id: b.dataset.grant, level: b.dataset.level };
+  $("sup-view-title").textContent = `Support view (${supGrant.level === "act" ? "view and act" : "view only"})`;
+  $("sup-view").hidden = false;
+  loadSupportView();
+});
+$("sup-refresh").addEventListener("click", loadSupportView);
+$("sup-order").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const out = await relay("POST", "/api/commands", { action: "direct", agentId: $("sup-order-to").value, message: $("sup-order-text").value });
+    $("sup-order-text").value = "";
+    $("sup-view-note").textContent = out.held ? "Sent. It waits for the owner's sign-off." : "Sent. It goes out at the floor's next check-in.";
+  } catch (err) {
+    $("sup-view-note").textContent = `Not sent: ${err.message}`;
+  }
+});
 
 $("diag-rows").addEventListener("click", async (event) => {
   const id = event.target.dataset?.diag;
