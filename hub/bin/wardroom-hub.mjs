@@ -12,6 +12,10 @@
 //   wardroom-hub floor import <id> <file>      enrol a floor with the token already in <file>
 //   wardroom-hub floor revoke <id>             stop accepting that floor's token
 //   wardroom-hub floor list                    floors and when each last checked in
+//   wardroom-hub floor code [--hub <url>]      the one-line install for a new floor, with a 15-minute code
+//
+//   wardroom-hub profile <agent id> staff|equipment|ignored|review [--name ..] [--title ..] [--department ..] [--note ..]
+//                                              what the owner decides on the Staff page, from here
 //
 //   wardroom-hub subcontractor add-routine "<name>" --id trig_… [--schedule "weekdays 7:00"]
 //                                              add a Claude routine; its API token is read like a password
@@ -63,7 +67,7 @@ function open() {
 const when = (ms) => (ms ? new Date(ms).toISOString() : "never");
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 36);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 40);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -215,6 +219,38 @@ async function main(argv) {
       return;
     }
     usage(2);
+  }
+
+  if (cmd === "floor" && sub === "code") {
+    const db = open();
+    const link = new ProviderLink(db);
+    const backend = link.status().url || process.env.WARDROOM_BACKEND;
+    if (!backend) throw new Error("this hub is not connected to a provider, so there is no installer to point at");
+    let hub = flag(rest, "--hub");
+    if (!hub) {
+      try {
+        hub = readFileSync("/etc/wardroom/hub-url", "utf8").trim();
+      } catch {
+        hub = `http://localhost:${process.env.WARDROOM_PORT || 7420}`;
+      }
+    }
+    const { code, expiresAt } = new Setup(db).issueJoinCode("hub command line");
+    console.log(`Run this on the new machine, as the person whose agents it reports (works once, until ${new Date(expiresAt).toLocaleTimeString()}):`);
+    console.log(`  curl -fsSL ${backend}/install.sh | sudo sh -s -- floor --hub ${hub.replace(/\/+$/, "")} --code ${code}`);
+    return;
+  }
+
+  if (cmd === "profile" && sub && rest[0]) {
+    const out = new Profiles(open()).set(sub, {
+      kind: rest[0],
+      displayName: flag(rest, "--name"),
+      title: flag(rest, "--title"),
+      department: flag(rest, "--department"),
+      note: flag(rest, "--note"),
+    }, "hub command line");
+    if (out.error) throw new Error(out.error === "bad_kind" ? "say staff, equipment, ignored or review" : "agent ids look like <floor>/<name>, as on the Staff page");
+    console.log(`${sub}: ${rest[0]}`);
+    return;
   }
 
   if (cmd === "floor") {
