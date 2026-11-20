@@ -10,7 +10,11 @@ export const STATES = {
   Busy: { pill: "ms-pill--run", glyph: "ms-glyph--ring" },
   Available: { pill: "ms-pill--ok", glyph: "ms-glyph--disc" },
   Out: { pill: "ms-pill--off", glyph: "ms-glyph--hollow" },
+  "On a schedule": { pill: "ms-pill--off", glyph: "ms-glyph--dashed" },
 };
+
+// The hub's own floor for off-site staff (hub/src/connectors.js).
+export const SUBCONTRACTORS = "subcontractors";
 
 const DAY_MS = 24 * 3600_000;
 
@@ -43,7 +47,10 @@ export function staffMember(agent, now) {
   const working = jobs.filter((j) => j.busy).length;
   let state = "Out";
   let task = "Not checking in.";
-  if (!offline) {
+  if (!offline && agent.source === "routine") {
+    state = "On a schedule";
+    task = agent.currentTask || "Runs on its own schedule. Instructions start a run.";
+  } else if (!offline) {
     if (agent.status === "running") {
       state = agent.currentTask || working ? "Busy" : "Available";
       if (jobs.length) {
@@ -75,10 +82,11 @@ export function staffMember(agent, now) {
     task,
     out: state === "Out",
     notCheckingIn: offline,
-    checkin: agent.presence === "online" ? `checked in ${age} ago` : `last checked in ${age} ago`,
+    checkin: agent.source === "routine" ? "reached through claude.ai" : agent.presence === "online" ? `checked in ${age} ago` : `last checked in ${age} ago`,
     silentFor: age,
     version: agent.version,
     workspaceUrl: agent.playgroundUrl,
+    workspaceLabel: agent.source === "routine" ? "Open last run" : "Open workspace",
     logs: agent.logs || [],
     ...STATES[state],
   };
@@ -136,7 +144,7 @@ const WANTS = {
 
 export function workOrder(command, now) {
   const action = ORDER_ACTIONS[command.action] || { label: command.action, to: false, failed: "did not finish" };
-  const meta = [command.sentByName || command.sentBy, `${span(now - command.createdAt)} ago`, `floor ${command.machine}`].filter(Boolean);
+  const meta = [command.sentByName || command.sentBy, `${span(now - command.createdAt)} ago`, command.machine === SUBCONTRACTORS ? "off-site" : `floor ${command.machine}`].filter(Boolean);
   if (command.state === "queued") meta.push("starts at the next check-in");
   if (command.state === "pending") meta.push("waiting for the owner");
   if (command.decidedBy && command.state !== "declined") meta.push(`signed off by ${command.decidedBy}`);
@@ -198,6 +206,9 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
   // Enrolled floors first, then any floor that still has staff listed.
   const known = new Map(floors.map((f) => [f.id, f]));
   for (const m of staff) if (!known.has(m.floor)) known.set(m.floor, { id: m.floor, lastReport: null, presence: "offline" });
+  // Subcontractors are not a floor: they always come last and say so.
+  const off = known.get(SUBCONTRACTORS);
+  known.delete(SUBCONTRACTORS);
   const floorViews = [...known.values()]
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((f) => {
@@ -214,6 +225,23 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
         visible: shown.length > 0 || (all.length === 0 && filter === "all" && !q),
       };
     });
+
+  if (off) {
+    const all = staff.filter((m) => m.floor === SUBCONTRACTORS).sort((a, b) => a.name.localeCompare(b.name));
+    const shown = all.filter((m) => (filter === "all" || filter === "sub" || m.state === filter) && matches(m, q));
+    floorViews.push({
+      id: "Subcontractors",
+      offsite: true,
+      status: "Off-site",
+      pill: "ms-pill--off",
+      glyph: "ms-glyph--dashed",
+      stats: `${all.length} on contract · work off-site, no floor`,
+      staff: shown,
+      empty: all.length === 0,
+      visible: shown.length > 0,
+    });
+  }
+  if (filter === "sub") for (const f of floorViews) if (!f.offsite) f.visible = false;
 
   const recent = commands.filter((c) => now - c.createdAt < DAY_MS);
   const failed = recent.filter((c) => c.state === "failed");
@@ -237,11 +265,14 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
     ...staff.filter((m) => m.notCheckingIn).map((m) => ({ kind: "out", member: m })),
   ];
 
-  const openFloors = floorViews.filter((f) => f.status === "Open").length;
-  const summary = floorViews.length
+  const realFloors = floorViews.filter((f) => !f.offsite);
+  const openFloors = realFloors.filter((f) => f.status === "Open").length;
+  const subs = staff.filter((m) => m.floor === SUBCONTRACTORS).length;
+  const summary = realFloors.length || subs
     ? [
       `${staff.length} on staff`,
-      `${floorViews.length} ${floorViews.length === 1 ? "floor" : "floors"}, ${openFloors} open`,
+      realFloors.length ? `${realFloors.length} ${realFloors.length === 1 ? "floor" : "floors"}, ${openFloors} open` : null,
+      subs ? `${subs} ${subs === 1 ? "subcontractor" : "subcontractors"}` : null,
       equipment.length ? `${equipment.length} equipment` : null,
       review.length ? `${review.length} to review` : null,
     ].filter(Boolean).join(" · ")
@@ -251,7 +282,7 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
     summary,
     tiles,
     attention,
-    chips: [["all", `All ${staff.length}`], ["Busy", `Busy ${count("Busy")}`], ["Available", `Available ${count("Available")}`], ["Out", `Out ${count("Out")}`]]
+    chips: [["all", `All ${staff.length}`], ["Busy", `Busy ${count("Busy")}`], ["Available", `Available ${count("Available")}`], ["Out", `Out ${count("Out")}`], ...(staff.some((m) => m.floor === SUBCONTRACTORS) ? [["sub", `Subcontractors ${staff.filter((m) => m.floor === SUBCONTRACTORS).length}`]] : [])]
       .map(([id, label]) => ({ id, label, pressed: filter === id })),
     floors: floorViews,
     equipment,

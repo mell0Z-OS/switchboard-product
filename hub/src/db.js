@@ -116,6 +116,21 @@ const MIGRATIONS = [
   ALTER TABLE commands ADD COLUMN decided_by TEXT;
   ALTER TABLE commands ADD COLUMN decided_at INTEGER;
   `,
+  `
+  -- Subcontractors: off-site staff the hub reaches through a connector.
+  -- secret is the connector's credential (for a Claude routine, its API token).
+  CREATE TABLE connectors (
+    id               TEXT PRIMARY KEY,
+    kind             TEXT NOT NULL CHECK (kind IN ('routine')),
+    name             TEXT NOT NULL,
+    config           TEXT NOT NULL DEFAULT '{}',
+    secret           TEXT NOT NULL,
+    created_at       INTEGER NOT NULL,
+    last_fired_at    INTEGER,
+    last_session_url TEXT,
+    last_error       TEXT
+  ) STRICT;
+  `,
 ];
 
 export function openDb(path = ":memory:") {

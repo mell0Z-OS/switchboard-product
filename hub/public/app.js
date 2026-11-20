@@ -140,7 +140,7 @@ function card(m) {
     m.canDirect && m.out ? h("p", { class: "ms-meta card__note" }, `${m.name} is out. Instructions wait until they check back in.`) : null,
     m.workspaceUrl || owner()
       ? h("div", { class: "ms-card__row" },
-        m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, "Open workspace") : null,
+        m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, m.workspaceLabel) : null,
         h("span", { class: "ms-spacer" }),
         owner() ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-edit": m.id, "aria-label": `Edit profile for ${m.name}` }, "Edit profile") : null)
       : null);

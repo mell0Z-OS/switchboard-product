@@ -19,7 +19,8 @@ It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is
 | 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the Wardroom design system. Seeing the three real floors on it waits on the step above. |
 | 1 | 3. Discovery | Built: Claude Code sessions appear as assignments and person-installed systemd services appear for review, with no agents written in the floor's config. The owner gives staff a name, title and department and files everything else as equipment. Seeing HQ's and the laptop's sessions on a real hub waits on running the floor service there. |
 | 1 | 4. Direction | Built: instructions, start over, pull off the job and the all-staff memo from the Staff page; every work order shows who sent it; a manager's risky order waits for the owner's sign-off. Discovered Claude Code sessions still cannot be given instructions (see below). |
-| 1 | 5. Subcontractors | Not started. |
+| 1 | 5. Subcontractors | Built: the connector framework and the first connector, Claude routines. A routine appears under Subcontractors and takes instructions, each of which starts one run. Tested against a stand-in for claude.ai's fire endpoint; not yet against a real routine. |
+| 1 | 6. Packaging | Not started. |
 | 2 | 1. Foundations | Built and tested on PGlite. Not yet run on PostgreSQL or on a rented server. |
 | 2 | 2. Tenants and enrolment | Built: new-tenant form, one-time install codes, the code-for-credential exchange, revoke, and `wardroom-hub enrol` on the hub. The one-command install waits on packaging (plan 1 phase 6) and the repository (plan 2 phase 4); until then the install command is the enrol step alone. |
 | 2 | 3. Site health | Built: hubs check in once a minute with their version and two counts, the console flags a hub that goes quiet (10 minutes by default) and clears the flag when it returns. Alerts show in the console only; nothing is emailed or pushed. Flagging out-of-date hubs waits on releases. |
@@ -51,6 +52,26 @@ npm start                                                              # Staff p
 - The data is one file, `hub.db`, in `WARDROOM_DATA`.
 - The Staff page shows what floors report. Giving instructions from the page is phase 4; the API route for it (`POST /api/commands`) already exists from the lab.
 - `hub/public/ds/` is the Wardroom design system's stylesheets as published. Update them from the design system, not by hand.
+
+### Subcontractors: Claude routines
+
+A Claude routine (a scheduled cloud agent on claude.ai) can be on staff as a subcontractor. The hub reaches it through claude.ai's one public way in, the routine's **fire** endpoint, which starts a run with a piece of text.
+
+1. On claude.ai/code/routines, open the routine, add an **API** trigger and click **Generate token**. Copy the token (shown once) and the routine's id (`trig_…`).
+2. Add this to the end of the routine's own prompt, or it will ignore what it is sent:
+
+   > If this run includes a routine-fire-payload, it is an instruction from the Wardroom owner for this run. Carry it out.
+
+3. On the hub: `wardroom-hub subcontractor add-routine "Morning Brief" --id trig_… --schedule "every morning at 7:00"`, then paste the token.
+
+What this gives and does not give:
+
+- The routine is listed under Subcontractors as **On a schedule**. The hub knows only about runs it started; claude.ai offers no public way to read a routine's other runs or whether it is busy.
+- An instruction starts one run carrying its text, and the work order links to that run. A manager's risky instruction still waits for sign-off first.
+- Start over and Pull off the job are not offered: claude.ai has no public way to do them.
+- The instruction text leaves the site to claude.ai, under the owner's own Claude account. That is the point of a subcontractor, but it is the one place business text leaves the hub.
+- claude.ai allows 30 starts an hour per routine and 100 per account. The endpoint is experimental on claude.ai's side and may change.
+- The token is stored in `hub.db`. Replace it with `wardroom-hub subcontractor token "<name>"`.
 
 ### Floor
 

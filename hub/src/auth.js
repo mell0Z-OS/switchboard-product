@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 
 const scryptAsync = promisify(scrypt);
 
-const FLOOR_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+const FLOOR_ID = /^(?!subcontractors$)[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/i;
 const USERNAME = /^[a-z0-9][a-z0-9._-]{1,31}$/;
 const BEARER = /^Bearer (\S{24,})$/;
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);

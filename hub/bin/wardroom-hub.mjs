@@ -13,6 +13,11 @@
 //   wardroom-hub floor revoke <id>             stop accepting that floor's token
 //   wardroom-hub floor list                    floors and when each last checked in
 //
+//   wardroom-hub subcontractor add-routine "<name>" --id trig_… [--schedule "weekdays 7:00"]
+//                                              add a Claude routine; its API token is read like a password
+//   wardroom-hub subcontractor token "<name>"   replace a routine's API token
+//   wardroom-hub subcontractor remove|list
+//
 //   wardroom-hub site name "Company Name"      the name shown on the Staff page
 //   wardroom-hub enrol --backend <url> --code <install code>
 //                                              join the provider with a one-time code
@@ -34,6 +39,7 @@ import { Auth } from "../src/auth.js";
 import { Site } from "../src/site.js";
 import { ProviderLink } from "../src/provider.js";
 import { Profiles } from "../src/profiles.js";
+import { Connectors } from "../src/connectors.js";
 import { createApp } from "../src/app.js";
 import { serve } from "../../shared/server.js";
 
@@ -49,7 +55,7 @@ function open() {
 const when = (ms) => (ms ? new Date(ms).toISOString() : "never");
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 27);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 31);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -88,9 +94,10 @@ function ask(label) {
   });
 }
 
-async function readPassword() {
+async function readPassword({ confirm = true } = {}) {
   if (process.stdin.isTTY) {
-    const first = await ask("Password: ");
+    const first = await ask(confirm ? "Password: " : "> ");
+    if (!confirm) return first;
     const second = await ask("Again: ");
     if (first !== second) throw new Error("the two passwords differ");
     return first;
@@ -139,6 +146,11 @@ async function main(argv) {
         announced = target;
       }
     };
+    // Subcontractors check in from inside the hub on the floors' schedule.
+    const connectors = new Connectors(db, { registry });
+    const subTick = () => connectors.tick().catch((err) => console.error(JSON.stringify({ app: "wardroom-hub", error: `subcontractors: ${err.message}` })));
+    subTick();
+    const subTimer = setInterval(subTick, 15_000);
     let linkTimer = null;
     if (link.status().enrolled) {
       checkin();
@@ -146,6 +158,7 @@ async function main(argv) {
     }
     const stop = () => {
       clearInterval(linkTimer);
+      clearInterval(subTimer);
       server.close(() => {
         db.close();
         process.exit(0);
@@ -208,6 +221,38 @@ async function main(argv) {
       for (const f of floors) {
         console.log(`${f.id.padEnd(32)} ${f.revokedAt ? "revoked" : "active "}  last check-in ${when(f.lastReport)}`);
       }
+      return;
+    }
+    usage(2);
+  }
+
+  if (cmd === "subcontractor") {
+    const db = open();
+    const connectors = new Connectors(db, { registry: new Registry(db) });
+    const name = rest[0];
+    if (sub === "add-routine" && name) {
+      const routineId = flag(rest, "--id");
+      if (!routineId) throw new Error("say which routine: --id trig_… (from the routine's page on claude.ai)");
+      console.error("Paste the routine's API token (from its API trigger on claude.ai/code/routines):");
+      const token = (await readPassword({ confirm: false })).trim();
+      const added = connectors.addRoutine({ name, routineId, token, schedule: flag(rest, "--schedule") });
+      console.log(`${added.name} added under Subcontractors. Its routine prompt must tell it to act on the instructions it is sent (see the README).`);
+      return;
+    }
+    if (sub === "token" && name) {
+      console.error("Paste the new API token:");
+      connectors.setToken(name, (await readPassword({ confirm: false })).trim());
+      console.log(`Token replaced for ${name}.`);
+      return;
+    }
+    if (sub === "remove" && name) {
+      console.log(connectors.remove(name) ? `${name} removed.` : `No subcontractor named ${name}.`);
+      return;
+    }
+    if (sub === "list") {
+      const all = connectors.list();
+      if (!all.length) console.log("No subcontractors.");
+      for (const c of all) console.log(`${c.name.padEnd(28)} ${c.routineId}  ${c.lastError ? `last error: ${c.lastError}` : c.lastFiredAt ? `last run ${when(c.lastFiredAt)}` : "never started from here"}`);
       return;
     }
     usage(2);
