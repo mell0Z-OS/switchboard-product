@@ -19,11 +19,16 @@ const MAX_HOURS = 8;
 const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
 
 export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs = ANSWER_MS }) {
-  // grant id -> { queue: [request], waiter: resolve | null, pending: Map(reqId -> resolve) }
+  // grant id -> { hubId, queue: [request], waiter: resolve | null, pending: Map(reqId -> resolve) }
+  // hubId is the only hub allowed to collect, answer or end this slot.
   const live = new Map();
-  const slot = (id) => {
-    if (!live.has(id)) live.set(id, { queue: [], waiter: null, pending: new Map() });
-    return live.get(id);
+  const slot = (g) => {
+    if (!live.has(g.id)) live.set(g.id, { hubId: g.hub_id, queue: [], waiter: null, pending: new Map() });
+    return live.get(g.id);
+  };
+  const ownSlot = (hub, id) => {
+    const s = live.get(String(id || ""));
+    return s && s.hubId === hub.id ? s : null;
   };
   const close = (id, why) => {
     const s = live.get(id);
@@ -57,8 +62,9 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
       const expires = Number(body.expiresAt);
       if (!Number.isFinite(expires) || expires <= clock() || expires > clock() + MAX_HOURS * 3600_000) return { error: "bad_expiry", status: 400 };
       const by = String(body.grantedBy || "the owner").replace(/[\u0000-\u001f]/g, "").slice(0, 80);
-      // Only one open session per hub.
-      await db.query("UPDATE support_grants SET ended_at = now(), end_reason = 'replaced' WHERE hub_id = $1 AND ended_at IS NULL", [hub.id]);
+      // Only one open session per hub. Requests waiting on the old one are told it ended.
+      const replaced = await db.query("UPDATE support_grants SET ended_at = now(), end_reason = 'replaced' WHERE hub_id = $1 AND ended_at IS NULL RETURNING id", [hub.id]);
+      for (const r of replaced.rows) close(r.id, "replaced");
       await db.query(
         "INSERT INTO support_grants (id, hub_id, tenant_id, level, granted_by, expires_at) VALUES ($1, $2, $3, $4, $5, to_timestamp($6 / 1000.0))",
         [id, hub.id, hub.tenantId, body.level, by, expires],
@@ -75,7 +81,8 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
         [id, hub.id, why],
       );
       if (res.rows.length) await append(db, { actor: hub.id, actorKind: "hub", action: "support.end", target: res.rows[0].tenant_id, detail: { id, reason: why } });
-      close(id, why);
+      // Another hub's session is left alone, whatever id it sends.
+      if (res.rows.length || ownSlot(hub, id)) close(id, why);
       return { ok: true };
     },
 
@@ -83,7 +90,7 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
     async hubPoll(hub, id) {
       const g = await open(id);
       if (!g || g.hub_id !== hub.id) return { requests: [], ended: true };
-      const s = slot(g.id);
+      const s = slot(g);
       if (s.queue.length) return { requests: s.queue.splice(0) };
       s.waiter?.({ requests: [] });
       return new Promise((resolve) => {
@@ -94,7 +101,7 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
     },
 
     async hubReply(hub, body) {
-      const s = live.get(String(body?.id || ""));
+      const s = ownSlot(hub, body?.id);
       const done = s?.pending.get(String(body?.reqId || ""));
       if (!done) return { ok: true };
       s.pending.delete(body.reqId);
@@ -125,7 +132,7 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
         return { status: 403, body: { error: "not_in_grant", level: g.level } };
       }
       const reqId = `req_${randomBytes(8).toString("hex")}`;
-      const s = slot(g.id);
+      const s = slot(g);
       const answer = new Promise((resolve) => {
         s.pending.set(reqId, resolve);
         setTimeout(() => { if (s.pending.delete(reqId)) resolve({ status: 504, body: { error: "hub_did_not_answer" } }); }, answerMs);

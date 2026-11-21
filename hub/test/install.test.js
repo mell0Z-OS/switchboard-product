@@ -150,7 +150,17 @@ test("adding a floor: the owner gets a one-line command with a code good once, f
   const joined = await (await h.post("/api/floor/join", { code: made.code.toLowerCase().replace("-", ""), name: "laptop" })).json();
   assert.equal(joined.floor, "laptop");
   assert.equal((await h.post("/api/report", { agents: [] }, { authorization: `Bearer ${joined.token}`, ...JSON_TYPE })).status, 200);
-  assert.equal((await h.post("/api/floor/join", { code: made.code, name: "laptop" })).status, 401, "a code works once");
+  assert.equal((await h.post("/api/floor/join", { code: made.code, name: "laptop-2" })).status, 401, "a code works once");
+
+  // A join code cannot take over a floor that exists, or revive a revoked one.
+  const clash = h.setup.issueJoinCode("ethan");
+  assert.equal((await h.post("/api/floor/join", { code: clash.code, name: "laptop" })).status, 409);
+  assert.equal((await h.post("/api/report", { agents: [] }, { authorization: `Bearer ${joined.token}`, ...JSON_TYPE })).status, 200, "the real laptop keeps its token");
+  h.auth.revokeFloor("laptop");
+  assert.equal((await h.post("/api/floor/join", { code: clash.code, name: "laptop" })).status, 409, "a revoked floor stays revoked");
+  assert.equal(h.auth.floors().find((f) => f.id === "laptop").revokedAt !== null, true);
+  const other = await h.post("/api/floor/join", { code: clash.code, name: "desk" });
+  assert.equal(other.status, 200, "a clash does not spend the code");
 
   const late = h.setup.issueJoinCode("ethan");
   h.time.now += JOIN_MS + 1;
@@ -185,7 +195,9 @@ test("the floor's join step writes its config and token from the code", async ()
     assert.equal((await h.post("/api/report", {}, { authorization: `Bearer ${token}`, ...JSON_TYPE })).status, 200);
     const { stat } = await import("node:fs/promises");
     assert.equal((await stat(cfg.tokenFile)).mode & 0o777, 0o600);
-    await assert.rejects(joinHub({ hub: "http://hub.lan:7420", code, name: "Office PC", home, fetchImpl }), /wrong, used or expired/);
+    await assert.rejects(joinHub({ hub: "http://hub.lan:7420", code, name: "Office PC 2", home, fetchImpl }), /wrong, used or expired/);
+    // A second machine claiming the same name gets a clear message.
+    await assert.rejects(joinHub({ hub: "http://hub.lan:7420", code: h.setup.issueJoinCode("ethan").code, name: "Office PC", home, fetchImpl }), /already has a floor named office-pc/);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

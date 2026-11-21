@@ -178,12 +178,16 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       if (read.error) return read.error;
       const name = typeof read.body.name === "string" ? read.body.name : "";
       if (!/^(?!subcontractors$)[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) return json({ error: "bad_name" }, { status: 400 });
+      // Checked before the code is spent, so a clash costs the owner nothing.
+      if (auth.hasFloor(name)) return json({ error: "floor_exists" }, { status: 409 });
       if (!setup.spendJoinCode(read.body.code, name)) {
         if (f && clock() < f.resetAt) f.count += 1;
         else joinFailures.set(key, { count: 1, resetAt: clock() + 10 * 60_000 });
         return json({ error: "bad_code" }, { status: 401 });
       }
-      return json({ floor: name, token: auth.addFloor(name) });
+      const token = auth.enrolNewFloor(name);
+      if (!token) return json({ error: "floor_exists" }, { status: 409 });
+      return json({ floor: name, token });
     },
 
     // Body: { username, password }.

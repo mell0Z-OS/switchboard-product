@@ -211,3 +211,32 @@ test("the backend answers over a real socket", async () => {
     await new Promise((r) => { server.close(r); server.closeAllConnections(); });
   }
 });
+
+test("tokens naming unknown key ids cannot make the backend refetch Access keys on every request", async () => {
+  let fetches = 0;
+  const time = { now: Date.now() };
+  const counting = async () => { fetches += 1; return certs(); };
+  const auth = createAuth({ teamDomain: TEAM, aud: AUD, operators: [OPERATOR], fetchImpl: counting, clock: () => time.now });
+  const app = createApp({ db, auth, version: "test", publicDir });
+  assert.equal((await call(app, "/api/me", { headers: await signed() })).status, 200);
+  assert.equal(fetches, 1);
+
+  // Forged: right iss/aud/exp, made-up kid, junk signature.
+  const forged = (kid) => {
+    const head = b64(JSON.stringify({ alg: "RS256", kid }));
+    const body = b64(JSON.stringify({ iss: `https://${TEAM}`, aud: [AUD], email: OPERATOR, exp: Math.floor(Date.now() / 1000) + 600 }));
+    return { "cf-access-jwt-assertion": `${head}.${body}.AAAA` };
+  };
+  const burst = await Promise.all(Array.from({ length: 20 }, (_, i) => call(app, "/api/me", { headers: forged(`made-up-${i}`) })));
+  assert.ok(burst.every((r) => r.status === 403));
+  assert.ok(fetches <= 2, `at most one early refetch, got ${fetches - 1}`);
+  const after = fetches;
+  for (let i = 0; i < 20; i++) await call(app, "/api/me", { headers: forged(`again-${i}`) });
+  assert.equal(fetches, after, "no more fetches inside the minute");
+
+  // The real key still works throughout, and a rotation is picked up after a minute.
+  assert.equal((await call(app, "/api/me", { headers: await signed() })).status, 200);
+  time.now += 61_000;
+  await call(app, "/api/me", { headers: forged("rotated") });
+  assert.equal(fetches, after + 1);
+});

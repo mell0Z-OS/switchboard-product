@@ -91,6 +91,8 @@ export class Auth {
         "INSERT INTO floors (id, token_hash, created_at) VALUES (?, ?, ?) " +
           "ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, revoked_at = NULL",
       ),
+      newFloor: db.prepare("INSERT INTO floors (id, token_hash, created_at) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING"),
+      floorById: db.prepare("SELECT id FROM floors WHERE id = ?"),
       revokeFloor: db.prepare("UPDATE floors SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"),
       floors: db.prepare("SELECT id, created_at, revoked_at, last_report FROM floors ORDER BY id"),
 
@@ -126,6 +128,21 @@ export class Auth {
     const token = newToken();
     this.q.putFloor.run(id, hashToken(token), now);
     return token;
+  }
+
+  // True when a floor of this name was ever enrolled, revoked or not.
+  hasFloor(id) {
+    return Boolean(this.q.floorById.get(String(id || "")));
+  }
+
+  // Enrol a brand-new floor only. Returns its token, or null when the name is
+  // taken (active or revoked): a join code must never rotate another
+  // machine's token or bring a revoked floor back. The owner re-enrols an
+  // existing name from the hub's command line (floor add).
+  enrolNewFloor(id, now = this.clock()) {
+    if (!FLOOR_ID.test(id || "")) throw new Error("floor id must be 1-32 characters: letters, digits, _ or -");
+    const token = newToken();
+    return this.q.newFloor.run(id, hashToken(token), now).changes > 0 ? token : null;
   }
 
   // Register a token that already exists (moving a lab machine to the hub
