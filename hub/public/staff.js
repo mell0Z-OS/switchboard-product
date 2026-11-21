@@ -65,6 +65,10 @@ export function staffMember(agent, now) {
       task = sched.next ? `Next run ${whenNext(sched.next, now)}.` : "No run scheduled.";
       if (sched.last) task += ` Last ran ${span(now - sched.last)} ago.`;
     }
+  } else if (!offline && agent.source === "claude-agent") {
+    // A Claude Code subagent: on call whenever its floor is, brought in by a session.
+    state = "Available";
+    task = ["On call through Claude Code.", agent.detail].filter(Boolean).join(" ");
   } else if (!offline && agent.source === "routine") {
     state = "On a schedule";
     task = agent.currentTask || "Runs on its own schedule. Instructions start a run.";

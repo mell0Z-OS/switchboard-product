@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverClaudeCode, discoverSystemd } from "../discover.mjs";
+import { discoverClaudeAgents, discoverClaudeCode, discoverSystemd, subagentFrontMatter } from "../discover.mjs";
 import { loadConfig, snapshot } from "../floor.mjs";
 
 async function fakeHome(sessions) {
@@ -142,9 +142,9 @@ test("no systemd, or a systemctl that fails, finds nothing and does not throw", 
 test("a floor needs no agents in its config, and a configured agent wins over a discovered one", async () => {
   const base = { machine: "laptop", endpoint: "http://hub.example:7420/api/report" };
   const cfg = loadConfig(JSON.stringify(base), "/home/u");
-  assert.deepEqual(cfg.discover, { claudeCode: true, systemd: true });
+  assert.deepEqual(cfg.discover, { claudeCode: true, claudeAgents: true, systemd: true });
   assert.deepEqual(cfg.agents, []);
-  assert.throws(() => loadConfig(JSON.stringify({ ...base, discover: { claudeCode: false, systemd: false } })), /at least one agent/);
+  assert.throws(() => loadConfig(JSON.stringify({ ...base, discover: { claudeCode: false, claudeAgents: false, systemd: false } })), /at least one agent/);
   assert.throws(() => loadConfig(JSON.stringify({ ...base, agents: "claude" })), /list/);
 
   const claude = { name: "Claude Code", source: "claude-code", status: "running", assignments: [{ id: "s1", title: "t", status: "busy" }], logs: [] };
@@ -157,4 +157,61 @@ test("a floor needs no agents in its config, and a configured agent wins over a 
 
   const broken = { ...deps, discoverClaudeCode: async () => { throw new Error("boom"); } };
   assert.deepEqual(await snapshot(cfg, broken), []);
+});
+
+async function agentsHome(files) {
+  const home = await mkdtemp(join(tmpdir(), "adsumus-agents-"));
+  const dir = join(home, ".claude", "agents");
+  await mkdir(dir, { recursive: true });
+  for (const [file, body] of Object.entries(files)) await writeFile(join(dir, file), body);
+  return home;
+}
+
+test("each Claude Code subagent definition is reported as its own member of staff", async () => {
+  const home = await agentsHome({
+    "lab-ops.md": "---\nname: lab-ops\ndescription: Use for the lab Pis — health checks.\ntools: Read, Bash\n---\n\nSECRET PROMPT BODY\n",
+    "builder-bot.agent.md": "---\ndescription: \"Quoted: general builds\"\ntools: Read # a comment\n---\nbody\n",
+    "folded.md": "---\nname: folded\ndescription: >\n  first line\n  second line\n---\n",
+    "z-dupe.md": "---\nname: LAB-OPS\n---\n", // same name as lab-ops.md, read after it: dropped
+    "no-front-matter.md": "just text",
+    ".hidden.md": "---\nname: hidden\n---\n",
+    "notes.txt": "---\nname: txt\n---\n",
+  });
+  await mkdir(join(home, ".claude", "agents", "dir.md"));
+  try {
+    const found = await discoverClaudeAgents({ home });
+    assert.deepEqual(found.map((a) => [a.name, a.source, a.status, a.detail]), [
+      ["builder-bot", "claude-agent", "running", "Quoted: general builds"],
+      ["folded", "claude-agent", "running", "first line second line"],
+      ["lab-ops", "claude-agent", "running", "Use for the lab Pis — health checks."],
+    ]);
+    assert.deepEqual(found[0].assignments, []);
+    // The prompt below the front matter is never read into the report.
+    assert.ok(!JSON.stringify(found).includes("SECRET"));
+    assert.deepEqual(await discoverClaudeAgents({ home: join(home, "nowhere") }), []);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("front matter parsing tolerates CRLF and rejects files without it", () => {
+  assert.deepEqual(subagentFrontMatter("---\r\nname: a\r\ndescription: 'b'\r\n---\r\n"), { name: "a", description: "b" });
+  assert.equal(subagentFrontMatter("name: a\n"), null);
+  assert.deepEqual(subagentFrontMatter("---\nname:\n---\n"), {});
+});
+
+test("subagents are reported next to Claude Code, and turning them off stops it", async () => {
+  const base = { machine: "hq", endpoint: "http://hub.example:7420/api/report" };
+  const sub = { name: "lab-ops", source: "claude-agent", status: "running", detail: "d", assignments: [], logs: [] };
+  const deps = {
+    discoverClaudeCode: async () => ({ name: "Claude Code", source: "claude-code", status: "running", assignments: [], logs: [] }),
+    discoverClaudeAgents: async () => [sub],
+    spawnImpl: () => { throw new Error("no systemctl here"); },
+  };
+  const on = await snapshot(loadConfig(JSON.stringify(base), "/home/u"), deps);
+  assert.deepEqual(on.map((a) => [a.name, a.source, a.can]), [["Claude Code", "claude-code", []], ["lab-ops", "claude-agent", []]]);
+  const off = await snapshot(loadConfig(JSON.stringify({ ...base, discover: { claudeAgents: false } }), "/home/u"), deps);
+  assert.deepEqual(off.map((a) => a.name), ["Claude Code"]);
+  const broken = await snapshot(loadConfig(JSON.stringify(base), "/home/u"), { ...deps, discoverClaudeAgents: async () => { throw new Error("boom"); } });
+  assert.deepEqual(broken.map((a) => a.name), ["Claude Code"]);
 });

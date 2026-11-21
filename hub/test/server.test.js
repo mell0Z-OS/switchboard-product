@@ -111,7 +111,7 @@ test("the floor service checks in, runs a command, and reports the result", asyn
     const cfg = loadConfig(JSON.stringify({
       machine: "mellonbot",
       endpoint: `${hub.base}/api/report`,
-      discover: { claudeCode: false, systemd: false },
+      discover: { claudeCode: false, claudeAgents: false, systemd: false },
       stateFile: join(dir, "state.json"),
       agents: [{ name: "echo-bot", status: "running", version: "1.0.0", hooks: { direct: ["cat"] } }],
     }));
