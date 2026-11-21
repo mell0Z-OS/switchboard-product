@@ -37,7 +37,8 @@ apt-get update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT
 
 # Versions from before the rename exist only as the wardroom package. Going
 # back to one would mean undoing the move to adsumus, so stay put instead.
-if ! apt-cache -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- show "adsumus=$TARGET" > /dev/null 2>&1; then
+# (apt-cache show exits 0 for a missing version, so look the version up in madison's list.)
+if ! apt-cache -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- madison adsumus 2>/dev/null | awk -F'|' '{gsub(/ /, "", $2); print $2}' | grep -qxF "$TARGET"; then
   echo "target $TARGET has no adsumus package (it is from before the rename, or not published yet); staying on $CURRENT"
   exit 0
 fi

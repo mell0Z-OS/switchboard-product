@@ -233,7 +233,7 @@ It goes one way. A pulled release never sends a machine back to a version from b
 
 The provider backend has no package. Redeploy it by hand as `mell0z-adsumus`, moving its env, data, repository and `gnupg` folders from the `mell0z-wardroom` names. The repository and key keep working, because the names above did not change.
 
-The move has been checked by building the packages and by the test suites, not yet on a real machine. Try it on one spare machine before releasing it to the pilot hub.
+Tried on a spare Pi 5 (helper-bot, Debian 13) on 21 November 2026. A hub on wardroom 0.9.0, with a floor joined, was updated with the old update script's own apt commands from a signed test repository. apt replaced the old package before setting up adsumus, the harder order. The hub, both timers and the floor came back on adsumus: the site was intact, the data owned by `adsumus`, and the floor checked in again with no restarts. The next update removed the transitional package. A target from before the rename was refused, and rolling back between adsumus versions worked. Two bugs found that way are fixed: services were left off when their old unit files were already gone, and `tokenFile` in `floor.json` kept the old path. Not tried yet: a hub enrolled with a real backend, and a floor on a different machine from its hub.
 
 ## Rules carried over from the lab
 

@@ -80,7 +80,8 @@ say "Installing the floor service, on the hub's version"
 VERSION=$(curl -fsS --max-time 10 "$HUB/_health" | sed -n 's/.*"version":"\([0-9.]*\)".*/\1/p')
 [ -n "$VERSION" ] || die "could not reach the hub at $HUB"
 # A hub still on a version from before the rename (when this was wardroom) has no adsumus package to match.
-apt-cache show "adsumus=$VERSION" > /dev/null 2>&1 || die "the hub runs $VERSION, from before Adsumus; try again once it has updated itself"
+# (apt-cache show exits 0 for a missing version, so look the version up in madison's list.)
+apt-cache madison adsumus 2>/dev/null | awk -F'|' '{gsub(/ /, "", $2); print $2}' | grep -qxF "$VERSION" || die "the hub runs $VERSION, from before Adsumus; try again once it has updated itself"
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades "adsumus=$VERSION"
 echo floor > /etc/adsumus/role
 echo "$HUB" > /etc/adsumus/hub-url

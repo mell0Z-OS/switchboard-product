@@ -30,15 +30,19 @@ SYSTEMD=""
 
 # 1. System services: note which were enabled, then stop and disable them.
 #    wardroom-update.service is left running: it may be what is installing us.
+#    apt may already have replaced the old package, removing its unit files,
+#    so "enabled" is read from the enable links, which dpkg never removes
+#    (systemctl is-enabled says no for a unit whose file is gone).
+SYS=/etc/systemd/system
 HUB_ON=""; UPDATE_ON=""; BACKUP_ON=""
+[ -L "$SYS/multi-user.target.wants/wardroom-hub.service" ] && HUB_ON=1
+[ -L "$SYS/timers.target.wants/wardroom-update.timer" ] && UPDATE_ON=1
+[ -L "$SYS/timers.target.wants/wardroom-backup.timer" ] && BACKUP_ON=1
 if [ -n "$SYSTEMD" ]; then
-  systemctl is-enabled --quiet wardroom-hub.service 2>/dev/null && HUB_ON=1
-  systemctl is-enabled --quiet wardroom-update.timer 2>/dev/null && UPDATE_ON=1
-  systemctl is-enabled --quiet wardroom-backup.timer 2>/dev/null && BACKUP_ON=1
-  systemctl disable --now wardroom-hub.service wardroom-backup.timer 2>/dev/null || true
-  systemctl stop wardroom-backup.service 2>/dev/null || true
-  systemctl disable --now wardroom-update.timer 2>/dev/null || true
+  systemctl stop wardroom-hub.service wardroom-backup.timer wardroom-backup.service wardroom-update.timer 2>/dev/null || true
+  systemctl disable wardroom-hub.service wardroom-backup.timer wardroom-update.timer 2>/dev/null || true
 fi
+rm -f "$SYS/multi-user.target.wants/wardroom-hub.service" "$SYS/timers.target.wants/wardroom-update.timer" "$SYS/timers.target.wants/wardroom-backup.timer"
 
 # 2. Settings.
 if [ -d /etc/wardroom ]; then
@@ -89,19 +93,21 @@ fi
 #    as that person, never as root.
 getent passwd | while IFS=: read -r USER_NAME _ USER_ID _ _ USER_HOME _; do
   [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ] || continue
+  # -L, not -e: the link dangles once apt has removed the old unit file.
   [ -d "$USER_HOME/.config/wardroom" ] || [ -d "$USER_HOME/.local/state/wardroom" ] || [ -d "$USER_HOME/.local/share/wardroom" ] ||
-    [ -e "$USER_HOME/.config/systemd/user/default.target.wants/wardroom-floor.service" ] || continue
+    [ -L "$USER_HOME/.config/systemd/user/default.target.wants/wardroom-floor.service" ] || continue
   [ "$USER_ID" -ge 1000 ] 2>/dev/null || continue
   FLOOR_ON=""
-  [ -e "$USER_HOME/.config/systemd/user/default.target.wants/wardroom-floor.service" ] && FLOOR_ON=1
+  [ -L "$USER_HOME/.config/systemd/user/default.target.wants/wardroom-floor.service" ] && FLOOR_ON=1
   runuser -u "$USER_NAME" -- env HOME="$USER_HOME" FLOOR_ON="$FLOOR_ON" sh -c '
     set -u
     for d in .config .local/state .local/share; do
       if [ -d "$HOME/$d/wardroom" ] && [ ! -e "$HOME/$d/adsumus" ]; then mv "$HOME/$d/wardroom" "$HOME/$d/adsumus"; fi
     done
-    # The state file path is written into floor.json when a floor joins.
+    # floor.json holds paths into the folders just moved: tokenFile and
+    # stateFile from joining, and any a person added by hand.
     F="$HOME/.config/adsumus/floor.json"
-    [ -f "$F" ] && sed -i "s#/\.local/state/wardroom/#/.local/state/adsumus/#g; s#~/\.local/state/wardroom/#~/.local/state/adsumus/#g" "$F"
+    [ -f "$F" ] && sed -i "s#/\.config/wardroom/#/.config/adsumus/#g; s#/\.local/state/wardroom/#/.local/state/adsumus/#g; s#/\.local/share/wardroom/#/.local/share/adsumus/#g" "$F"
     W="$HOME/.config/systemd/user/default.target.wants"
     rm -f "$W/wardroom-floor.service"
     if [ -n "$FLOOR_ON" ]; then
