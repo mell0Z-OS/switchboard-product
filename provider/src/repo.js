@@ -15,7 +15,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 
@@ -153,6 +153,8 @@ export async function publish({ repoDir, gnupgHome, suites, now = new Date() }) 
   const fpr = await keyFingerprint(gnupgHome);
   if (!fpr) throw new Error("no signing key yet: run `mell0z-adsumus release key` first");
   const build = await mkdtemp(join(repoDir, ".dists-"));
+  // mkdtemp makes the folder 0700; dists/ is a public apt tree.
+  await chmod(build, 0o755);
   for (const channel of CHANNELS) {
     const rows = suites[channel] || [];
     const index = [];

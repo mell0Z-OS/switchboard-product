@@ -296,6 +296,8 @@ test("publishes that overlap run one at a time and the last one reflects every c
   for (const v of vs) assert.match(pilot, new RegExp(`Version: ${v.replace(/\./g, "\\.")}`));
   const { readdir } = await import("node:fs/promises");
   assert.deepEqual((await readdir(b.repoDir)).filter((f) => f.startsWith(".")), [], "no temp dirs or lock left behind");
+  const { stat } = await import("node:fs/promises");
+  assert.equal((await stat(join(b.repoDir, "dists"))).mode & 0o777, 0o755, "dists/ stays world-readable");
 
   // A lock left by a process that has died is taken over.
   await writeFile(join(b.repoDir, ".publish.lock"), "999999999");
