@@ -43,6 +43,10 @@
 <div id="app" hidden>
   <header class="ms-bar">
     <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Adsumus</span></span>
+    <nav class="tabpair" aria-label="Pages">
+      <a href="#staff" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
+      <a href="#org" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="org">Org Chart + Directory</a>
+    </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
@@ -51,29 +55,24 @@
   <div class="roster">
     <main class="page">
       <section class="page__head">
-        <div class="page__brand">
+        <div class="page__emblem">
           <svg class="anim-mark page__mark" viewBox="0 0 48 48" role="img" aria-label="Adsumus" focusable="false"><title>Adsumus</title><defs><clipPath id="am-clip"><rect width="48" height="48" rx="10"/></clipPath></defs><rect width="48" height="48" rx="10" fill="#15191c"/><g clip-path="url(#am-clip)"><line x1="16" y1="16" x2="-10" y2="16" stroke="#12a5a5" stroke-width="1.8"/><line class="am-p am-0" x1="16" y1="16" x2="-10" y2="16" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-0" x1="16" y1="16" x2="-10" y2="16" stroke="#12a5a5" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="16" y1="24" x2="-10" y2="24" stroke="#d3227a" stroke-width="1.8"/><line class="am-p am-1" x1="16" y1="24" x2="-10" y2="24" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-1" x1="16" y1="24" x2="-10" y2="24" stroke="#d3227a" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="16" y1="32" x2="-10" y2="32" stroke="#bad411" stroke-width="1.8"/><line class="am-p am-2" x1="16" y1="32" x2="-10" y2="32" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-2" x1="16" y1="32" x2="-10" y2="32" stroke="#bad411" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="16" x2="58" y2="16" stroke="#b42dbe" stroke-width="1.8"/><line class="am-p am-3" x1="32" y1="16" x2="58" y2="16" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-3" x1="32" y1="16" x2="58" y2="16" stroke="#b42dbe" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="24" x2="58" y2="24" stroke="#2badee" stroke-width="1.8"/><line class="am-p am-4" x1="32" y1="24" x2="58" y2="24" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-4" x1="32" y1="24" x2="58" y2="24" stroke="#2badee" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="32" x2="58" y2="32" stroke="#8550e2" stroke-width="1.8"/><line class="am-p am-5" x1="32" y1="32" x2="58" y2="32" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-5" x1="32" y1="32" x2="58" y2="32" stroke="#8550e2" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><rect x="21" y="12" width="6" height="24" rx="1.5" fill="#e7eaec"/><rect class="am-s am-0" x="13.5" y="13.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-1" x="13.5" y="21.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-2" x="13.5" y="29.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-3" x="29.5" y="13.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-4" x="29.5" y="21.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-5" x="29.5" y="29.5" width="5" height="5" rx="1" fill="#e7eaec"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="#e7eaec" stroke-width="4" stroke-linecap="square"/></g></svg>
-          <div class="page__brandtext">
-            <p class="page__motto"><span lang="la">adsumus</span> — “we stand before, we are present.”</p>
-            <div class="page__heading">
-              <h1 class="page__title" id="page-title">Staff</h1>
-              <span class="ms-meta" id="summary" aria-live="polite">Loading…</span>
-            </div>
+          <div class="defn" lang="en">
+            <p class="defn__head"><span class="defn__word" lang="la">ADSUMUS</span> <span class="defn__gram">(verb - /ad-SOO-mus/)</span></p>
+            <p class="defn__body">: The first-person plural, present tense form of the verb <span lang="la">adsum</span> (“I am present”) – translates to “we attend/we are present”.</p>
           </div>
         </div>
-        <div class="page__tools">
-          <div class="page__actions">
-            <nav class="tabpair" aria-label="Pages">
-              <a href="#staff" class="ms-btn ms-btn--secondary tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
-              <a href="#org" class="ms-btn ms-btn--secondary tabpair__btn" data-tab="org">Org Chart + Directory</a>
-            </nav>
-            <button type="button" class="ms-btn ms-btn--secondary" id="support-open" hidden>Remote support</button>
-            <button type="button" class="ms-btn ms-btn--secondary" id="diag-open" hidden>Send diagnostics</button>
-          </div>
-          <div class="page__actions" id="staff-actions">
+        <div class="page__stack">
+          <button type="button" class="ms-btn ms-btn--secondary" id="support-open" hidden>Remote support</button>
+          <button type="button" class="ms-btn ms-btn--secondary" id="diag-open" hidden>Send diagnostics</button>
+          <div class="page__stack" id="staff-actions">
             <button type="button" class="ms-btn ms-btn--secondary" id="memo-open">All-staff memo…</button>
             <button type="button" class="ms-btn ms-btn--primary" id="floor-open" hidden>Add a floor</button>
           </div>
+        </div>
+        <div class="page__heading">
+          <h1 class="page__title" id="page-title">Staff</h1>
+          <span class="ms-meta" id="summary" aria-live="polite">Loading…</span>
         </div>
       </section>
 
