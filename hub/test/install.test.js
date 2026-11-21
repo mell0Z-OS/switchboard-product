@@ -232,3 +232,35 @@ test("backup copies the live database, keeps the newest, and restore puts one ba
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("restore keeps writes still in the WAL with the set-aside copy, and backup always keeps the new one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "adsumus-wal-"));
+  const crashed = await mkdtemp(join(tmpdir(), "adsumus-wal-crashed-"));
+  try {
+    const { copyFile, stat } = await import("node:fs/promises");
+    const db = openDb(join(dir, "hub.db"));
+    db.exec("PRAGMA wal_autocheckpoint = 0");
+    const backups = join(dir, "backups");
+    const made = await backup(db, backups);
+    new Site(db).setName("Only in the WAL");
+    // The hub dies here: copy its files as a crash would leave them.
+    for (const f of ["hub.db", "hub.db-wal", "hub.db-shm"]) await copyFile(join(dir, f), join(crashed, f));
+    assert.ok((await stat(join(crashed, "hub.db-wal"))).size > 0, "the change is only in the WAL");
+    db.close();
+
+    const aside = await restore(made, crashed);
+    const old = openDb(aside);
+    assert.equal(new Site(old).name(), "Only in the WAL", "the set-aside copy has the last writes");
+    old.close();
+
+    const db2 = openDb(join(dir, "again.db"));
+    await assert.rejects(backup(db2, backups, { keep: 0 }), /1 or more/);
+    await assert.rejects(backup(db2, backups, { keep: -1 }), /1 or more/);
+    const one = await backup(db2, backups, { keep: 1, now: new Date(Date.now() + 86_400_000) });
+    assert.deepEqual(await readdir(backups), [one.split("/").pop()]);
+    db2.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(crashed, { recursive: true, force: true });
+  }
+});

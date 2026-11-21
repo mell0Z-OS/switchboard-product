@@ -13,7 +13,7 @@ import { list } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createHealth } from "../src/health.js";
 import { createReleases, bucket, compareVersions } from "../src/releases.js";
-import { ensureKey, inspectDeb } from "../src/repo.js";
+import { ensureKey, inspectDeb, withRepoLock } from "../src/repo.js";
 import { createApp } from "../src/app.js";
 
 const has = (cmd) => { try { execFileSync("sh", ["-c", `command -v ${cmd}`]); return true; } catch { return false; } };
@@ -237,4 +237,74 @@ test("only operators see or change releases and channels; hubs see only their ow
   assert.equal((await list(b.db, { limit: 1 })).records[0].action, "tenant.channel");
   const tenant = await (await b.call(`/api/tenant?id=${hub.tenantId}`, { headers: OP })).json();
   assert.equal(tenant.tenant.channel, "pilot");
+});
+
+test("a second architecture of a released version joins its channels instead of resetting them", { skip }, async () => {
+  const b = await backend();
+  await b.releases.add(await deb("1.1.0", { arch: "amd64" }), "owner@example.com");
+  await b.releases.add(await deb("1.2.0", { arch: "amd64" }), "owner@example.com");
+  for (const v of ["1.1.0", "1.2.0"]) {
+    await b.releases.toPilot(v, "owner@example.com");
+    await b.releases.toStable(v, 100, "owner@example.com");
+  }
+  await b.releases.add(await deb("1.2.0", { arch: "arm64" }), "owner@example.com");
+  assert.equal((await b.states())["1.2.0"], "Stable");
+  const hub = await b.enrol("Arch Test");
+  assert.equal(await b.target(hub), "1.2.0", "stable hubs are not rolled back to 1.1.0");
+  assert.match(await b.packages("stable", "arm64"), /Version: 1\.2\.0/, "arm64 hubs get 1.2.0 too");
+
+  await b.releases.pull("1.2.0", "bad build", "owner@example.com");
+  await assert.rejects(b.releases.add(await deb("1.2.0", { arch: "all" }), "owner@example.com"), /was pulled/);
+});
+
+test("two staged rollouts at once: a hub outside both slices stays on the last full release", { skip }, async () => {
+  const b = await backend();
+  for (const v of ["1.0.0", "1.1.0", "1.2.0"]) {
+    await b.releases.add(await deb(v), "owner@example.com");
+    await b.releases.toPilot(v, "owner@example.com");
+  }
+  await b.releases.toStable("1.0.0", 100, "owner@example.com");
+  await b.releases.toStable("1.1.0", 10, "owner@example.com");
+  await b.releases.toStable("1.2.0", 10, "owner@example.com");
+  const list = (await b.releases.list()).releases;
+  assert.equal(list.length, 3);
+  const ids = Array.from({ length: 400 }, (_, i) => `hub_${i}`);
+  const got = await b.releases.targetsFor(ids.map((id) => ({ id, tenantId: "t", channel: "stable" })));
+  for (const id of ids) {
+    const want = bucket(id, "1.2.0") < 10 ? "1.2.0" : bucket(id, "1.1.0") < 10 ? "1.1.0" : "1.0.0";
+    assert.equal(got.get(id), want, id);
+  }
+  const on11 = ids.filter((id) => got.get(id) === "1.1.0").length;
+  assert.ok(on11 < 80, `1.1.0 stays near its 10% slice, got ${on11}/400`);
+});
+
+test("changing the channel of a tenant that does not exist says so", { skip }, async () => {
+  const b = await backend();
+  const res = await b.post("/api/tenant/channel", { tenantId: "ten_nope", channel: "pilot" });
+  assert.equal(res.status, 404);
+  assert.equal((await res.json()).error, "unknown_tenant");
+});
+
+test("publishes that overlap run one at a time and the last one reflects every change", { skip }, async () => {
+  const b = await backend();
+  const vs = ["2.0.0", "2.1.0", "2.2.0"];
+  for (const v of vs) await b.releases.add(await deb(v), "owner@example.com");
+  // Two operators promoting at once, plus extra republishes, all in flight together.
+  const outs = await Promise.all([...vs.map((v) => b.releases.toPilot(v, "owner@example.com")), b.releases.republish(), b.releases.republish()]);
+  assert.ok(outs.slice(0, 3).every((o) => o.ok));
+  const pilot = await b.packages("pilot");
+  for (const v of vs) assert.match(pilot, new RegExp(`Version: ${v.replace(/\./g, "\\.")}`));
+  const { readdir } = await import("node:fs/promises");
+  assert.deepEqual((await readdir(b.repoDir)).filter((f) => f.startsWith(".")), [], "no temp dirs or lock left behind");
+
+  // A lock left by a process that has died is taken over.
+  await writeFile(join(b.repoDir, ".publish.lock"), "999999999");
+  await b.releases.republish();
+  // A live holder makes others wait their turn rather than clash.
+  let order = [];
+  await Promise.all([
+    withRepoLock(b.repoDir, async () => { order.push("a1"); await new Promise((r) => setTimeout(r, 50)); order.push("a2"); }),
+    withRepoLock(b.repoDir, async () => { order.push("b1"); order.push("b2"); }),
+  ]);
+  assert.deepEqual(order, ["a1", "a2", "b1", "b2"]);
 });

@@ -344,7 +344,7 @@ async function main(argv) {
 
   if (cmd === "backup") {
     const dir = flag([sub, ...rest], "--dir") || join(resolve(process.env.ADSUMUS_DATA || "./data"), "backups");
-    console.log(`Backed up to ${await backup(open(), dir, { keep: Number(flag([sub, ...rest], "--keep") || 14) })}`);
+    console.log(`Backed up to ${await backup(open(), dir, { keep: flag([sub, ...rest], "--keep") === undefined ? 14 : Number(flag([sub, ...rest], "--keep")) })}`);
     return;
   }
 

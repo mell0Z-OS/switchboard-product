@@ -15,9 +15,9 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const ARCHES = ["amd64", "arm64"];
 export const CHANNELS = ["pilot", "stable"];
@@ -110,12 +110,49 @@ function paragraph(r) {
   return `${r.control}\nFilename: ${r.filename}\nSize: ${r.size}\nSHA256: ${r.sha256}\n`;
 }
 
+// Run fn while holding the repository's publish lock: one publish at a time,
+// within this process (a queue) and across processes (a lock file, so the
+// CLI's `release add` and the server cannot swap dists/ at the same moment).
+// A lock left by a process that died is taken over.
+const queues = new Map();
+export function withRepoLock(repoDir, fn, { waitMs = 120_000 } = {}) {
+  const prev = queues.get(repoDir) || Promise.resolve();
+  const run = prev.catch(() => {}).then(async () => {
+    const lock = join(repoDir, ".publish.lock");
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      try {
+        const fh = await open(lock, "wx");
+        await fh.writeFile(String(process.pid));
+        await fh.close();
+        break;
+      } catch (err) {
+        if (err.code !== "EEXIST") throw err;
+        const pid = Number(await readFile(lock, "utf8").catch(() => ""));
+        let alive = false;
+        if (pid > 0) try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === "EPERM"; }
+        if (!alive) { await rm(lock, { force: true }); continue; }
+        if (Date.now() > deadline) throw new Error(`the repository is being published by process ${pid}; try again shortly`);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    try {
+      return await fn();
+    } finally {
+      await rm(lock, { force: true });
+    }
+  });
+  queues.set(repoDir, run);
+  run.finally(() => { if (queues.get(repoDir) === run) queues.delete(repoDir); }).catch(() => {});
+  return run;
+}
+
 // Rewrite dists/ from the given suites: { pilot: [release rows], stable: [...] }.
 // The new tree is built beside the old one and swapped in.
 export async function publish({ repoDir, gnupgHome, suites, now = new Date() }) {
   const fpr = await keyFingerprint(gnupgHome);
   if (!fpr) throw new Error("no signing key yet: run `mell0z-adsumus release key` first");
-  const build = join(repoDir, `.dists-${process.pid}-${Date.now()}`);
+  const build = await mkdtemp(join(repoDir, ".dists-"));
   for (const channel of CHANNELS) {
     const rows = suites[channel] || [];
     const index = [];
@@ -148,11 +185,11 @@ export async function publish({ repoDir, gnupgHome, suites, now = new Date() }) 
     await gpg(gnupgHome, ["--local-user", fpr, "--armor", "--detach-sign", "--output", join(build, channel, "Release.gpg"), releaseFile]);
   }
   const live = join(repoDir, "dists");
-  const old = `${live}.old-${process.pid}-${Date.now()}`;
+  const old = join(await mkdtemp(join(repoDir, ".dists-old-")), "dists");
   const had = await stat(live).then(() => true, () => false);
   if (had) await rename(live, old);
   await rename(build, live);
-  if (had) await rm(old, { recursive: true, force: true });
+  await rm(dirname(old), { recursive: true, force: true });
 }
 
 const REPO_TYPES = {

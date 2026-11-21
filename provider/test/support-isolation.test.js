@@ -57,3 +57,21 @@ test("opening a new session ends requests still waiting on the one it replaces",
     await db.close();
   }
 });
+
+test("a hub answer with a status a response cannot carry reaches the operator as 502, not a crash", async () => {
+  const { db, relay, hubA, grant } = await setup();
+  try {
+    for (const [sent, want] of [[204, 502], [1000, 502], ["junk", 502], [304, 502], [404, 404], [200, 200]]) {
+      const asked = relay.request({ grantId: grant, method: "GET", path: "/api/agents" }, "op@example.com");
+      const { reqId } = (await relay.hubPoll(hubA, grant)).requests[0];
+      await relay.hubReply(hubA, { id: grant, reqId, status: sent, body: { x: 1 } });
+      const out = await asked;
+      assert.equal(out.status, want, `hub sent ${sent}`);
+      // The route turns this into a Response; it must not throw.
+      new Response(JSON.stringify(out.body), { status: out.status });
+    }
+  } finally {
+    await relay.hubEnd(hubA, { id: grant });
+    await db.close();
+  }
+});
