@@ -208,3 +208,14 @@ test("old work orders leave the 24h tiles but stay in the list", () => {
   assert.equal(view.orders.length, 2);
   assert.equal(view.attention.length, 0);
 });
+
+test("a Claude Code subagent is on call while its floor checks in, and Out when it does not", () => {
+  const sub = (extra = {}) => agent("hq", "lab-ops", { source: "claude-agent", detail: "Use for the lab Pis.", can: [], ...extra });
+  const on = staffMember(sub(), NOW);
+  assert.equal(on.state, "Available");
+  assert.equal(on.task, "On call through Claude Code. Use for the lab Pis.");
+  assert.equal(on.canDirect, false);
+  assert.equal(staffMember(sub({ detail: null }), NOW).task, "On call through Claude Code.");
+  const gone = staffMember(sub({ presence: "offline", lastSeen: NOW - 3600_000 }), NOW);
+  assert.equal(gone.state, "Out");
+});

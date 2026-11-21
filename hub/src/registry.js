@@ -71,7 +71,7 @@ function cleanLogs(v) {
   return lines.slice(-30);
 }
 
-const SOURCES = new Set(["config", "systemd", "claude-code", "routine"]);
+const SOURCES = new Set(["config", "systemd", "claude-code", "claude-agent", "routine"]);
 const CAN = ["direct", "stop", "restart"];
 // May this agent row be given this action? An all-staff memo is delivered as a direct message.
 const able = (row, action) => row.can === null || JSON.parse(row.can).includes(action === "broadcast" ? "direct" : action);

@@ -7,6 +7,14 @@
 //              every field is optional here and a file that does not parse is
 //              skipped, never fatal.
 //
+//  claudeAgents
+//              Claude Code subagents defined for this user, one Markdown file
+//              each in ~/.claude/agents/*.md with a YAML front matter (name,
+//              description). They are staff on call: a session brings them in
+//              when it needs them, so each is reported as its own member of
+//              staff whether or not a session is open. Only the name and the
+//              description are read; the prompt below the front matter is not.
+//
 //  systemd     Services a person installed (unit file under /etc/systemd/system
 //              or ~/.config/systemd/user), as opposed to ones the OS ships.
 //              Whether each is staff or equipment is not something a floor can
@@ -15,7 +23,7 @@
 // Discovered things are reported, not controlled: the floor still only runs
 // commands for agents written in its own config.
 
-import { readdir, readFile } from "node:fs/promises";
+import { open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const MAX_ASSIGNMENTS = 20;
@@ -90,6 +98,81 @@ export async function discoverClaudeCode({ home, isAlive = alive, checkProcess =
     assignments: assignments.slice(0, MAX_ASSIGNMENTS),
     logs: [],
   };
+}
+
+const MAX_SUBAGENTS = 25;
+const MAX_AGENT_FILE = 64_000;
+const CONTROL = /[\u0000-\u001f\u007f]/g;
+
+// name and description from a subagent file's front matter, or null. Handles
+// plain, quoted and folded (> or |) one-level values; anything else is skipped.
+export function subagentFrontMatter(text) {
+  const m = /^﻿?---\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/.exec(text);
+  if (!m) return null;
+  const lines = m[1].split(/\r?\n/);
+  const out = {};
+  for (let i = 0; i < lines.length; i++) {
+    const kv = /^(name|description):[ \t]*(.*)$/.exec(lines[i]);
+    if (!kv) continue;
+    let value = kv[2].trim();
+    if (value === "" || /^[>|][+-]?$/.test(value)) {
+      const parts = [];
+      while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) parts.push(lines[++i].trim());
+      value = parts.join(" ");
+    } else if (/^(["']).*\1$/.test(value)) {
+      value = value.slice(1, -1);
+    }
+    value = value.replace(CONTROL, " ").trim();
+    if (value) out[kv[1]] = value;
+  }
+  return out;
+}
+
+// One member of staff per subagent definition; [] when there are none.
+export async function discoverClaudeAgents({ home } = {}) {
+  const dir = join(home, ".claude", "agents");
+  let files;
+  try {
+    files = (await readdir(dir, { withFileTypes: true }))
+      .filter((d) => d.isFile() && /^[^.].*\.md$/.test(d.name))
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return [];
+  }
+  const found = new Map();
+  for (const file of files) {
+    let text;
+    try {
+      const fh = await open(join(dir, file), "r");
+      try {
+        const buf = Buffer.alloc(MAX_AGENT_FILE);
+        const { bytesRead } = await fh.read(buf, 0, MAX_AGENT_FILE, 0);
+        text = buf.subarray(0, bytesRead).toString("utf8");
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      continue;
+    }
+    const fm = subagentFrontMatter(text);
+    if (!fm) continue;
+    const name = (fm.name || file.replace(/(\.agent)?\.md$/, "")).slice(0, 64);
+    const key = name.toLowerCase();
+    if (!name || found.has(key)) continue;
+    found.set(key, {
+      name,
+      source: "claude-agent",
+      status: "running",
+      version: null,
+      currentTask: null,
+      detail: fm.description ? fm.description.slice(0, 200) : null,
+      assignments: [],
+      logs: [],
+    });
+    if (found.size >= MAX_SUBAGENTS) break;
+  }
+  return [...found.values()];
 }
 
 // "a.service loaded active running Description…" lines -> unit names.

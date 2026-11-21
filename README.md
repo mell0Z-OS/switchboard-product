@@ -93,9 +93,10 @@ node floor/floor.mjs --config floor.json --print    # show what it would report,
 The config needs `machine` and `endpoint`, the hub's `/api/report` URL. `agents` is optional: with discovery on (the default) the floor reports
 
 - **Claude Code**, with each live session as an assignment. It reads `~/.claude/sessions/`, a layout that belongs to Claude Code and may change between versions; a file it cannot read is skipped.
+- **Claude Code subagents**, one member of staff per definition in `~/.claude/agents/*.md`. Only the front matter's `name` and `description` are read, not the prompt. They show as Available ("on call through Claude Code") while the floor checks in, since a session brings them in when it needs them, and Out when it stops.
 - **Services a person installed** under systemd (`~/.config/systemd/user`, `/etc/systemd/system`). The owner decides on the Staff page whether each is staff or equipment.
 
-Turn either off with `"discover": { "claudeCode": false, "systemd": false }`. An agent written in `agents` wins over a discovered one of the same name, so drop a hand-written `claude-code` entry to get live sessions. Discovered things are reported only: the floor runs commands just for agents in its config. So a discovered Claude Code session shows its assignments but takes no instructions from the Staff page yet. How a floor should start or message a Claude Code session, and with what permissions, is not decided.
+Turn any of them off with `"discover": { "claudeCode": false, "claudeAgents": false, "systemd": false }`. An agent written in `agents` wins over a discovered one of the same name, so drop a hand-written `claude-code` entry to get live sessions. Discovered things are reported only: the floor runs commands just for agents in its config. So a discovered Claude Code session shows its assignments but takes no instructions from the Staff page yet. How a floor should start or message a Claude Code session, and with what permissions, is not decided.
 
 The wire protocol is the lab reporter's, with three optional fields added (`source`, `detail`, `assignments`).
 

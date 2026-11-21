@@ -15,7 +15,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { discoverClaudeCode, discoverSystemd } from "./discover.mjs";
+import { discoverClaudeAgents, discoverClaudeCode, discoverSystemd } from "./discover.mjs";
 
 const UNIT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9@:._-]{0,63}$/;
 
@@ -55,9 +55,10 @@ export function loadConfig(text, home = process.env.HOME || "") {
   // Discovery is on unless the config turns it off.
   const discover = {
     claudeCode: raw.discover?.claudeCode !== false,
+    claudeAgents: raw.discover?.claudeAgents !== false,
     systemd: raw.discover?.systemd !== false,
   };
-  if (!listed.length && !discover.claudeCode && !discover.systemd) {
+  if (!listed.length && !discover.claudeCode && !discover.claudeAgents && !discover.systemd) {
     throw new Error("config needs at least one agent, or discovery left on");
   }
   const interval = raw.intervalSec == null ? 15 : Number(raw.intervalSec);
@@ -291,6 +292,13 @@ async function discovered(cfg, deps) {
       if (claude) out.push(claude);
     } catch (err) {
       console.error(`claude code discovery failed: ${err.message}`);
+    }
+  }
+  if (cfg.discover?.claudeAgents) {
+    try {
+      out.push(...(await (deps.discoverClaudeAgents || discoverClaudeAgents)({ home: cfg.home })));
+    } catch (err) {
+      console.error(`claude subagent discovery failed: ${err.message}`);
     }
   }
   if (cfg.discover?.systemd) {
