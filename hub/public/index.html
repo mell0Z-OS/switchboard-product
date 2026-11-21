@@ -43,14 +43,8 @@
 <div id="app" hidden>
   <header class="ms-bar">
     <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Adsumus</span></span>
-    <nav class="ms-bar__nav" aria-label="Main">
-      <a href="#staff" data-tab="staff" aria-current="page">staff</a>
-      <a href="#org" data-tab="org">org chart + directory</a>
-    </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
-    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="support-open" hidden>Remote support</button>
-    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="diag-open" hidden>Send diagnostics</button>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
   </header>
 
@@ -67,9 +61,19 @@
             </div>
           </div>
         </div>
-        <div class="page__actions" id="staff-actions">
-          <button type="button" class="ms-btn ms-btn--secondary" id="memo-open">All-staff memo…</button>
-          <button type="button" class="ms-btn ms-btn--primary" id="floor-open" hidden>Add a floor</button>
+        <div class="page__tools">
+          <div class="page__actions">
+            <nav class="tabpair" aria-label="Pages">
+              <a href="#staff" class="ms-btn ms-btn--secondary tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
+              <a href="#org" class="ms-btn ms-btn--secondary tabpair__btn" data-tab="org">Org Chart + Directory</a>
+            </nav>
+            <button type="button" class="ms-btn ms-btn--secondary" id="support-open" hidden>Remote support</button>
+            <button type="button" class="ms-btn ms-btn--secondary" id="diag-open" hidden>Send diagnostics</button>
+          </div>
+          <div class="page__actions" id="staff-actions">
+            <button type="button" class="ms-btn ms-btn--secondary" id="memo-open">All-staff memo…</button>
+            <button type="button" class="ms-btn ms-btn--primary" id="floor-open" hidden>Add a floor</button>
+          </div>
         </div>
       </section>
 

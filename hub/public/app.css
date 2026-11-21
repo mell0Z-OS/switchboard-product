@@ -28,9 +28,17 @@ a:hover { color: var(--ink); }
 /* Bar */
 .ms-bar { padding: 0 var(--space-6); }
 .ms-bar__brand { min-width: 0; overflow-wrap: anywhere; }
-/* Two tabs only, so they stay in the bar on a phone instead of a menu. */
+/* The bar holds only the site, who is signed in and Sign out. */
+.ms-bar__who { margin-left: auto; }
 @container (max-width: 600px) {
-  .ms-bar__nav { display: flex; order: 10; flex-basis: 100%; overflow-x: auto; padding-bottom: var(--space-2); }
+  .ms-bar__who { min-width: 0; }
+  .ms-bar__who-name { display: inline; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #signout { flex: none; }
+}
+/* The bar is its own container, so its own wrapping is set by screen width. */
+@media (max-width: 640px) {
+  .ms-bar { flex-wrap: nowrap; gap: var(--space-2); }
+  .ms-bar__brand { flex: none; white-space: nowrap; overflow-wrap: normal; }
 }
 
 /* Page */
@@ -46,7 +54,7 @@ a:hover { color: var(--ink); }
 .page__view { display: flex; flex-direction: column; gap: var(--space-8); }
 .page__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3) var(--space-4); }
 /* The Adsumus mark sits in the page head, left of the title, with the motto. */
-.page__brand { display: flex; align-items: center; gap: var(--space-4) 20px; min-width: 0; }
+.page__brand { display: flex; align-items: center; gap: var(--space-4) 20px; min-width: 0; flex: 1 1 360px; }
 .page__brandtext { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .page__motto { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.4; color: var(--muted); }
 .page__motto span { color: var(--ink); font-weight: 600; }
@@ -160,7 +168,18 @@ a:hover { color: var(--ink); }
 .choice input { margin: 4px 0 0; accent-color: var(--accent); }
 
 /* Direction */
-.page__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.page__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+/* Page buttons beside the title: pages and help on top, staff actions below. */
+.page__tools { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); margin-left: auto; flex: 0 1 auto; }
+.tabpair { display: flex; }
+.tabpair__btn { text-decoration: none; }
+.tabpair__btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.tabpair__btn:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
+.tabpair__btn[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); position: relative; z-index: 1; }
+@media (max-width: 640px) {
+  .page__tools { align-items: stretch; margin-left: 0; width: 100%; }
+  .page__actions { justify-content: flex-start; }
+}
 .tone-warn { color: var(--status-warn); }
 .card__note { margin: 0; }
 .memo__text { min-height: 96px; padding: var(--space-2) var(--space-3); resize: vertical; }
