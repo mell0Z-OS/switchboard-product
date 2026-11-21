@@ -45,6 +45,13 @@ a:hover { color: var(--ink); }
 .page { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-6); }
 .page__view { display: flex; flex-direction: column; gap: var(--space-8); }
 .page__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3) var(--space-4); }
+/* The Adsumus mark sits in the page head, left of the title, with the motto. */
+.page__brand { display: flex; align-items: center; gap: var(--space-4) 20px; min-width: 0; }
+.page__brandtext { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.page__motto { margin: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.4; color: var(--muted); }
+.page__motto span { color: var(--ink); font-weight: 600; }
+.anim-mark.page__mark { width: 88px; height: 88px; }
+@media (max-width: 640px) { .anim-mark.page__mark { width: 64px; height: 64px; } }
 .page__heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); min-width: 0; }
 .page__title { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; }
 .page__foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--line); }
