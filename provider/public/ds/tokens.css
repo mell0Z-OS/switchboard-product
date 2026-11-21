@@ -1,0 +1,61 @@
+/* Adsumus — generated from tokens.json (version 2) */
+:root, [data-theme="light"] {
+  --bg: #f4f5f6;
+  --surface: #ffffff;
+  --raised: #eceef0;
+  --line: #dde0e3;
+  --line-strong: #7c848a;
+  --ink: #15191c;
+  --muted: #5b6369;
+  --accent: #2847c9;
+  --on-accent: #ffffff;
+  --accent-soft: #e8ecfb;
+  --focus: #15191c;
+  --status-ok: #157a3c;
+  --status-warn: #8a5a00;
+  --status-fail: #a8181f;
+  --status-off: #646c71;
+  --status-warn-soft: #fbf1dc;
+  --status-fail-soft: #fbeaea;
+  --shadow-overlay: 0 8px 24px rgba(21, 25, 28, 0.16);
+}
+[data-theme="dark"] {
+  --bg: #0e1113;
+  --surface: #161a1d;
+  --raised: #1d2226;
+  --line: #2a3035;
+  --line-strong: #646e75;
+  --ink: #e7eaec;
+  --muted: #949ca2;
+  --accent: #8ea2ff;
+  --on-accent: #0e1113;
+  --accent-soft: #1d2440;
+  --focus: #e7eaec;
+  --status-ok: #4ccf7f;
+  --status-warn: #f0b43c;
+  --status-fail: #ff6b6b;
+  --status-off: #8a9297;
+  --status-warn-soft: #2a2212;
+  --status-fail-soft: #2c1617;
+  --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+:root {
+  --brand-trace-1: #12a5a5;
+  --brand-trace-2: #d3227a;
+  --brand-trace-3: #bad411;
+  --brand-trace-4: #b42dbe;
+  --brand-trace-5: #2badee;
+  --brand-trace-6: #8550e2;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --font-sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}

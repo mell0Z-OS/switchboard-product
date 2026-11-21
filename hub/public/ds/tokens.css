@@ -1,4 +1,4 @@
-/* Wardroom — generated from tokens.json (version 2) */
+/* Adsumus — generated from tokens.json (version 2) */
 :root, [data-theme="light"] {
   --bg: #f4f5f6;
   --surface: #ffffff;
@@ -40,6 +40,12 @@
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 :root {
+  --brand-trace-1: #12a5a5;
+  --brand-trace-2: #d3227a;
+  --brand-trace-3: #bad411;
+  --brand-trace-4: #b42dbe;
+  --brand-trace-5: #2badee;
+  --brand-trace-6: #8550e2;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

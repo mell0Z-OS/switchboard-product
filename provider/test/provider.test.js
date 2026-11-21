@@ -193,7 +193,7 @@ test("security headers, health and the console page", async () => {
   const health = await (await call(app, "/_health")).json();
   assert.deepEqual(health, { app: "mell0z-wardroom", version: "test", database: db.kind });
   const page = await call(app, "/");
-  assert.match(await page.text(), /mell0Z\.wardroom/);
+  assert.match(await page.text(), /mell0Z\.adsumus/);
   assert.equal((await call(app, "/../package.json")).status, 404);
   assert.equal((await call(app, "/api/nope")).status, 404);
 });

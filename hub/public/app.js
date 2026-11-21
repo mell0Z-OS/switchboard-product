@@ -639,11 +639,14 @@ async function start() {
 
   const site = await api("/api/site").catch(() => ({ name: null }));
   setupNeeded = site.setupNeeded === true;
-  const name = site.name || "Wardroom";
+  const name = site.name || "Adsumus";
   for (const id of ["site-name", "signin-site"]) $(id).textContent = name;
+  // A site with no name yet keeps the Adsumus mark the page ships with.
   for (const id of ["site-logo", "signin-logo"]) {
     if (site.hasLogo) $(id).replaceChildren(h("img", { class: "logo-img", src: "/logo", alt: "" }));
-    else $(id).textContent = initials(name);
+    else if (site.name) $(id).textContent = initials(name);
+    else continue;
+    $(id).classList.remove("ms-bar__logo--mark");
   }
   $("foot-site").textContent = name;
   document.title = `Staff · ${name}`;

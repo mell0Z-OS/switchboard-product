@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Wardroom
+Name=Adsumus
 GenericName=Staff page
 Comment=See and direct every agent on your network
 Exec=wardroom-open
