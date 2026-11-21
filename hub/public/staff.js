@@ -272,12 +272,12 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
 
   const waiting = signoffs(pending, now);
   const tiles = [
-    { label: "Busy", value: String(count("Busy")), sub: `of ${staff.length} on staff`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
-    { label: "Available", value: String(count("Available")), sub: names(staff.filter((m) => m.state === "Available")), glyph: "ms-glyph--disc", mark: "", tone: "tone-ok" },
-    { label: "Out", value: String(count("Out")), sub: names(staff.filter((m) => m.out)), glyph: "ms-glyph--hollow", mark: "", tone: "tone-off" },
-    { label: "Sign-offs", value: String(waiting.length), sub: waiting.length ? `waiting ${waiting[0].order.waiting}` : "none waiting", glyph: "ms-glyph--bang", mark: "!", tone: "tone-warn" },
-    { label: "Not done 24h", value: plus(failed.length), sub: failed.length ? names(failed.map((c) => ({ name: c.agentName }))) : "nothing failed", glyph: "ms-glyph--x", mark: "×", tone: "tone-fail" },
-    { label: "Instructions 24h", value: plus(recent.length), sub: `${recent.filter((c) => c.state === "done").length} done`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
+    { group: "now", label: "Busy", value: String(count("Busy")), sub: `of ${staff.length} on staff`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
+    { group: "now", label: "Available", value: String(count("Available")), sub: names(staff.filter((m) => m.state === "Available")), glyph: "ms-glyph--disc", mark: "", tone: "tone-ok" },
+    { group: "now", label: "Out", value: String(count("Out")), sub: names(staff.filter((m) => m.out)), glyph: "ms-glyph--hollow", mark: "", tone: "tone-off" },
+    { group: "orders", label: "Sign-offs", value: String(waiting.length), sub: waiting.length ? `waiting ${waiting[0].order.waiting}` : "none waiting", glyph: "ms-glyph--bang", mark: "!", tone: "tone-warn" },
+    { group: "orders", label: "Not done 24h", value: plus(failed.length), sub: failed.length ? names(failed.map((c) => ({ name: c.agentName }))) : "nothing failed", glyph: "ms-glyph--x", mark: "×", tone: "tone-fail" },
+    { group: "orders", label: "Instructions 24h", value: plus(recent.length), sub: `${recent.filter((c) => c.state === "done").length} done`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
   ];
 
   const attention = [
@@ -313,4 +313,45 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
     noMatches: floorViews.length > 0 && !floorViews.some((f) => f.visible),
     orders: commands.slice(0, 12).map((c) => workOrder(c, now)),
   };
+}
+
+// The Org Chart + Directory tab: staff grouped by department, and every floor
+// with what is on it. Subcontractors are listed as a place of their own.
+export function buildDirectory({ agents = [], floors = [], now }) {
+  const kindOf = (a) => a.kind || "staff";
+  const staff = agents.filter((a) => kindOf(a) === "staff").map((a) => staffMember(a, now));
+  const equipment = agents.filter((a) => kindOf(a) === "equipment");
+  const byDept = new Map();
+  for (const m of staff) {
+    const dept = m.department || "";
+    if (!byDept.has(dept)) byDept.set(dept, []);
+    byDept.get(dept).push(m);
+  }
+  const departments = [...byDept.entries()]
+    .sort(([a], [b]) => (a === "") - (b === "") || a.localeCompare(b))
+    .map(([name, members]) => ({
+      name: name || "No department yet",
+      unset: name === "",
+      members: members
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((m) => ({ id: m.id, name: m.name, title: m.title, floor: m.floor === SUBCONTRACTORS ? "Subcontractor" : m.floor, state: m.state, pill: m.pill, glyph: m.glyph })),
+    }));
+
+  const ids = new Set(floors.map((f) => f.id).filter((id) => id !== SUBCONTRACTORS));
+  for (const a of agents) if (a.machine && a.machine !== SUBCONTRACTORS && kindOf(a) !== "ignored") ids.add(a.machine);
+  const known = new Map(floors.map((f) => [f.id, f]));
+  const places = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => {
+    const f = known.get(id) || { presence: "offline", lastReport: null };
+    return {
+      id,
+      ...FLOOR_STATES[f.presence] || FLOOR_STATES.offline,
+      staff: staff.filter((m) => m.floor === id).length,
+      equipment: equipment.filter((a) => a.machine === id).length,
+      checkin: f.lastReport ? `checked in ${span(now - f.lastReport)} ago` : "has not checked in yet",
+    };
+  });
+  const subs = staff.filter((m) => m.floor === SUBCONTRACTORS).length;
+  if (subs) places.push({ id: "Subcontractors", status: "Off-site", pill: "ms-pill--off", glyph: "ms-glyph--dashed", staff: subs, equipment: 0, checkin: "work off-site, no floor", offsite: true });
+
+  return { departments, places, staffCount: staff.length, deptCount: departments.filter((d) => !d.unset).length };
 }

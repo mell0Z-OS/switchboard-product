@@ -1,12 +1,14 @@
 // Staff page. Plain DOM, no dependencies, no inline script or style (strict CSP).
 // staff.js decides what to show; this file draws it and talks to the hub.
 
-import { buildView, initials } from "/staff.js";
+import { buildView, buildDirectory, initials } from "/staff.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
-const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set() };
+const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff" };
+const TABS = { staff: "Staff", org: "Org Chart + Directory" };
+let siteName = "Adsumus";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
 let setupNeeded = false;
@@ -274,11 +276,19 @@ function draw() {
     $("support-banner-end").hidden = !owner();
   }
 
-  $("tiles").replaceChildren(...view.tiles.map((t) =>
-    h("div", { class: `tile${t.value === "0" ? " tile--zero" : ""}` },
-      h("span", { class: "ms-label tile__label" }, h("span", { class: `ms-glyph ${t.glyph} ${t.tone}`, "aria-hidden": "true" }, t.mark), t.label),
-      h("span", { class: "tile__value" }, t.value),
-      h("span", { class: "ms-meta" }, t.sub))));
+  // A sign-off waiting or an order not done is worth a second look, so it is tinted.
+  const stat = (t) => {
+    const zero = /^0\+?$/.test(t.value);
+    const flag = zero ? "" : t.tone === "tone-warn" ? " stat--warn" : t.tone === "tone-fail" ? " stat--fail" : "";
+    return h("div", { class: `stat${zero ? " stat--zero" : ""}${flag}` },
+      h("span", { class: "ms-label stat__label" }, h("span", { class: `ms-glyph ${t.glyph} ${t.tone}`, "aria-hidden": "true" }, t.mark), t.label),
+      h("span", { class: "stat__value" }, t.value),
+      h("span", { class: "ms-meta stat__sub", title: t.sub }, t.sub));
+  };
+  $("tiles-now").replaceChildren(...view.tiles.filter((t) => t.group === "now").map(stat));
+  $("tiles-orders").replaceChildren(...view.tiles.filter((t) => t.group === "orders").map(stat));
+
+  drawDirectory(now);
 
   $("attention").hidden = view.attention.length === 0;
   $("attention-head").textContent = `Needs your attention · ${view.attention.length}`;
@@ -327,6 +337,49 @@ function draw() {
     ? h("div", { class: "ms-cmds" }, view.orders.map(order))
     : empty("No work orders yet", "Instructions given to staff are listed here with what came of them."));
 }
+
+function drawDirectory(now) {
+  const dir = buildDirectory({ agents: data.agents, floors: data.floors, now });
+  $("dir-summary").textContent = dir.staffCount
+    ? `${dir.staffCount} on staff · ${dir.deptCount} ${dir.deptCount === 1 ? "department" : "departments"} · ${dir.places.length} ${dir.places.length === 1 ? "place" : "places"}`
+    : "";
+  $("dir-depts").replaceChildren(...(dir.departments.length
+    ? dir.departments.map((d) => h("div", { class: "stack-3" },
+      h("h3", { class: `org__h3${d.unset ? " is-out" : ""}` }, d.name, h("span", { class: "ms-meta" }, ` · ${d.members.length}`)),
+      d.unset && owner() ? h("p", { class: "ms-meta" }, "Give them a department with Edit profile on the Staff tab.") : null,
+      h("div", { class: "ms-tablewrap" }, h("table", { class: "dirt" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Title"), h("th", {}, "Where"), h("th", {}, "Now"), owner() ? h("th", {}, h("span", { class: "ms-sr" }, "Change")) : null)),
+        h("tbody", {}, d.members.map((m) => h("tr", {},
+          h("td", { class: "dirt__name" }, m.name),
+          h("td", { class: m.title ? null : "ms-meta" }, m.title || "No title"),
+          h("td", { class: "ms-meta" }, m.floor),
+          h("td", {}, pill(m.pill, m.glyph, m.state)),
+          owner() ? h("td", { class: "equip__act" }, h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--row", "data-edit": m.id, "aria-label": `Edit profile for ${m.name}` }, "Edit")) : null)))))))
+    : [empty("Nobody on staff yet", "When the owner marks something found on a floor as staff, it is listed here by department.")]));
+  $("dir-places").replaceChildren(...(dir.places.length
+    ? dir.places.map((p) => h("div", { class: "ms-cmd" },
+      pill(p.pill, p.glyph, p.status),
+      h("div", { class: "ms-cmd__body" },
+        h("span", { class: "ms-cmd__what" }, h("b", {}, p.id)),
+        h("span", { class: "ms-meta" }, [`${p.staff} on staff`, p.offsite ? null : `${p.equipment} equipment`, p.checkin].filter(Boolean).join(" · ")))))
+    : [h("p", { class: "ms-meta" }, "No floors yet.")]));
+}
+
+// ---- tabs ----
+
+function showTab(tab) {
+  ui.tab = TABS[tab] ? tab : "staff";
+  for (const a of document.querySelectorAll("[data-tab]")) {
+    if (a.dataset.tab === ui.tab) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  $("view-staff").hidden = ui.tab !== "staff";
+  $("view-org").hidden = ui.tab !== "org";
+  $("staff-actions").hidden = ui.tab !== "staff";
+  $("page-title").textContent = TABS[ui.tab];
+  document.title = `${TABS[ui.tab]} · ${siteName}`;
+}
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
 // ---- controls ----
 
@@ -649,7 +702,8 @@ async function start() {
     $(id).classList.remove("ms-bar__logo--mark");
   }
   $("foot-site").textContent = name;
-  document.title = `Staff · ${name}`;
+  siteName = name;
+  showTab(location.hash.slice(1));
 
   try {
     showApp(await api("/api/me"));
