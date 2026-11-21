@@ -33,6 +33,7 @@ export async function join({ hub, code, name, home, fetchImpl = fetch }) {
     throw new Error(`could not reach the hub at ${base.origin} (${err.cause?.code || err.message})`);
   }
   if (res.status === 401) throw new Error("that code is wrong, used or expired; ask the owner for a new line from the Staff page");
+  if (res.status === 409) throw new Error(`the hub already has a floor named ${floor}; join with a different --name, or ask the owner to re-enrol it on the hub (adsumus-hub floor add ${floor})`);
   if (res.status === 429) throw new Error("too many wrong codes; wait ten minutes");
   if (!res.ok) throw new Error(`the hub answered ${res.status}`);
   const out = await res.json();
