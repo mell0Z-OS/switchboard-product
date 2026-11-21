@@ -60,7 +60,7 @@ const signed = async (claims, opts) => ({ "cf-access-jwt-assertion": await token
 test("a PGlite database folder is used by one process at a time", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
-  const dir = await mkdtemp(join(tmpdir(), "wardroom-pglite-"));
+  const dir = await mkdtemp(join(tmpdir(), "adsumus-pglite-"));
   const folder = join(dir, "pg");
   try {
     const first = await openPglite(folder);
@@ -191,7 +191,7 @@ test("security headers, health and the console page", async () => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(res.headers.get(k), v, `${path} ${k}`);
   }
   const health = await (await call(app, "/_health")).json();
-  assert.deepEqual(health, { app: "mell0z-wardroom", version: "test", database: db.kind });
+  assert.deepEqual(health, { app: "mell0z-adsumus", version: "test", database: db.kind });
   const page = await call(app, "/");
   assert.match(await page.text(), /mell0Z\.adsumus/);
   assert.equal((await call(app, "/../package.json")).status, 404);

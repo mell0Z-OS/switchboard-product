@@ -2,7 +2,7 @@
 # Build the backend bundle for a server: the backend, its one dependency, its
 # own Node, and the setup files, in one tarball.
 #
-#   provider/deploy/bundle.sh            -> provider/deploy/dist/mell0z-wardroom-<version>-x64.tar.gz
+#   provider/deploy/bundle.sh            -> provider/deploy/dist/mell0z-adsumus-<version>-x64.tar.gz
 #   provider/deploy/bundle.sh arm64      -> ...-arm64.tar.gz
 #
 # Copy it to the server and run setup-server.sh from inside it (see README).
@@ -19,7 +19,7 @@ mkdir -p "$CACHE" "$DIST"
 . "$ROOT/packaging/node-pin.sh"
 
 VERSION=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' "$ROOT/provider/package.json" | head -1)
-NAME="mell0z-wardroom-$VERSION-$NARCH"
+NAME="mell0z-adsumus-$VERSION-$NARCH"
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 B="$STAGE/$NAME"
@@ -35,7 +35,7 @@ for part in provider shared; do
     while read -r f; do mkdir -p "$B/app/$part/$(dirname "$f")"; cp "$ROOT/$part/$f" "$B/app/$part/$f"; done
 done
 # The production dependency only (pg); PGlite is for development.
-printf '{ "name": "mell0z-wardroom-server", "private": true, "type": "module", "dependencies": { "pg": "%s" } }\n' \
+printf '{ "name": "mell0z-adsumus-server", "private": true, "type": "module", "dependencies": { "pg": "%s" } }\n' \
   "$(sed -n 's/.*"pg": "\([^"]*\)".*/\1/p' "$ROOT/provider/package.json")" > "$B/app/package.json"
 (cd "$B/app" && npm install --omit=dev --no-audit --no-fund --loglevel=error > /dev/null)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Wardroom floor service. Runs on each machine at a site and checks in to the
+// Adsumus floor service. Runs on each machine at a site and checks in to the
 // hub. Started from the Sweat Shop lab reporter; the wire protocol is the same.
 // No dependencies. One long-running process, one systemd user service.
 //
@@ -98,7 +98,7 @@ export function loadConfig(text, home = process.env.HOME || "") {
     intervalSec: Math.min(120, Math.max(5, interval)),
     token: typeof raw.token === "string" ? raw.token.trim() : null,
     tokenFile: raw.tokenFile ? expandHome(String(raw.tokenFile), home) : null,
-    stateFile: expandHome(raw.stateFile || "~/.local/state/wardroom/floor.json", home),
+    stateFile: expandHome(raw.stateFile || "~/.local/state/adsumus/floor.json", home),
     agents,
   };
 }
@@ -418,7 +418,7 @@ function parseArgs(argv) {
     else if (a === "--help" || a === "-h") out.help = true;
     else throw new Error(`unknown argument ${a}`);
   }
-  if (!out.config) out.config = expandHome("~/.config/wardroom/floor.json");
+  if (!out.config) out.config = expandHome("~/.config/adsumus/floor.json");
   return out;
 }
 

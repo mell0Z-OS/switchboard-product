@@ -15,7 +15,7 @@ const LAN = { remoteAddress: "192.168.1.50" };
 const CLAUDE = {
   name: "Claude Code", source: "claude-code", status: "running", version: "2.1.325", currentTask: "Working on 1 assignment.",
   assignments: [
-    { id: "ses-1", title: "wardroom build plans", status: "busy", startedAt: 1000, updatedAt: 2000, where: "/home/u/wardroom" },
+    { id: "ses-1", title: "adsumus build plans", status: "busy", startedAt: 1000, updatedAt: 2000, where: "/home/u/adsumus" },
     { id: "ses-2", title: "read artifact", status: "idle", startedAt: 900, updatedAt: 950, where: "/home/u" },
   ],
 };

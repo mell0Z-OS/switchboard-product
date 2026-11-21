@@ -20,7 +20,7 @@ const LAN = { remoteAddress: "192.168.1.50" };
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const OWNER = { username: "ethan", displayName: "Ethan", password: "correct horse battery", siteName: "Mellon Household", accent: "#0F6E6A" };
 
-function hub({ file = ":memory:", backendUrl = "https://wardroom.example.com", link = undefined } = {}) {
+function hub({ file = ":memory:", backendUrl = "https://adsumus.example.com", link = undefined } = {}) {
   const db = openDb(file);
   const time = { now: Date.now() };
   const clock = () => time.now;
@@ -45,7 +45,7 @@ test("the setup wizard needs the installer's one-time token, and closes once the
   const token = h.setup.newToken();
   const t = { ...JSON_TYPE, "x-setup-token": token };
   const state = await (await h.call("/api/setup", { headers: t })).json();
-  assert.deepEqual(state, { enrolled: false, backend: "https://wardroom.example.com", name: "", accent: "#2847c9" });
+  assert.deepEqual(state, { enrolled: false, backend: "https://adsumus.example.com", name: "", accent: "#2847c9" });
 
   // Bad input leaves no half-made owner behind.
   const bad = await h.post("/api/setup/finish", { ...OWNER, password: "short" }, t);
@@ -99,7 +99,7 @@ test("the wizard can enrol a hub whose install command had no code", async () =>
   const db = openDb(":memory:");
   const h = hub({ link: null });
   const link = new ProviderLink(h.db, { fetchImpl: fakeBackend });
-  const app = createApp({ registry: new Registry(h.db), auth: h.auth, site: h.site, link, backendUrl: "https://wardroom.example.com", version: "0.3.0" });
+  const app = createApp({ registry: new Registry(h.db), auth: h.auth, site: h.site, link, backendUrl: "https://adsumus.example.com", version: "0.3.0" });
   const t = { ...JSON_TYPE, "x-setup-token": h.setup.newToken() };
   const post = (body) => app.fetch(new Request("http://hub.lan:7420/api/setup/enrol", { method: "POST", headers: t, body: JSON.stringify(body) }), LAN);
   const wrong = await post({ code: "BAD" });
@@ -107,7 +107,7 @@ test("the wizard can enrol a hub whose install command had no code", async () =>
   assert.match((await wrong.json()).message, /wrong, already used, or expired/);
   const right = await (await post({ code: "GOOD" })).json();
   assert.deepEqual(right, { ok: true, tenant: "Acme Plumbing", accent: "#aa3300", name: "Acme Plumbing" });
-  assert.equal(calls[1][0], "https://wardroom.example.com/api/hub/enrol");
+  assert.equal(calls[1][0], "https://adsumus.example.com/api/hub/enrol");
   db.close();
 });
 
@@ -143,7 +143,7 @@ test("adding a floor: the owner gets a one-line command with a code good once, f
   assert.equal((await h.post("/api/floors/code", {}, await signIn("sam"))).status, 403);
   const made = await (await h.post("/api/floors/code", {}, await signIn("ethan"))).json();
   assert.match(made.code, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
-  assert.equal(made.command, `curl -fsSL https://wardroom.example.com/install.sh | sudo sh -s -- floor --hub http://hub.lan:7420 --code ${made.code}`);
+  assert.equal(made.command, `curl -fsSL https://adsumus.example.com/install.sh | sudo sh -s -- floor --hub http://hub.lan:7420 --code ${made.code}`);
 
   assert.equal((await h.post("/api/floor/join", { code: made.code, name: "Bad Name" })).status, 400);
   assert.equal((await h.post("/api/floor/join", { code: made.code, name: "subcontractors" })).status, 400);
@@ -172,7 +172,7 @@ test("a hub that is not enrolled and has no backend address cannot print a join 
 });
 
 test("the floor's join step writes its config and token from the code", async () => {
-  const home = await mkdtemp(join(tmpdir(), "wardroom-join-"));
+  const home = await mkdtemp(join(tmpdir(), "adsumus-join-"));
   const h = hub();
   try {
     const { code } = h.setup.issueJoinCode("ethan");
@@ -192,7 +192,7 @@ test("the floor's join step writes its config and token from the code", async ()
 });
 
 test("backup copies the live database, keeps the newest, and restore puts one back", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "wardroom-backup-"));
+  const dir = await mkdtemp(join(tmpdir(), "adsumus-backup-"));
   try {
     const live = join(dir, "hub.db");
     const db = openDb(live);

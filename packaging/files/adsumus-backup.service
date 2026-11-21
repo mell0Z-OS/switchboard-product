@@ -1,0 +1,13 @@
+[Unit]
+Description=Adsumus: back up the hub's data
+
+[Service]
+Type=oneshot
+User=adsumus
+Group=adsumus
+Environment=ADSUMUS_DATA=/var/lib/adsumus
+ExecStart=/opt/adsumus/node/bin/node --disable-warning=ExperimentalWarning /opt/adsumus/app/hub/bin/adsumus-hub.mjs backup
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/adsumus

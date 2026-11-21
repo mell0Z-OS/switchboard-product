@@ -7,7 +7,7 @@ import { discoverClaudeCode, discoverSystemd } from "../discover.mjs";
 import { loadConfig, snapshot } from "../floor.mjs";
 
 async function fakeHome(sessions) {
-  const home = await mkdtemp(join(tmpdir(), "wardroom-home-"));
+  const home = await mkdtemp(join(tmpdir(), "adsumus-home-"));
   if (sessions) {
     const dir = join(home, ".claude", "sessions");
     await mkdir(dir, { recursive: true });
@@ -25,7 +25,7 @@ const session = (pid, extra = {}) => ({
 
 test("live Claude Code sessions become assignments under one member of staff", async () => {
   const home = await fakeHome({
-    "101.json": session(101, { status: "busy", name: "wardroom build plans" }),
+    "101.json": session(101, { status: "busy", name: "adsumus build plans" }),
     "102.json": session(102),
     "103.json": session(103, { name: "a session whose process has gone" }),
     "104.json": "{ not json",
@@ -44,9 +44,9 @@ test("live Claude Code sessions become assignments under one member of staff", a
     assert.deepEqual(found.assignments.map((a) => [a.id, a.title, a.status]), [
       ["ses-106", "Untitled session", "idle"],
       ["ses-102", "job 102", "idle"],
-      ["ses-101", "wardroom build plans", "busy"],
+      ["ses-101", "adsumus build plans", "busy"],
     ]);
-    assert.deepEqual(found.assignments[2], { id: "ses-101", title: "wardroom build plans", status: "busy", startedAt: 1101, updatedAt: 4101, where: "/home/u/project-101" });
+    assert.deepEqual(found.assignments[2], { id: "ses-101", title: "adsumus build plans", status: "busy", startedAt: 1101, updatedAt: 4101, where: "/home/u/project-101" });
     // Nothing from the .key file is ever read.
     assert.ok(!JSON.stringify(found).includes("secret"));
   } finally {
@@ -91,7 +91,7 @@ test("systemd discovery keeps services a person installed and leaves the OS's al
     { user: true, id: "filekeeper-bot.service", state: "active", desc: "Filekeeper agent", path: "/home/u/.config/systemd/user/filekeeper-bot.service" },
     { user: true, id: "notes-sync.service", state: "failed", desc: "notes-sync.service", path: "/home/u/.config/systemd/user/notes-sync.service" },
     { user: true, id: "pipewire.service", state: "active", desc: "PipeWire", path: "/usr/lib/systemd/user/pipewire.service" },
-    { user: true, id: "wardroom-floor.service", state: "active", desc: "Wardroom floor service", path: "/home/u/.config/systemd/user/wardroom-floor.service" },
+    { user: true, id: "adsumus-floor.service", state: "active", desc: "Adsumus floor service", path: "/home/u/.config/systemd/user/adsumus-floor.service" },
     { user: true, id: "sweatshop-reporter.service", state: "active", desc: "Sweat Shop reporter", path: "/home/u/.config/systemd/user/sweatshop-reporter.service" },
     { user: true, id: "configured-bot.service", state: "active", desc: "In the config already", path: "/home/u/.config/systemd/user/configured-bot.service" },
     { user: false, id: "ollama.service", state: "active", desc: "Ollama Service", path: "/etc/systemd/system/ollama.service" },

@@ -39,7 +39,7 @@ async function world() {
   const bcall = (path, init) => fetch(url + path, init);
   const { tenant, install } = await (await bcall("/api/tenants", { method: "POST", headers: OP, body: JSON.stringify({ name: "Acme Plumbing", accent: "#0f6e6a", contactName: "Pat", contactEmail: "pat@example.com" }) })).json();
 
-  const dataDir = await mkdtemp(join(tmpdir(), "wardroom-diag-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "adsumus-diag-"));
   cleanup.push(() => rm(dataDir, { recursive: true, force: true }));
   const hubDb = openDb(":memory:");
   const registry = new Registry(hubDb);
@@ -55,7 +55,7 @@ async function world() {
     { name: "Claude Code", source: "claude-code", status: "running", assignments: [{ id: "s1", title: "Draft the Henderson contract", status: "busy" }] },
   ] });
   registry.enqueue({ action: "direct", agentId: "office-pc/payroll-clerk", message: "Transfer the bonus to account 0042", now: Date.now() });
-  await writeFile(join(dataDir, "hub.log"), `2026-11-20T00:00:00.000Z info {"app":"wardroom-hub","providerLink":"ok"}\n`);
+  await writeFile(join(dataDir, "hub.log"), `2026-11-20T00:00:00.000Z info {"app":"adsumus-hub","providerLink":"ok"}\n`);
 
   const hub = createHub({ registry, auth: hubAuth, site: new Site(hubDb), link, dataDir, version: "0.3.0" });
   const hcall = (path, init) => hub.fetch(new Request(`http://hub.lan:7420${path}`, init), { remoteAddress: "192.168.1.50" });
@@ -152,7 +152,7 @@ test("bundles are deleted after 30 days; the records of them stay", async () => 
 });
 
 test("the hub's log file keeps what the hub prints, and stays small", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "wardroom-log-"));
+  const dir = await mkdtemp(join(tmpdir(), "adsumus-log-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "hub.log");
   const saved = { log: console.log, error: console.error, warn: console.warn };
@@ -162,10 +162,10 @@ test("the hub's log file keeps what the hub prints, and stays small", async () =
   console.warn = quiet;
   try {
     startLogbook(file);
-    console.log(JSON.stringify({ app: "wardroom-hub", providerLink: "ok" }));
+    console.log(JSON.stringify({ app: "adsumus-hub", providerLink: "ok" }));
     console.error("multi\nline");
     const text = await readFile(file, "utf8");
-    assert.match(text, /^\d{4}-\d\d-\d\dT[\d:.]+Z info \{"app":"wardroom-hub","providerLink":"ok"\}\n/);
+    assert.match(text, /^\d{4}-\d\d-\d\dT[\d:.]+Z info \{"app":"adsumus-hub","providerLink":"ok"\}\n/);
     assert.match(text, /error multi\n    line\n$/);
     for (let i = 0; i < 6000; i++) console.log(`line ${i} ${"x".repeat(100)}`);
     assert.ok((await stat(file)).size <= 512 * 1024);

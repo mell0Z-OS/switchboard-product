@@ -54,11 +54,11 @@ test("config rejects a bad machine, a shell-string hook, and a weird unit", () =
     machine: "mellonbot",
     endpoint: "http://hub.example:7420/api/report",
     intervalSec: 1,
-    tokenFile: "~/.config/wardroom/token",
+    tokenFile: "~/.config/adsumus/token",
     agents: [{ name: "filekeeper-bot" }],
   }), "/home/mellon");
   assert.equal(cfg.intervalSec, 5);
-  assert.equal(cfg.tokenFile, "/home/mellon/.config/wardroom/token");
+  assert.equal(cfg.tokenFile, "/home/mellon/.config/adsumus/token");
   assert.equal(cfg.endpoint, "http://hub.example:7420/api/report");
 });
 
@@ -127,7 +127,7 @@ test("snapshot reads systemctl and does not throw when it is missing", async () 
 });
 
 test("a crashed inflight command is finished, then a new one is acked and run once", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "wardroom-"));
+  const dir = await mkdtemp(join(tmpdir(), "adsumus-"));
   const posts = [];
   let delivered = false;
   const server = createServer((req, res) => {

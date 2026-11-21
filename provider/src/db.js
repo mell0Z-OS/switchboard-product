@@ -17,7 +17,7 @@ const MIGRATION_NAME = /^\d{3}_[a-z0-9_]+\.sql$/;
 export async function openPg(connectionString) {
   const { default: pg } = await import("pg");
   const pool = new pg.Pool({ connectionString, max: 5 });
-  pool.on("error", (err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `postgres: ${err.message}` })));
+  pool.on("error", (err) => console.error(JSON.stringify({ app: "mell0z-adsumus", error: `postgres: ${err.message}` })));
   return {
     kind: "postgres",
     query: (text, params) => pool.query(text, params),

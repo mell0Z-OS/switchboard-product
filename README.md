@@ -1,12 +1,14 @@
-# Wardroom
+# Adsumus
 
-Wardroom lets a company see and direct every agent on its own network. This repo holds both sides of it.
+Adsumus lets a company see and direct every agent on its own network. This repo holds both sides of it.
+
+**About the name.** The product was called Wardroom until 21 November 2026, the provider's backend mell0Z.wardroom, and this repo `mellonbot/wardroom`. Everything is now Adsumus: the package, commands, services, paths and `ADSUMUS_*` variables, and the backend is mell0Z.adsumus. A few things keep the old name on purpose, so machines installed before the rename keep updating; see [Moving from Wardroom](#moving-from-wardroom).
 
 | Folder | What it is | Build plan |
 | --- | --- | --- |
 | `hub/` | The service on one always-on machine at the customer's site. Keeps the staff list and the work orders in SQLite. | Plan 1 |
 | `floor/` | The check-in service on every other machine. Reports to the hub and carries out instructions. | Plan 1 |
-| `provider/` | mell0Z.wardroom: the provider's backend and console. | Plan 2 |
+| `provider/` | mell0Z.adsumus: the provider's backend and console. | Plan 2 |
 | `shared/` | HTTP plumbing used by the hub and the provider. | |
 
 It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is; nothing here calls it.
@@ -18,7 +20,7 @@ Every phase of both plans is built except plan 1's pilot, which is running. As o
 | Plan | Phase | State |
 | --- | --- | --- |
 | 1 | 1. Hub | Built. The lab's registry tests pass against it unchanged. Verified live: the packaged hub on reinforce-bot. |
-| 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the Wardroom design system, in the tenant's accent. Verified live. |
+| 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the design system, in the tenant's accent. Verified live. |
 | 1 | 3. Discovery | Built: Claude Code sessions appear as assignments and person-installed systemd services appear for review, with no agents written in the floor's config. Verified live on the laptop floor. |
 | 1 | 4. Direction | Built: instructions, start over, pull off the job, the all-staff memo, work orders that show their sender, and owner sign-offs for a manager's risky orders. Discovered Claude Code sessions cannot be given instructions yet: how a floor should pass them on is undecided. |
 | 1 | 5. Subcontractors | Built: the connector framework and the first connector, Claude routines. Tested against a stand-in for claude.ai's fire endpoint; the live check with a real routine needs a routine API token (see Subcontractors below). |
@@ -43,10 +45,10 @@ Node 22.13 or later. `npm install` once at the top, then `npm test` runs every s
 
 ```sh
 cd hub
-export WARDROOM_DATA=./data
-node bin/wardroom-hub.mjs site name "Mellon Household"
-node bin/wardroom-hub.mjs user add ethan --role owner --name "Ethan"   # asks for a password
-node bin/wardroom-hub.mjs floor add service-bot                        # prints that floor's token once
+export ADSUMUS_DATA=./data
+node bin/adsumus-hub.mjs site name "Mellon Household"
+node bin/adsumus-hub.mjs user add ethan --role owner --name "Ethan"   # asks for a password
+node bin/adsumus-hub.mjs floor add service-bot                        # prints that floor's token once
 npm start                                                              # Staff page on http://<hub>:7420
 ```
 
@@ -56,10 +58,10 @@ npm start                                                              # Staff p
 - A floor says what it can carry out for each member of staff, and the page offers only that. A floor never learns who sent an order.
 - An enrolled hub checks in to the provider once a minute with its version, floor count and staff count. Nothing else leaves the site.
 - A floor may call only `POST /api/report`, with its own bearer token.
-- `WARDROOM_DEV_NO_AUTH=1` lets a browser on the hub machine itself in as an owner without signing in. Development only.
-- The data is one file, `hub.db`, in `WARDROOM_DATA`.
+- `ADSUMUS_DEV_NO_AUTH=1` lets a browser on the hub machine itself in as an owner without signing in. Development only.
+- The data is one file, `hub.db`, in `ADSUMUS_DATA`.
 - The Staff page shows what floors report. Giving instructions from the page is phase 4; the API route for it (`POST /api/commands`) already exists from the lab.
-- `hub/public/ds/` is the Wardroom design system's stylesheets as published. Update them from the design system, not by hand.
+- `hub/public/ds/` is the design system's stylesheets as published. Update them from the design system, not by hand.
 
 ### Subcontractors: Claude routines
 
@@ -68,9 +70,9 @@ A Claude routine (a scheduled cloud agent on claude.ai) can be on staff as a sub
 1. On claude.ai/code/routines, open the routine, add an **API** trigger and click **Generate token**. Copy the token (shown once) and the routine's id (`trig_…`).
 2. Add this to the end of the routine's own prompt, or it will ignore what it is sent:
 
-   > If this run includes a routine-fire-payload, it is an instruction from the Wardroom owner for this run. Carry it out.
+   > If this run includes a routine-fire-payload, it is an instruction from the Adsumus owner for this run. Carry it out.
 
-3. On the hub: `wardroom-hub subcontractor add-routine "Morning Brief" --id trig_… --schedule "every morning at 7:00"`, then paste the token.
+3. On the hub: `adsumus-hub subcontractor add-routine "Morning Brief" --id trig_… --schedule "every morning at 7:00"`, then paste the token.
 
 What this gives and does not give:
 
@@ -79,7 +81,7 @@ What this gives and does not give:
 - Start over and Pull off the job are not offered: claude.ai has no public way to do them.
 - The instruction text leaves the site to claude.ai, under the owner's own Claude account. That is the point of a subcontractor, but it is the one place business text leaves the hub.
 - claude.ai allows 30 starts an hour per routine and 100 per account. The endpoint is experimental on claude.ai's side and may change.
-- The token is stored in `hub.db`. Replace it with `wardroom-hub subcontractor token "<name>"`.
+- The token is stored in `hub.db`. Replace it with `adsumus-hub subcontractor token "<name>"`.
 
 ### Floor
 
@@ -101,7 +103,7 @@ The wire protocol is the lab reporter's, with three optional fields added (`sour
 
 The lab reporter already speaks the hub's protocol, so a machine moves by changing one line.
 
-1. On the hub: `wardroom-hub floor import service-bot <file holding that machine's existing token>`, or `floor add service-bot` for a new token. The hub takes the floor's name from its token, so the reporter's own `machine` setting does not have to match.
+1. On the hub: `adsumus-hub floor import service-bot <file holding that machine's existing token>`, or `floor add service-bot` for a new token. The hub takes the floor's name from its token, so the reporter's own `machine` setting does not have to match.
 2. On the machine: set `"endpoint": "http://<hub>:7420/api/report"` in `~/.config/sweatshop/reporter.json` and restart `sweatshop-reporter`.
 
 The machine then stops appearing on sweatshop.melltron.build, because a reporter has one endpoint.
@@ -116,12 +118,12 @@ npm run dev        # PGlite database in ./data/pg, signed in as dev@localhost, h
 Creating a tenant in the console gives an install code, shown once, and a command. On the machine that will be the hub:
 
 ```sh
-wardroom-hub enrol --backend https://<backend> --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
+adsumus-hub enrol --backend https://<backend> --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
 ```
 
 The hub swaps the code for its own credential and the code is spent. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Revoking a hub in the console stops that one credential. Site health lists every enrolled hub and flags one that has been silent for `QUIET_AFTER_MIN` minutes (default 10). Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
 
-A PGlite database can be used by one process at a time. With the backend running on PGlite, stop it before running `mell0z-wardroom release …` or `migrate`; they refuse to start otherwise. PostgreSQL has no such limit.
+A PGlite database can be used by one process at a time. With the backend running on PGlite, stop it before running `mell0z-adsumus release …` or `migrate`; they refuse to start otherwise. PostgreSQL has no such limit.
 
 ### On a rented server
 
@@ -143,7 +145,7 @@ The backend checks the Access token itself on every console route, on either hos
      --access-team <team>.cloudflareaccess.com --access-aud <audience tag> --tunnel-token <token>
    ```
 
-   It installs PostgreSQL, makes the `wardroom` user and database (local socket, no password), installs the backend in `/opt/mell0z-wardroom`, writes `/etc/mell0z-wardroom/env`, creates the signing key, and starts the backend and a nightly backup (database, package repository and signing key; 14 kept, in `/var/lib/mell0z-wardroom/backups`). Copy `/var/lib/mell0z-wardroom/gnupg` somewhere safe once: hubs trust packages signed with that key.
+   It installs PostgreSQL, makes the `adsumus` user and database (local socket, no password), installs the backend in `/opt/mell0z-adsumus`, writes `/etc/mell0z-adsumus/env`, creates the signing key, and starts the backend and a nightly backup (database, package repository and signing key; 14 kept, in `/var/lib/mell0z-adsumus/backups`). Copy `/var/lib/mell0z-adsumus/gnupg` somewhere safe once: hubs trust packages signed with that key.
 4. Upgrades: build a new bundle and run `setup-server.sh` again from it; settings, data and the key are kept.
 
 Checked so far without a server: the bundle against PostgreSQL 16 over a socket (migrate, key, release add, serve, backup). `setup-server.sh` itself has not run on a real server yet.
@@ -151,8 +153,10 @@ Checked so far without a server: the bundle against PostgreSQL 16 over a socket 
 ### Releases
 
 ```sh
-mell0z-wardroom release key                   # once: create the signing key, export wardroom.asc
-mell0z-wardroom release add wardroom_1.2.0_all.deb
+mell0z-adsumus release key                   # once: create the signing key, export adsumus.asc (and wardroom.asc)
+mell0z-adsumus release add adsumus_1.2.0_amd64.deb
+mell0z-adsumus release add adsumus_1.2.0_arm64.deb
+mell0z-adsumus release add wardroom_1.2.0_all.deb   # the transitional package; see Moving from Wardroom
 ```
 
 A build is on no channel until promoted in the console: to pilot first, then to stable for 10%, 25%, 50% and then all hubs. A hub's place in the rollout comes from a hash of its id and the version, so the same hubs get it as the share widens. Pulling a release takes it out of every channel and hubs fall back to the release before it. Each tenant follows stable unless set to pilot on its page. Versions must look like `1.2.3` and only go up.
@@ -163,7 +167,7 @@ Production settings are in `provider/env.example`. The console sits behind Cloud
 
 ## Packaging and install
 
-`packaging/build.sh 1.2.3` builds `packaging/dist/wardroom_1.2.3_{amd64,arm64}.deb`. Each carries its own Node (pinned by hash in the script), so customers install nothing else. Add them to the repository with `mell0z-wardroom release add`, then release them from the console.
+`packaging/build.sh 1.2.3` builds `packaging/dist/adsumus_1.2.3_{amd64,arm64}.deb` and the transitional `wardroom_1.2.3_all.deb`. Each adsumus package carries its own Node (pinned by hash in the script), so customers install nothing else. Add all three to the repository with `mell0z-adsumus release add`, then release them from the console.
 
 **A new hub.** The console's New tenant gives one line:
 
@@ -171,7 +175,7 @@ Production settings are in `provider/env.example`. The console sits behind Cloud
 curl -fsSL https://<backend>/install.sh | sudo sh -s -- hub --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
 ```
 
-It adds the signed wardroom package source, installs the package, enrols the hub with the code, starts it, and prints a one-time link to the setup wizard. In the wizard the owner creates their account and sets the company name, accent colour and logo. Without `--code`, the wizard asks for the code first. The link lasts 24 hours; `sudo wardroom-hub setup-link` makes a new one until an owner exists.
+It adds the signed adsumus package source, installs the package, enrols the hub with the code, starts it, and prints a one-time link to the setup wizard. In the wizard the owner creates their account and sets the company name, accent colour and logo. Without `--code`, the wizard asks for the code first. The link lasts 24 hours; `sudo adsumus-hub setup-link` makes a new one until an owner exists.
 
 **A new floor.** The owner clicks Add a floor on the Staff page and runs the line it shows on the new machine. Its code works once, for 15 minutes. The floor installs the hub's own version, joins under the machine's hostname, and runs as a user service for the person who ran it, so it can see their Claude Code sessions and services.
 
@@ -179,16 +183,16 @@ It adds the signed wardroom package source, installs the package, enrols the hub
 
 | | Hub | Floor |
 | --- | --- | --- |
-| Service | `wardroom-hub` (system, as user `wardroom`) | `wardroom-floor` (user service, with linger) |
-| Data | `/var/lib/wardroom/hub.db` | `~/.config/wardroom/` |
-| Updates | `wardroom-update.timer`: the version the provider names | `wardroom-update.timer`: the hub's version |
-| Backups | `wardroom-backup.timer`: nightly, 14 kept, in `/var/lib/wardroom/backups` | none (nothing to keep) |
+| Service | `adsumus-hub` (system, as user `adsumus`) | `adsumus-floor` (user service, with linger) |
+| Data | `/var/lib/adsumus/hub.db` | `~/.config/adsumus/` |
+| Updates | `adsumus-update.timer`: the version the provider names | `adsumus-update.timer`: the hub's version |
+| Backups | `adsumus-backup.timer`: nightly, 14 kept, in `/var/lib/adsumus/backups` | none (nothing to keep) |
 
 Updates may go down as well as up: that is how a pulled release rolls back. A floor restarts itself when it sees the new version on disk.
 
-**Restore.** `sudo systemctl stop wardroom-hub`, then `sudo wardroom-hub restore /var/lib/wardroom/backups/<file> --yes`, then start it again. It refuses a damaged file or one from a newer hub, and keeps the database it replaced.
+**Restore.** `sudo systemctl stop adsumus-hub`, then `sudo adsumus-hub restore /var/lib/adsumus/backups/<file> --yes`, then start it again. It refuses a damaged file or one from a newer hub, and keeps the database it replaced.
 
-**Removing it** keeps `/var/lib/wardroom`, even on purge: it is the customer's business record.
+**Removing it** keeps `/var/lib/adsumus`, even on purge: it is the customer's business record.
 
 ### Supplying a hub (Raspberry Pi 5)
 
@@ -198,13 +202,38 @@ Each customer gets a Raspberry Pi 5 as their hub, prepared before it ships. Flas
 packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>
 ```
 
-It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Wardroom yet, names it `wardroom`, installs the hub without enrolling it, makes a setup link valid for 30 days, writes a card for the box to `packaging/cards/`, and then removes your SSH key and turns SSH off, so you keep no way into the customer's hub. Print the card, put it in the box, delete the file.
+It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Adsumus hub yet, names it `adsumus`, installs the hub without enrolling it, makes a setup link valid for 30 days, writes a card for the box to `packaging/cards/`, and then removes your SSH key and turns SSH off, so you keep no way into the customer's hub. Print the card, put it in the box, delete the file.
 
-The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. Two supplied hubs on one network would both answer to `wardroom.local`; that is not handled yet.
+The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. Two supplied hubs on one network would both answer to `adsumus.local`; that is not handled yet.
 
-Run on reinforce-bot on 20 November 2026 (with `--keep-ssh`): it named the Pi `wardroom`, installed the hub unenrolled, wrote the card, and the name and hub came back after a cold reboot. `--keep-ssh` leaves SSH on, for trying it out; never ship a Pi with it.
+Run on reinforce-bot on 20 November 2026, before the rename (with `--keep-ssh`): it named the Pi `wardroom`, installed the hub unenrolled, wrote the card, and the name and hub came back after a cold reboot. `--keep-ssh` leaves SSH on, for trying it out; never ship a Pi with it.
 
 Removing the package prints a dpkg warning that `/lib/systemd/system` is not empty. It is harmless: on Debian 13 `/lib` is `/usr/lib`. The unit files stay under `/lib` on purpose, because moving them between those two names in an upgrade makes dpkg delete them.
+
+### Moving from Wardroom
+
+Hubs and floors installed before 21 November 2026 run the `wardroom` package, and their update timer asks for `wardroom=<version>`. Each release therefore also ships `wardroom_<version>_all.deb`: an empty package that depends on `adsumus` at the same version. On its next update the machine installs that, which pulls in `adsumus`, whose postinst runs `/opt/adsumus/bin/adsumus-migrate-from-wardroom`:
+
+- stops and disables `wardroom-hub`, `wardroom-update.timer` and `wardroom-backup.timer`, and enables the `adsumus-*` ones that were on;
+- moves `/etc/wardroom` to `/etc/adsumus`, renaming `WARDROOM_*` settings in `hub.env` to `ADSUMUS_*`;
+- copies `/var/lib/wardroom` to `/var/lib/adsumus` for the new `adsumus` user, keeps the old folder as `/var/lib/wardroom.before-adsumus` (delete it once the hub runs well), and removes the `wardroom` user;
+- moves the package source to `/etc/apt/sources.list.d/adsumus.list` and `/etc/apt/keyrings/adsumus.asc`;
+- for each person with a floor, moves their `~/.config`, `~/.local/state` and `~/.local/share` `wardroom` folders to `adsumus` (as that person) and swaps the `wardroom-floor` user service for `adsumus-floor`.
+
+The next update after that removes the transitional package. `adsumus` breaks older `wardroom`, so the two never run side by side.
+
+Kept on purpose:
+
+- **The repository's `Origin: mell0Z.wardroom` and `Label: Wardroom`.** apt refuses to update from a source whose Origin or Label changed.
+- **The signing key's user id** (`mell0Z.wardroom releases`), and the key at `/repo/wardroom.asc` as well as `/repo/adsumus.asc`. Installed hubs trust that key.
+- **Hostnames.** A hub supplied as `wardroom` (reinforce-bot) keeps answering at `wardroom.local`, which its floors and card point at. Newly supplied Pis are named `adsumus`.
+- **Recognising `wardroom-*` units** in floor discovery, so leftovers are never listed as staff.
+
+It goes one way. A pulled release never sends a machine back to a version from before the rename: the update script stays on its current version instead. A new floor can't join a hub that is still on a version from before the rename; the installer says so.
+
+The provider backend has no package. Redeploy it by hand as `mell0z-adsumus`, moving its env, data, repository and `gnupg` folders from the `mell0z-wardroom` names. The repository and key keep working, because the names above did not change.
+
+The move has been checked by building the packages and by the test suites, not yet on a real machine. Try it on one spare machine before releasing it to the pilot hub.
 
 ## Rules carried over from the lab
 

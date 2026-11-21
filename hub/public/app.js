@@ -316,7 +316,7 @@ function draw() {
     }
   });
   if (view.noFloors) {
-    floors.replaceChildren(empty("No floors yet", "A floor is a machine that checks in to this hub. Enrol one on the hub with: wardroom-hub floor add <name>, then start the floor service on that machine with the token it prints."));
+    floors.replaceChildren(empty("No floors yet", "A floor is a machine that checks in to this hub. Enrol one on the hub with: adsumus-hub floor add <name>, then start the floor service on that machine with the token it prints."));
   } else if (view.noMatches) {
     floors.replaceChildren(empty("Nobody matches", "No one on staff fits that filter and search. Clear the search or choose All."));
   } else {

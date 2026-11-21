@@ -1,10 +1,10 @@
 [Unit]
-Description=Wardroom floor service
+Description=Adsumus floor service
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/opt/wardroom/node/bin/node /opt/wardroom/app/floor/floor.mjs --config %h/.config/wardroom/floor.json
+ExecStart=/opt/adsumus/node/bin/node /opt/adsumus/app/floor/floor.mjs --config %h/.config/adsumus/floor.json
 # The floor exits by itself after an update so it comes back on the new version.
 Restart=always
 RestartSec=5

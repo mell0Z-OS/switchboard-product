@@ -38,7 +38,7 @@ async function start(file, opts = {}) {
 }
 
 test("state survives a hub restart", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "wardroom-hub-"));
+  const dir = await mkdtemp(join(tmpdir(), "adsumus-hub-"));
   const file = join(dir, "hub.db");
   try {
     let hub = await start(file);
@@ -102,7 +102,7 @@ test("devNoAuth admits loopback sockets only when it is on", async () => {
 });
 
 test("the floor service checks in, runs a command, and reports the result", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "wardroom-floor-"));
+  const dir = await mkdtemp(join(tmpdir(), "adsumus-floor-"));
   const hub = await start(":memory:");
   try {
     const token = hub.auth.addFloor("mellonbot");

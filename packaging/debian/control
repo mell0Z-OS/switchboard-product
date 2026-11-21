@@ -1,12 +1,14 @@
-Package: wardroom
+Package: adsumus
 Version: @VERSION@
 Architecture: @ARCH@
-Maintainer: mell0Z.wardroom <releases@wardroom.invalid>
+Maintainer: mell0Z.adsumus <releases@adsumus.invalid>
 Installed-Size: @SIZE@
 Depends: ca-certificates, curl, systemd, passwd
+Breaks: wardroom (<< @VERSION@)
+Replaces: wardroom (<< @VERSION@)
 Section: admin
 Priority: optional
-Description: Wardroom: see and direct every agent on your network
+Description: Adsumus: see and direct every agent on your network
  One package with two roles. On the hub machine it keeps the staff list and
  serves the Staff page on the local network. On every other machine it runs
  the floor service, which checks in to the hub. The role is chosen when it is

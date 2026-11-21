@@ -1,5 +1,5 @@
 [Unit]
-Description=Wardroom: check for the version this machine should run
+Description=Adsumus: check for the version this machine should run
 
 [Timer]
 OnBootSec=5min

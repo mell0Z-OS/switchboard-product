@@ -1,10 +1,10 @@
-# Hardware for Wardroom
+# Hardware for Adsumus
 
-Wardroom needs one hub per site and runs a small floor service on each machine whose agents you want on the Staff page.
+Adsumus needs one hub per site and runs a small floor service on each machine whose agents you want on the Staff page.
 
 ## The hub: we supply it
 
-Your hub arrives ready: a Raspberry Pi 5 with Wardroom installed, named `wardroom` on your network. You plug it in, open the link on the card in the box, and enter the install code from your welcome email.
+Your hub arrives ready: a Raspberry Pi 5 with Adsumus installed, named `adsumus` on your network. You plug it in, open the link on the card in the box, and enter the install code from your welcome email.
 
 | Part | What we use |
 | --- | --- |

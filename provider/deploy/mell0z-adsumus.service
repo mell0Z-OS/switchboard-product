@@ -1,21 +1,21 @@
 [Unit]
-Description=mell0Z.wardroom backend and console
+Description=mell0Z.adsumus backend and console
 After=network-online.target postgresql.service
 Wants=network-online.target postgresql.service
 
 [Service]
 Type=simple
-User=wardroom
-Group=wardroom
-EnvironmentFile=/etc/mell0z-wardroom/env
-ExecStart=/opt/mell0z-wardroom/node/bin/node /opt/mell0z-wardroom/app/provider/bin/mell0z-wardroom.mjs serve
+User=adsumus
+Group=adsumus
+EnvironmentFile=/etc/mell0z-adsumus/env
+ExecStart=/opt/mell0z-adsumus/node/bin/node /opt/mell0z-adsumus/app/provider/bin/mell0z-adsumus.mjs serve
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/mell0z-wardroom
+ReadWritePaths=/var/lib/mell0z-adsumus
 
 [Install]
 WantedBy=multi-user.target

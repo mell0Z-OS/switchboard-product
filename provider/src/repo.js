@@ -2,8 +2,11 @@
 // channel (pilot, stable). Built with the standard Debian tools, so a hub
 // installs from it with apt like any other source.
 //
-//   <repo>/wardroom.asc                         public signing key
-//   <repo>/pool/main/w/wardroom/<file>.deb      every release ever added
+//   <repo>/adsumus.asc                         public signing key
+//   <repo>/wardroom.asc                        the same key, where hubs installed before the rename fetch it
+//   <repo>/pool/main/a/adsumus/<file>.deb      every adsumus release
+//   <repo>/pool/main/w/wardroom/<file>.deb     every wardroom release: the old package, and since the
+//                                              rename the transitional one that moves a machine to adsumus
 //   <repo>/dists/<channel>/InRelease            signed index
 //   <repo>/dists/<channel>/main/binary-<arch>/Packages(.gz)
 //
@@ -18,7 +21,13 @@ import { join } from "node:path";
 
 export const ARCHES = ["amd64", "arm64"];
 export const CHANNELS = ["pilot", "stable"];
+// The product was called Wardroom until 21 November 2026. The signing key was
+// made under that name and installed hubs trust it, so it keeps the name; the
+// key is found by this user id.
 const KEY_UID = "mell0Z.wardroom releases <releases@wardroom.invalid>";
+// Packages the repository takes: the product, and the transitional package
+// that moves a machine installed before the rename onto it.
+export const PACKAGES = ["adsumus", "wardroom"];
 
 function run(cmd, args, { input, env } = {}) {
   return new Promise((resolve, reject) => {
@@ -58,7 +67,9 @@ export async function ensureKey(home, repoDir) {
     fpr = await keyFingerprint(home);
   }
   await mkdir(repoDir, { recursive: true });
-  await writeFile(join(repoDir, "wardroom.asc"), await gpg(home, ["--armor", "--export", fpr]));
+  const key = await gpg(home, ["--armor", "--export", fpr]);
+  await writeFile(join(repoDir, "adsumus.asc"), key);
+  await writeFile(join(repoDir, "wardroom.asc"), key);
   return fpr;
 }
 
@@ -70,11 +81,12 @@ export async function inspectDeb(file) {
     const m = /^([A-Za-z0-9-]+):\s?(.*)$/.exec(line);
     if (m) fields[m[1]] = m[2];
   }
-  if (fields.Package !== "wardroom") throw new Error(`not a wardroom package (Package: ${fields.Package || "missing"})`);
+  if (!PACKAGES.includes(fields.Package)) throw new Error(`not an adsumus package (Package: ${fields.Package || "missing"})`);
   if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(fields.Version || "")) throw new Error(`version must look like 1.2.3 (got ${fields.Version || "none"})`);
   if (![...ARCHES, "all"].includes(fields.Architecture)) throw new Error(`architecture must be amd64, arm64 or all (got ${fields.Architecture || "none"})`);
   const data = await readFile(file);
   return {
+    package: fields.Package,
     version: fields.Version,
     architecture: fields.Architecture,
     control: text,
@@ -83,11 +95,11 @@ export async function inspectDeb(file) {
   };
 }
 
-export const poolPath = (version, arch) => `pool/main/w/wardroom/wardroom_${version}_${arch}.deb`;
+export const poolPath = (version, arch, pkg = "adsumus") => `pool/main/${pkg[0]}/${pkg}/${pkg}_${version}_${arch}.deb`;
 
-export async function addToPool(repoDir, file, { version, architecture }) {
-  const rel = poolPath(version, architecture);
-  await mkdir(join(repoDir, "pool/main/w/wardroom"), { recursive: true });
+export async function addToPool(repoDir, file, { package: pkg = "adsumus", version, architecture }) {
+  const rel = poolPath(version, architecture, pkg);
+  await mkdir(join(repoDir, `pool/main/${pkg[0]}/${pkg}`), { recursive: true });
   await copyFile(file, join(repoDir, rel));
   return rel;
 }
@@ -102,7 +114,7 @@ function paragraph(r) {
 // The new tree is built beside the old one and swapped in.
 export async function publish({ repoDir, gnupgHome, suites, now = new Date() }) {
   const fpr = await keyFingerprint(gnupgHome);
-  if (!fpr) throw new Error("no signing key yet: run `mell0z-wardroom release key` first");
+  if (!fpr) throw new Error("no signing key yet: run `mell0z-adsumus release key` first");
   const build = join(repoDir, `.dists-${process.pid}-${Date.now()}`);
   for (const channel of CHANNELS) {
     const rows = suites[channel] || [];
@@ -116,6 +128,8 @@ export async function publish({ repoDir, gnupgHome, suites, now = new Date() }) 
       await writeFile(join(dir, "Packages.gz"), gz);
       index.push([`main/binary-${arch}/Packages`, body], [`main/binary-${arch}/Packages.gz`, gz]);
     }
+    // Origin and Label keep the old name: apt refuses to update from a source
+    // whose Origin or Label changed, which would strand every installed hub.
     const release = [
       "Origin: mell0Z.wardroom",
       "Label: Wardroom",

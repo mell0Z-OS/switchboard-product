@@ -31,7 +31,7 @@ const OP = { "x-test-operator": "1", ...JSON_TYPE };
 
 function backend(opts = {}) {
   const time = { now: Date.now() };
-  const tenants = createTenants({ db, publicUrl: "https://wardroom.example.com", ...opts });
+  const tenants = createTenants({ db, publicUrl: "https://adsumus.example.com", ...opts });
   const app = createApp({ db, auth, tenants, version: "test", clock: () => time.now });
   const call = (path, init, info = LAN) => app.fetch(new Request(`https://console.example${path}`, init), info);
   const post = (path, body, headers = OP, info = LAN) => call(path, { method: "POST", headers, body: JSON.stringify(body) }, info);
@@ -49,10 +49,10 @@ test("the installer is served publicly and names this backend as its source", as
   assert.match(script, /^#!\/bin\/sh\n/);
   assert.ok(!script.includes("@BACKEND@"));
   assert.match(script, /BACKEND="https:\/\/console\.example"/);
-  const named = createApp({ db, auth, version: "test", publicUrl: "https://wardroom.example.com" });
+  const named = createApp({ db, auth, version: "test", publicUrl: "https://adsumus.example.com" });
   const again = await (await named.fetch(new Request("http://127.0.0.1:7430/install.sh"), LAN)).text();
-  assert.match(again, /BACKEND="https:\/\/wardroom\.example\.com"/);
-  assert.match(again, /curl -fsSL https:\/\/wardroom\.example\.com\/install\.sh \| sudo sh -s -- hub --code/);
+  assert.match(again, /BACKEND="https:\/\/adsumus\.example\.com"/);
+  assert.match(again, /curl -fsSL https:\/\/adsumus\.example\.com\/install\.sh \| sudo sh -s -- hub --code/);
 });
 
 test("install codes are typeable and forgiving about how they are typed", () => {
@@ -98,7 +98,7 @@ test("creating a tenant gives a one-time code and an install command, and record
   const { tenant, install } = await res.json();
   assert.match(tenant.id, /^ten_[0-9a-f]{16}$/);
   assert.deepEqual([tenant.name, tenant.accent, tenant.contactEmail, tenant.support, tenant.createdBy], ["Acme Plumbing", "#0f6e6a", "pat@acme.example", "off", OPERATOR]);
-  assert.equal(install.command, `curl -fsSL https://wardroom.example.com/install.sh | sudo sh -s -- hub --code ${install.code}`);
+  assert.equal(install.command, `curl -fsSL https://adsumus.example.com/install.sh | sudo sh -s -- hub --code ${install.code}`);
   const days = (Date.parse(install.expiresAt) - Date.now()) / 86_400_000;
   assert.ok(days > 6.9 && days < 7.1, `expires in ${days} days`);
   assert.deepEqual(await actions(2), ["install_code.issue", "tenant.create"]);

@@ -1,43 +1,43 @@
 #!/usr/bin/env node
-// Wardroom hub command line.
+// Adsumus hub command line.
 //
-//   wardroom-hub serve                         run the hub
+//   adsumus-hub serve                         run the hub
 //
-//   wardroom-hub user add <username> --role owner|manager [--name "Full Name"]
-//   wardroom-hub user passwd <username>        set a new password; signs that person out everywhere
-//   wardroom-hub user disable|enable <username>
-//   wardroom-hub user list
+//   adsumus-hub user add <username> --role owner|manager [--name "Full Name"]
+//   adsumus-hub user passwd <username>        set a new password; signs that person out everywhere
+//   adsumus-hub user disable|enable <username>
+//   adsumus-hub user list
 //
-//   wardroom-hub floor add <id>                enrol a floor (or rotate its token); prints the token once
-//   wardroom-hub floor import <id> <file>      enrol a floor with the token already in <file>
-//   wardroom-hub floor revoke <id>             stop accepting that floor's token
-//   wardroom-hub floor list                    floors and when each last checked in
-//   wardroom-hub floor code [--hub <url>]      the one-line install for a new floor, with a 15-minute code
+//   adsumus-hub floor add <id>                enrol a floor (or rotate its token); prints the token once
+//   adsumus-hub floor import <id> <file>      enrol a floor with the token already in <file>
+//   adsumus-hub floor revoke <id>             stop accepting that floor's token
+//   adsumus-hub floor list                    floors and when each last checked in
+//   adsumus-hub floor code [--hub <url>]      the one-line install for a new floor, with a 15-minute code
 //
-//   wardroom-hub profile <agent id> staff|equipment|ignored|review [--name ..] [--title ..] [--department ..] [--note ..]
+//   adsumus-hub profile <agent id> staff|equipment|ignored|review [--name ..] [--title ..] [--department ..] [--note ..]
 //                                              what the owner decides on the Staff page, from here
 //
-//   wardroom-hub subcontractor add-routine "<name>" --id trig_… [--schedule "weekdays 7:00"]
+//   adsumus-hub subcontractor add-routine "<name>" --id trig_… [--schedule "weekdays 7:00"]
 //                                              add a Claude routine; its API token is read like a password
-//   wardroom-hub subcontractor token "<name>"   replace a routine's API token
-//   wardroom-hub subcontractor remove|list
+//   adsumus-hub subcontractor token "<name>"   replace a routine's API token
+//   adsumus-hub subcontractor remove|list
 //
-//   wardroom-hub site name "Company Name"      the name shown on the Staff page
-//   wardroom-hub setup-link [--host <address>] [--days 1-60]
+//   adsumus-hub site name "Company Name"      the name shown on the Staff page
+//   adsumus-hub setup-link [--host <address>] [--days 1-60]
 //                                              a one-time link to the setup wizard (until an owner exists)
-//   wardroom-hub backup [--dir <folder>] [--keep 14]
-//   wardroom-hub restore <backup file> [--yes]  put a backup back (stop the hub first)
-//   wardroom-hub update-target                  the version the provider wants this hub on
-//   wardroom-hub enrol --backend <url> --code <install code>
+//   adsumus-hub backup [--dir <folder>] [--keep 14]
+//   adsumus-hub restore <backup file> [--yes]  put a backup back (stop the hub first)
+//   adsumus-hub update-target                  the version the provider wants this hub on
+//   adsumus-hub enrol --backend <url> --code <install code>
 //                                              join the provider with a one-time code
 //
 // Passwords are typed at a prompt, or read from standard input when it is piped.
 //
 // Settings come from the environment:
-//   WARDROOM_DATA         folder holding hub.db              (default ./data)
-//   WARDROOM_HOST         address to listen on               (default 0.0.0.0)
-//   WARDROOM_PORT         port                               (default 7420)
-//   WARDROOM_DEV_NO_AUTH  1 = no sign-in for loopback browsers (development only)
+//   ADSUMUS_DATA         folder holding hub.db              (default ./data)
+//   ADSUMUS_HOST         address to listen on               (default 0.0.0.0)
+//   ADSUMUS_PORT         port                               (default 7420)
+//   ADSUMUS_DEV_NO_AUTH  1 = no sign-in for loopback browsers (development only)
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -59,7 +59,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
 
 function open() {
-  const dir = resolve(process.env.WARDROOM_DATA || "./data");
+  const dir = resolve(process.env.ADSUMUS_DATA || "./data");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return openDb(join(dir, "hub.db"));
 }
@@ -124,13 +124,13 @@ async function main(argv) {
 
   if (cmd === "serve") {
     const db = open();
-    const devNoAuth = process.env.WARDROOM_DEV_NO_AUTH === "1";
+    const devNoAuth = process.env.ADSUMUS_DEV_NO_AUTH === "1";
     const auth = new Auth(db, { devNoAuth });
     const registry = new Registry(db);
-    const dataDir = resolve(process.env.WARDROOM_DATA || "./data");
+    const dataDir = resolve(process.env.ADSUMUS_DATA || "./data");
     startLogbook(join(dataDir, "hub.log"));
-    const backendUrl = process.env.WARDROOM_BACKEND || null;
-    const link = new ProviderLink(db, { allowHttp: process.env.WARDROOM_INSECURE_BACKEND === "1" });
+    const backendUrl = process.env.ADSUMUS_BACKEND || null;
+    const link = new ProviderLink(db, { allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1" });
     const app = createApp({
       registry,
       auth,
@@ -141,12 +141,12 @@ async function main(argv) {
       version: pkg.version,
       publicDir: join(here, "../public"),
     });
-    const host = process.env.WARDROOM_HOST || "0.0.0.0";
-    const port = Number(process.env.WARDROOM_PORT || 7420);
+    const host = process.env.ADSUMUS_HOST || "0.0.0.0";
+    const port = Number(process.env.ADSUMUS_PORT || 7420);
     const server = await serve(app, { host, port });
-    console.log(JSON.stringify({ app: "wardroom-hub", version: pkg.version, listening: `${host}:${port}`, devNoAuth }));
+    console.log(JSON.stringify({ app: "adsumus-hub", version: pkg.version, listening: `${host}:${port}`, devNoAuth }));
     if (!devNoAuth && !auth.users().length) {
-      console.log("Not set up yet. Get a link to the setup wizard: sudo wardroom-hub setup-link");
+      console.log("Not set up yet. Get a link to the setup wizard: sudo adsumus-hub setup-link");
     }
     // The provider link: one outbound check-in a minute, counts only.
     const profiles = new Profiles(db);
@@ -156,17 +156,17 @@ async function main(argv) {
       const staff = registry.agents().agents.filter((a) => profiles.kindOf(a) === "staff").length;
       const floors = auth.floors().filter((f) => !f.revokedAt).length;
       const state = await link.checkin({ hubVersion: pkg.version, floors, staff });
-      if (state !== linkState) console.log(JSON.stringify({ app: "wardroom-hub", providerLink: state }));
+      if (state !== linkState) console.log(JSON.stringify({ app: "adsumus-hub", providerLink: state }));
       linkState = state;
       const target = link.updateTarget();
       if (target && target !== pkg.version && target !== announced) {
-        console.log(JSON.stringify({ app: "wardroom-hub", updateAvailable: target, running: pkg.version }));
+        console.log(JSON.stringify({ app: "adsumus-hub", updateAvailable: target, running: pkg.version }));
         announced = target;
       }
     };
     // Subcontractors check in from inside the hub on the floors' schedule.
     const connectors = new Connectors(db, { registry });
-    const subTick = () => connectors.tick().catch((err) => console.error(JSON.stringify({ app: "wardroom-hub", error: `subcontractors: ${err.message}` })));
+    const subTick = () => connectors.tick().catch((err) => console.error(JSON.stringify({ app: "adsumus-hub", error: `subcontractors: ${err.message}` })));
     subTick();
     const subTimer = setInterval(subTick, 15_000);
     // Remote support: asks the provider for requests only while the owner has a grant open.
@@ -224,14 +224,14 @@ async function main(argv) {
   if (cmd === "floor" && sub === "code") {
     const db = open();
     const link = new ProviderLink(db);
-    const backend = link.status().url || process.env.WARDROOM_BACKEND;
+    const backend = link.status().url || process.env.ADSUMUS_BACKEND;
     if (!backend) throw new Error("this hub is not connected to a provider, so there is no installer to point at");
     let hub = flag(rest, "--hub");
     if (!hub) {
       try {
-        hub = readFileSync("/etc/wardroom/hub-url", "utf8").trim();
+        hub = readFileSync("/etc/adsumus/hub-url", "utf8").trim();
       } catch {
-        hub = `http://localhost:${process.env.WARDROOM_PORT || 7420}`;
+        hub = `http://localhost:${process.env.ADSUMUS_PORT || 7420}`;
       }
     }
     const { code, expiresAt } = new Setup(db).issueJoinCode("hub command line");
@@ -316,8 +316,8 @@ async function main(argv) {
     const args = [sub, ...rest];
     const backend = flag(args, "--backend");
     const code = flag(args, "--code");
-    if (!backend || !code) throw new Error("usage: wardroom-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX");
-    const out = await new ProviderLink(open(), { allowHttp: process.env.WARDROOM_INSECURE_BACKEND === "1" }).enrol({ backend, code, hubVersion: pkg.version });
+    if (!backend || !code) throw new Error("usage: adsumus-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX");
+    const out = await new ProviderLink(open(), { allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1" }).enrol({ backend, code, hubVersion: pkg.version });
     console.log(`Enrolled as ${out.hubId} for ${out.tenant.name}. The install code is now spent.`);
     return;
   }
@@ -330,7 +330,7 @@ async function main(argv) {
       return;
     }
     const host = flag([sub, ...rest], "--host") || "localhost";
-    const port = process.env.WARDROOM_PORT || 7420;
+    const port = process.env.ADSUMUS_PORT || 7420;
     const within = days === 1 ? "within 24 hours" : `within ${days} days`;
     console.log(`Open this link in a browser on your network, ${within}:\n  http://${host}:${port}/setup#${token}`);
     return;
@@ -343,7 +343,7 @@ async function main(argv) {
   }
 
   if (cmd === "backup") {
-    const dir = flag([sub, ...rest], "--dir") || join(resolve(process.env.WARDROOM_DATA || "./data"), "backups");
+    const dir = flag([sub, ...rest], "--dir") || join(resolve(process.env.ADSUMUS_DATA || "./data"), "backups");
     console.log(`Backed up to ${await backup(open(), dir, { keep: Number(flag([sub, ...rest], "--keep") || 14) })}`);
     return;
   }
@@ -352,11 +352,11 @@ async function main(argv) {
     const info = check(sub);
     if (!rest.includes("--yes")) {
       console.log(`${sub} is a good hub backup (schema v${info.schema}).`);
-      console.log("Stop the hub first (sudo systemctl stop wardroom-hub), then run this again with --yes.");
+      console.log("Stop the hub first (sudo systemctl stop adsumus-hub), then run this again with --yes.");
       return;
     }
-    const aside = await restore(sub, resolve(process.env.WARDROOM_DATA || "./data"));
-    console.log(`Restored. ${aside ? `The database it replaced is at ${aside}. ` : ""}Start the hub: sudo systemctl start wardroom-hub`);
+    const aside = await restore(sub, resolve(process.env.ADSUMUS_DATA || "./data"));
+    console.log(`Restored. ${aside ? `The database it replaced is at ${aside}. ` : ""}Start the hub: sudo systemctl start adsumus-hub`);
     return;
   }
 

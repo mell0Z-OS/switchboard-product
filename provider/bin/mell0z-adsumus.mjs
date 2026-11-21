@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// mell0Z.wardroom backend command line.
+// mell0Z.adsumus backend command line.
 //
-//   mell0z-wardroom serve      apply pending migrations, then run the backend
-//   mell0z-wardroom migrate    apply pending migrations and exit
-//   mell0z-wardroom release key          create the repository signing key (once) and export it
-//   mell0z-wardroom release add <.deb>   add a build to the repository; it is on no channel until promoted
+//   mell0z-adsumus serve      apply pending migrations, then run the backend
+//   mell0z-adsumus migrate    apply pending migrations and exit
+//   mell0z-adsumus release key          create the repository signing key (once) and export it
+//   mell0z-adsumus release add <.deb>   add a build to the repository; it is on no channel until promoted
 //
 // Settings come from the environment:
 //   DATABASE_URL        postgres://… connection string            (production)
@@ -69,10 +69,10 @@ async function main([cmd, sub, arg]) {
       const fpr = await ensureKey(gnupgHome, repoDir);
       await append(db, { actor: "backend", actorKind: "backend", action: "release.key", detail: { fingerprint: fpr } });
       await releases.republish();
-      console.log(`Signing key ${fpr}. Public key: ${repoDir}/wardroom.asc`);
+      console.log(`Signing key ${fpr}. Public key: ${repoDir}/adsumus.asc`);
     } else if (sub === "add" && arg) {
       const deb = await releases.add(arg, env.USER || "operator");
-      console.log(`Added wardroom ${deb.version} (${deb.architecture}). It is on no channel yet; send it to pilot from the console.`);
+      console.log(`Added ${deb.package} ${deb.version} (${deb.architecture}). It is on no channel yet; send it to pilot from the console.`);
     } else {
       usage(2);
     }
@@ -96,11 +96,11 @@ async function main([cmd, sub, arg]) {
   const tenants = createTenants({ db, codeDays: Number(env.INSTALL_CODE_DAYS || 7), publicUrl });
   const health = createHealth({ db, quietAfterMin: Number(env.QUIET_AFTER_MIN || 10) });
   const app = createApp({ db, auth, tenants, health, releases, publicUrl: publicUrl || null, version: pkg.version, publicDir: join(here, "../public") });
-  const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `sweep: ${err.message}` })));
+  const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-adsumus", error: `sweep: ${err.message}` })));
   const sweeper = setInterval(sweep, 30_000);
   // Diagnostics bundles older than 30 days are deleted, checked hourly.
   const diag = createDiagnostics({ db });
-  const expire = () => diag.expire().catch((err) => console.error(JSON.stringify({ app: "mell0z-wardroom", error: `expire: ${err.message}` })));
+  const expire = () => diag.expire().catch((err) => console.error(JSON.stringify({ app: "mell0z-adsumus", error: `expire: ${err.message}` })));
   const expirer = setInterval(expire, 3600_000);
   expire();
   sweep();
@@ -108,7 +108,7 @@ async function main([cmd, sub, arg]) {
   const port = Number(env.PORT || 7430);
   const server = await serve(app, { host, port });
   await append(db, { actor: "backend", actorKind: "backend", action: "backend.start", detail: { version: pkg.version } });
-  console.log(JSON.stringify({ app: "mell0z-wardroom", version: pkg.version, listening: `${host}:${port}`, database: db.kind, devNoAuth }));
+  console.log(JSON.stringify({ app: "mell0z-adsumus", version: pkg.version, listening: `${host}:${port}`, database: db.kind, devNoAuth }));
 
   const stop = () => {
     clearInterval(sweeper);

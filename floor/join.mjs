@@ -38,7 +38,7 @@ export async function join({ hub, code, name, home, fetchImpl = fetch }) {
   const out = await res.json();
   if (typeof out.token !== "string" || out.floor !== floor) throw new Error("the hub's answer was not understood");
 
-  const dir = joinPath(home, ".config", "wardroom");
+  const dir = joinPath(home, ".config", "adsumus");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const tokenFile = joinPath(dir, "token");
   await writeFile(tokenFile, `${out.token}\n`, { mode: 0o600 });
@@ -53,7 +53,7 @@ export async function join({ hub, code, name, home, fetchImpl = fetch }) {
     machine: floor,
     endpoint: new URL("/api/report", base).toString(),
     tokenFile,
-    stateFile: joinPath(home, ".local", "state", "wardroom", "floor.json"),
+    stateFile: joinPath(home, ".local", "state", "adsumus", "floor.json"),
   };
   await mkdir(dirname(config.stateFile), { recursive: true });
   await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
@@ -69,7 +69,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const hub = arg("--hub");
   const code = arg("--code");
   if (!hub || !code) {
-    console.error("usage: wardroom-floor join --hub http://<hub>:7420 --code <code> [--name <floor name>]");
+    console.error("usage: adsumus-floor join --hub http://<hub>:7420 --code <code> [--name <floor name>]");
     process.exit(2);
   }
   join({ hub, code, name: arg("--name"), home: process.env.HOME })

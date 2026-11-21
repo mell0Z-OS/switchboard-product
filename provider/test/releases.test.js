@@ -27,7 +27,7 @@ let dir;
 let gnupgHome;
 before(async () => {
   if (skip) return;
-  dir = await mkdtemp(join(tmpdir(), "wardroom-releases-"));
+  dir = await mkdtemp(join(tmpdir(), "adsumus-releases-"));
   gnupgHome = join(dir, "gnupg");
   // One key for every test: generating keys is the slow part.
   await ensureKey(gnupgHome, join(dir, "keyonly"));
@@ -39,12 +39,12 @@ after(async () => {
 });
 
 // A minimal .deb with the given control fields.
-async function deb(version, { pkg = "wardroom", arch = "all" } = {}) {
+async function deb(version, { pkg = "adsumus", arch = "all" } = {}) {
   const root = join(dir, `build-${pkg}-${version}-${arch}`);
   await mkdir(join(root, "DEBIAN"), { recursive: true });
-  await mkdir(join(root, "opt/wardroom"), { recursive: true });
+  await mkdir(join(root, "opt/adsumus"), { recursive: true });
   await writeFile(join(root, "DEBIAN/control"), `Package: ${pkg}\nVersion: ${version}\nArchitecture: ${arch}\nMaintainer: Test <t@example.com>\nDescription: test build\n`);
-  await writeFile(join(root, "opt/wardroom/VERSION"), `${version}\n`);
+  await writeFile(join(root, "opt/adsumus/VERSION"), `${version}\n`);
   const out = join(dir, `${pkg}_${version}_${arch}.deb`);
   execFileSync("dpkg-deb", ["--root-owner-group", "--build", root, out], { stdio: "ignore" });
   return out;
@@ -86,9 +86,11 @@ test("version order and rollout buckets", { skip }, () => {
   assert.equal(spread.size, 10);
 });
 
-test("only wardroom packages with a plain version go in, never older or twice", { skip }, async () => {
+test("only adsumus packages with a plain version go in, never older or twice", { skip }, async () => {
   const b = await backend();
-  await assert.rejects(inspectDeb(await deb("1.0.0", { pkg: "something-else" })), /not a wardroom package/);
+  await assert.rejects(inspectDeb(await deb("1.0.0", { pkg: "something-else" })), /not an adsumus package/);
+  // The transitional package from the rename goes in too.
+  assert.equal((await inspectDeb(await deb("1.0.0", { pkg: "wardroom" }))).package, "wardroom");
   await assert.rejects(inspectDeb(await deb("1.0.0~beta1")), /version must look like 1.2.3/);
   await assert.rejects(inspectDeb(await deb("1.0.0", { arch: "i386" })), /architecture/);
   await b.releases.add(await deb("1.1.0"), "ethan");
@@ -106,18 +108,22 @@ test("the repository is a signed APT repository that lists only released, unpull
   assert.equal(await b.packages("pilot"), "");
   await b.post("/api/releases", { version: "1.1.0", to: "pilot" });
   const pilot = await b.packages("pilot");
-  assert.match(pilot, /^Package: wardroom\nVersion: 1\.1\.0\n/);
-  assert.match(pilot, /Filename: pool\/main\/w\/wardroom\/wardroom_1\.1\.0_all\.deb/);
+  assert.match(pilot, /^Package: adsumus\nVersion: 1\.1\.0\n/);
+  assert.match(pilot, /Filename: pool\/main\/a\/adsumus\/adsumus_1\.1\.0_all\.deb/);
   assert.match(pilot, /SHA256: [0-9a-f]{64}/);
   assert.equal(await b.packages("pilot", "arm64"), pilot, "an 'all' build is listed for every architecture");
   assert.equal(await b.packages("stable"), "");
 
   // The signed index verifies against the exported public key, and its hashes match.
   const keyring = join(b.repoDir, "key.gpg");
-  execFileSync("gpg", ["--batch", "--yes", "--dearmor", "--output", keyring, join(b.repoDir, "wardroom.asc")]);
+  execFileSync("gpg", ["--batch", "--yes", "--dearmor", "--output", keyring, join(b.repoDir, "adsumus.asc")]);
   execFileSync("gpgv", ["--keyring", keyring, join(b.repoDir, "dists/pilot/InRelease")], { stdio: "ignore" });
   const inRelease = await readFile(join(b.repoDir, "dists/pilot/InRelease"), "utf8");
   assert.match(inRelease, /Suite: pilot\n/);
+  // Hubs installed before the rename refuse a source whose Origin or Label
+  // changed, and fetch the key by its old name.
+  assert.match(inRelease, /Origin: mell0Z\.wardroom\nLabel: Wardroom\n/);
+  assert.equal(await readFile(join(b.repoDir, "wardroom.asc"), "utf8"), await readFile(join(b.repoDir, "adsumus.asc"), "utf8"));
   const { createHash } = await import("node:crypto");
   assert.ok(inRelease.includes(createHash("sha256").update(pilot).digest("hex")));
 
@@ -125,7 +131,7 @@ test("the repository is a signed APT repository that lists only released, unpull
   const served = await b.call("/repo/dists/pilot/InRelease");
   assert.equal(served.status, 200);
   assert.equal(await served.text(), inRelease);
-  assert.equal((await b.call("/repo/pool/main/w/wardroom/wardroom_1.1.0_all.deb")).status, 200);
+  assert.equal((await b.call("/repo/pool/main/a/adsumus/adsumus_1.1.0_all.deb")).status, 200);
   for (const path of ["/repo/../gnupg/pubring.kbx", "/repo/.dists-x", "/repo/dists//pilot", "/repo/%2e%2e/x"]) {
     assert.equal((await b.call(path)).status, 404, path);
   }

@@ -1,0 +1,13 @@
+[Unit]
+Description=mell0Z.adsumus: back up the database, repository and signing key
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=adsumus
+Group=adsumus
+ExecStart=/opt/mell0z-adsumus/backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mell0z-adsumus/backups
