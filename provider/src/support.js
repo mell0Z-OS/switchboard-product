@@ -16,6 +16,12 @@ import { LEVELS, allowed } from "../../shared/support.js";
 const POLL_MS = 20_000;
 const ANSWER_MS = 25_000;
 const MAX_HOURS = 8;
+// A status the operator's response can carry with a JSON body; anything else
+// from the hub (204, 304, 1000, junk) becomes 502.
+const replyStatus = (v) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 200 && n <= 599 && ![204, 205, 304].includes(n) ? n : 502;
+};
 const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
 
 export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs = ANSWER_MS }) {
@@ -105,7 +111,7 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
       const done = s?.pending.get(String(body?.reqId || ""));
       if (!done) return { ok: true };
       s.pending.delete(body.reqId);
-      done({ status: Number(body.status) || 502, body: body.body ?? null });
+      done({ status: replyStatus(body.status), body: body.body ?? null });
       return { ok: true };
     },
 

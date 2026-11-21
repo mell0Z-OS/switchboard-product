@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { append } from "./records.js";
-import { CHANNELS, addToPool, inspectDeb, publish, repoFile } from "./repo.js";
+import { CHANNELS, addToPool, inspectDeb, publish, repoFile, withRepoLock } from "./repo.js";
 
 const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
 const parts = (v) => v.split(".").map(Number);
@@ -33,7 +33,9 @@ function state(r) {
 export function createReleases({ db, repoDir = null, gnupgHome = null }) {
   // One row per version; a version may hold several architectures.
   async function versions() {
-    const rows = (await db.query("SELECT * FROM releases")).rows;
+    // Every row of a version shares its channel state (add() copies it and
+    // change() updates by version); ordering keeps the merge deterministic.
+    const rows = (await db.query("SELECT * FROM releases ORDER BY version, architecture")).rows;
     const byVersion = new Map();
     for (const r of rows) {
       if (!byVersion.has(r.version)) byVersion.set(r.version, { ...r, architectures: [] });
@@ -42,13 +44,17 @@ export function createReleases({ db, repoDir = null, gnupgHome = null }) {
     return [...byVersion.values()].sort((a, b) => compareVersions(b.version, a.version));
   }
 
+  // Reads the releases inside the lock, so whichever publish runs last
+  // reflects the latest database state.
   async function republish() {
     if (!repoDir || !gnupgHome) return;
-    const rows = (await db.query("SELECT * FROM releases WHERE pulled_at IS NULL")).rows;
-    await publish({
-      repoDir,
-      gnupgHome,
-      suites: { pilot: rows.filter((r) => r.pilot_at), stable: rows.filter((r) => r.stable_at) },
+    await withRepoLock(repoDir, async () => {
+      const rows = (await db.query("SELECT * FROM releases WHERE pulled_at IS NULL")).rows;
+      await publish({
+        repoDir,
+        gnupgHome,
+        suites: { pilot: rows.filter((r) => r.pilot_at), stable: rows.filter((r) => r.stable_at) },
+      });
     });
   }
 
@@ -61,9 +67,13 @@ export function createReleases({ db, repoDir = null, gnupgHome = null }) {
     }
     const stable = live.filter((r) => r.stable_at);
     if (!stable.length) return null;
-    const [newest, ...older] = stable;
-    if ((newest.stable_percent ?? 100) >= 100 || bucket(hubId, newest.version) < newest.stable_percent) return newest.version;
-    return older[0]?.version ?? null;
+    // Newest first: the first release that is fully out, or whose staged
+    // slice this hub falls in. A hub outside an older staged slice keeps
+    // walking back rather than getting that release by default.
+    for (const r of stable) {
+      if ((r.stable_percent ?? 100) >= 100 || bucket(hubId, r.version) < r.stable_percent) return r.version;
+    }
+    return null;
   }
 
   async function change(version, actor, sql, params, action, detail = {}) {
@@ -81,12 +91,19 @@ export function createReleases({ db, repoDir = null, gnupgHome = null }) {
       const deb = await inspectDeb(file);
       const exists = await db.query("SELECT version FROM releases WHERE version = $1 AND architecture = $2", [deb.version, deb.architecture]);
       if (exists.rows.length) throw new Error(`${deb.version} for ${deb.architecture} is already in the repository; give the new build a new version`);
-      const newer = (await versions()).find((r) => compareVersions(r.version, deb.version) > 0);
+      const all = await versions();
+      const newer = all.find((r) => compareVersions(r.version, deb.version) > 0);
       if (newer) throw new Error(`${deb.version} is older than ${newer.version}, which is already in the repository`);
+      // Another architecture of a version already in the repo joins it on the
+      // channels it is already on, so the version's state stays one thing.
+      const same = all.find((r) => r.version === deb.version);
+      if (same?.pulled_at) throw new Error(`${deb.version} was pulled; give the new build a new version`);
       const filename = await addToPool(repoDir, file, deb);
       await db.query(
-        "INSERT INTO releases (version, architecture, filename, sha256, size, control, added_by) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        [deb.version, deb.architecture, filename, deb.sha256, deb.size, deb.control, actor],
+        "INSERT INTO releases (version, architecture, filename, sha256, size, control, added_by, " +
+          "pilot_at, pilot_by, stable_at, stable_by, stable_percent) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        [deb.version, deb.architecture, filename, deb.sha256, deb.size, deb.control, actor,
+          same?.pilot_at ?? null, same?.pilot_by ?? null, same?.stable_at ?? null, same?.stable_by ?? null, same?.stable_percent ?? null],
       );
       await append(db, { actor, action: "release.add", target: deb.version, detail: { architecture: deb.architecture, sha256: deb.sha256 } });
       await republish();
@@ -152,6 +169,8 @@ export function createReleases({ db, repoDir = null, gnupgHome = null }) {
 
     async setChannel(tenantId, channel, actor) {
       if (!CHANNELS.includes(channel)) return { error: "bad_channel", status: 400 };
+      const known = await db.query("SELECT 1 FROM tenants WHERE id = $1", [String(tenantId || "")]);
+      if (!known.rows.length) return { error: "unknown_tenant", status: 404 };
       const res = await db.query("UPDATE tenants SET channel = $2 WHERE id = $1 AND channel <> $2", [String(tenantId || ""), channel]);
       if (res.rowCount) await append(db, { actor, action: "tenant.channel", target: tenantId, detail: { channel } });
       return { ok: true };
