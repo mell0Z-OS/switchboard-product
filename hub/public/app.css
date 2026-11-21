@@ -65,7 +65,9 @@ a:hover { color: var(--ink); }
 .page__stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); width: min(100%, 400px); }
 #staff-actions { display: contents; }
 .page__stack .ms-btn { width: 100%; }
-.page__heading { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1 1 260px; padding-left: var(--space-4); }
+/* Beside the mark: the page title and its summary, then the buttons. */
+.page__side { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; flex: 0 1 400px; }
+.page__heading { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .page__title { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; }
 
 /* The definition, set like a dictionary entry. */
@@ -86,7 +88,7 @@ a:hover { color: var(--ink); }
   .page__emblem { width: 100%; padding-left: 0; }
   .anim-mark.page__mark { width: 105px; height: 105px; }
   .page__stack { width: 100%; }
-  .page__heading { padding-left: 0; }
+  .page__side { flex-basis: 100%; }
 }
 .page__foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--line); }
 
