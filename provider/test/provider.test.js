@@ -29,7 +29,7 @@ before(async () => {
   );
   jwk = { ...(await crypto.subtle.exportKey("jwk", keys.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
   db = await testDb();
-  assert.deepEqual(await migrate(db), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql"]);
+  assert.deepEqual(await migrate(db), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql"]);
 });
 
 after(() => db.close());
@@ -80,7 +80,7 @@ test("a PGlite database folder is used by one process at a time", async () => {
 test("migrations are recorded and run once", async () => {
   assert.deepEqual(await migrate(db), []);
   const rows = (await db.query("SELECT name FROM schema_migrations")).rows;
-  assert.deepEqual(rows.map((r) => r.name).sort(), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql"]);
+  assert.deepEqual(rows.map((r) => r.name).sort(), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql"]);
 });
 
 test("records cannot be changed, deleted or truncated", async () => {

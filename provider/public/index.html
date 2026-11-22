@@ -68,6 +68,32 @@
             <option value="pilot">Pilot: gets new versions first</option>
           </select>
         </label>
+        <label class="channel">Remote support
+          <select id="detail-support">
+            <option value="off">Off</option>
+            <option value="diagnostics">Diagnostics only: no remote session</option>
+            <option value="view">View</option>
+            <option value="act">View and act</option>
+          </select>
+        </label>
+
+        <form id="tenant-edit" class="panel">
+          <h2>Edit tenant</h2>
+          <div class="fields">
+            <label>Company name <input name="name" maxlength="80" required autocomplete="off"></label>
+            <label>Accent colour <input name="accent" type="color" value="#2847c9"></label>
+            <label>Contact name <input name="contactName" maxlength="80" required autocomplete="off"></label>
+            <label>Contact email <input name="contactEmail" type="email" maxlength="200" required autocomplete="off"></label>
+            <label class="wide">Logo, optional <span class="hint">PNG, JPEG or WebP, under 28 KB. Leave empty to keep the current one.</span> <input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+            <label class="wide">Remove the current logo <input name="clearLogo" type="checkbox"></label>
+          </div>
+          <p class="empty">Changing the name, accent or logo here does not change a hub that is already enrolled. That hub keeps the copy it stored when it enrolled. The owner can rename the site locally. A hub that enrols later picks up this branding.</p>
+          <p class="notice" id="edit-error" role="alert" hidden></p>
+          <div class="row">
+            <button type="submit">Save</button>
+            <button type="button" id="tenant-archive">Archive tenant</button>
+          </div>
+        </form>
 
         <div class="panel" id="install" hidden>
           <h2>Install code</h2>

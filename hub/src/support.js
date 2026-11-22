@@ -60,6 +60,7 @@ export class Support {
     try {
       await this.link.supportOpen({ id: g.id, level, expiresAt: g.expiresAt, grantedBy: who.displayName || who.username });
     } catch (err) {
+      if (err.code === "support_not_allowed") return { error: "support_not_allowed", status: 403, message: err.message };
       return { error: "provider_unreachable", status: 502, message: err.message };
     }
     this.q.add.run(g.id, level, who.username, now, g.expiresAt);

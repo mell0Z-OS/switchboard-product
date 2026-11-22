@@ -71,8 +71,12 @@ function publicTenant(r) {
     channel: r.channel,
     createdAt: iso(r.created_at),
     createdBy: r.created_by,
+    archivedAt: iso(r.archived_at),
+    archivedBy: r.archived_by ?? null,
   };
 }
+
+const SUPPORT_LEVELS = new Set(["off", "diagnostics", "view", "act"]);
 
 export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
   // What the customer runs on the machine that will be the hub.
@@ -103,10 +107,64 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       return { tenant: publicTenant(res.rows[0]), install: await issueCode(id, actor) };
     },
 
+    // Omitted fields stay as they are. logo: null clears the logo.
+    async update(tenantId, body, actor) {
+      const id = String(tenantId || "");
+      const found = await db.query("SELECT * FROM tenants WHERE id = $1", [id]);
+      if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
+      const current = found.rows[0];
+      const input = tenantInput({
+        name: body.name !== undefined ? body.name : current.name,
+        accent: body.accent !== undefined ? body.accent : current.accent,
+        contactName: body.contactName !== undefined ? body.contactName : current.contact_name,
+        contactEmail: body.contactEmail !== undefined ? body.contactEmail : current.contact_email,
+        logo: body.logo !== undefined ? body.logo : current.logo,
+      });
+      if (input.error) return { error: input.error, status: 400 };
+      let support = current.support;
+      if (body.support !== undefined) {
+        if (!SUPPORT_LEVELS.has(body.support)) return { error: "support_invalid", status: 400 };
+        support = body.support;
+      }
+      const detail = {};
+      if (input.name !== current.name) detail.name = input.name;
+      if (input.accent !== current.accent) detail.accent = input.accent;
+      if (input.contactName !== current.contact_name) detail.contactName = input.contactName;
+      if (input.contactEmail !== current.contact_email) detail.contactEmail = input.contactEmail;
+      if (support !== current.support) detail.support = support;
+      if (input.logo !== current.logo) detail.logo = input.logo ? "set" : "cleared";
+      const res = await db.query(
+        "UPDATE tenants SET name = $2, accent = $3, logo = $4, contact_name = $5, contact_email = $6, support = $7 WHERE id = $1 RETURNING *",
+        [id, input.name, input.accent, input.logo, input.contactName, input.contactEmail, support],
+      );
+      if (Object.keys(detail).length) await append(db, { actor, action: "tenant.update", target: id, detail });
+      return { tenant: publicTenant(res.rows[0]) };
+    },
+
+    // Soft delete. Hubs are revoked, unused codes expire, history stays.
+    async archive(tenantId, actor) {
+      const id = String(tenantId || "");
+      const res = await db.query(
+        "UPDATE tenants SET archived_at = now(), archived_by = $2 WHERE id = $1 AND archived_at IS NULL RETURNING id",
+        [id, actor],
+      );
+      if (!res.rows.length) {
+        const found = await db.query("SELECT id FROM tenants WHERE id = $1", [id]);
+        if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
+        return { error: "archived_tenant", status: 409 };
+      }
+      const hubs = await db.query("SELECT id FROM hubs WHERE tenant_id = $1 AND revoked_at IS NULL", [id]);
+      for (const hub of hubs.rows) await this.revokeHub(hub.id, actor);
+      await db.query("UPDATE install_codes SET expires_at = now() WHERE tenant_id = $1 AND used_at IS NULL AND expires_at > now()", [id]);
+      await append(db, { actor, action: "tenant.archive", target: id, detail: { hubs: hubs.rows.length } });
+      return { ok: true };
+    },
+
     // A fresh code for an existing tenant; unused older codes stop working.
     async reissue(tenantId, actor) {
-      const found = await db.query("SELECT id FROM tenants WHERE id = $1", [String(tenantId || "")]);
+      const found = await db.query("SELECT id, archived_at FROM tenants WHERE id = $1", [String(tenantId || "")]);
       if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
+      if (found.rows[0].archived_at) return { error: "archived_tenant", status: 409 };
       await db.query("UPDATE install_codes SET expires_at = now() WHERE tenant_id = $1 AND used_at IS NULL AND expires_at > now()", [tenantId]);
       return { install: await issueCode(tenantId, actor) };
     },
@@ -118,14 +176,15 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
           "(SELECT count(*) FROM install_codes c WHERE c.tenant_id = t.id AND c.used_at IS NULL AND c.expires_at > now()) AS open_codes, " +
           "(SELECT count(*) FROM hubs h WHERE h.tenant_id = t.id AND h.revoked_at IS NULL AND h.last_checkin IS NOT NULL AND h.floor_count >= 1) AS reporting, " +
           "(SELECT count(*) FROM alerts a JOIN hubs h ON h.id = a.hub_id WHERE a.tenant_id = t.id AND a.closed_at IS NULL AND h.revoked_at IS NULL) AS quiet " +
-          "FROM tenants t ORDER BY t.created_at DESC, t.id",
+          "FROM tenants t ORDER BY (t.archived_at IS NOT NULL), t.created_at DESC, t.id",
       );
       return {
         tenants: res.rows.map((r) => {
           const hubs = Number(r.hubs);
           const openCodes = Number(r.open_codes);
           // Live: a hub has checked in and at least one floor reports to it.
-          const status = Number(r.quiet) > 0 ? "Quiet"
+          const status = r.archived_at ? "Archived"
+            : Number(r.quiet) > 0 ? "Quiet"
             : Number(r.reporting) > 0 ? "Live"
               : hubs > 0 ? "Enrolled" : openCodes > 0 ? "Waiting for install" : "No valid code";
           return { ...publicTenant(r), logo: undefined, hubs, openCodes, status };
@@ -160,11 +219,23 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       const clean = normaliseCode(code);
       if (!clean) return { error: "bad_code", status: 401 };
       // One statement, so two hubs racing with the same code cannot both win.
+      // Spend only a code whose tenant is still live, so an archived tenant
+      // cannot consume a code. The used_at check stays in this one statement.
       const spent = await db.query(
-        "UPDATE install_codes SET used_at = now() WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING tenant_id",
+        "UPDATE install_codes AS c SET used_at = now() FROM tenants AS t " +
+          "WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now() " +
+          "AND t.id = c.tenant_id AND t.archived_at IS NULL RETURNING c.tenant_id",
         [hash(clean)],
       );
-      if (!spent.rows.length) return { error: "bad_code", status: 401 };
+      if (!spent.rows.length) {
+        const why = await db.query(
+          "SELECT t.archived_at FROM install_codes c JOIN tenants t ON t.id = c.tenant_id " +
+            "WHERE c.code_hash = $1 AND c.used_at IS NULL",
+          [hash(clean)],
+        );
+        if (why.rows[0]?.archived_at) return { error: "archived_tenant", status: 409 };
+        return { error: "bad_code", status: 401 };
+      }
       const tenantId = spent.rows[0].tenant_id;
       const hubId = `hub_${randomBytes(8).toString("hex")}`;
       const credential = randomBytes(32).toString("base64url");

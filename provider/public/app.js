@@ -91,6 +91,14 @@ $("detail-channel").addEventListener("change", async (event) => {
   }
 });
 
+$("detail-support").addEventListener("change", async (event) => {
+  try {
+    await api("/api/tenant", { tenantId: openTenant, support: event.target.value });
+  } catch (err) {
+    fail(err);
+  }
+});
+
 // ---- site health ----
 
 function ago(iso, now) {
@@ -182,7 +190,20 @@ async function showTenant(id, install = null) {
   $("tenant-detail").hidden = false;
   $("detail-name").textContent = data.tenant.name;
   $("detail-channel").value = data.tenant.channel || "stable";
-  $("detail-meta").textContent = `${data.tenant.contactName} · ${data.tenant.contactEmail} · created ${when(data.tenant.createdAt)} by ${data.tenant.createdBy}`;
+  $("detail-support").value = data.tenant.support || "off";
+  const edit = $("tenant-edit").elements;
+  edit.name.value = data.tenant.name;
+  edit.accent.value = data.tenant.accent || "#2847c9";
+  edit.contactName.value = data.tenant.contactName;
+  edit.contactEmail.value = data.tenant.contactEmail;
+  edit.logo.value = "";
+  edit.clearLogo.checked = false;
+  const archived = Boolean(data.tenant.archivedAt);
+  $("tenant-archive").hidden = archived;
+  $("code-new").disabled = archived;
+  $("detail-meta").textContent = archived
+    ? `${data.tenant.contactName} · ${data.tenant.contactEmail} · archived ${when(data.tenant.archivedAt)} by ${data.tenant.archivedBy}`
+    : `${data.tenant.contactName} · ${data.tenant.contactEmail} · created ${when(data.tenant.createdAt)} by ${data.tenant.createdBy}`;
   showInstall(install);
   $("hubs").replaceChildren(...data.hubs.map((h) => {
     let action = "";
@@ -349,6 +370,42 @@ $("diag-rows").addEventListener("click", async (event) => {
     $("diag-view").scrollIntoView({ block: "nearest" });
   } catch (err) {
     fail(err);
+  }
+});
+
+function editError(text) {
+  $("edit-error").textContent = text;
+  $("edit-error").hidden = !text;
+}
+
+$("tenant-edit").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  const body = { tenantId: openTenant, name: f.name.value, accent: f.accent.value, contactName: f.contactName.value, contactEmail: f.contactEmail.value };
+  try {
+    if (f.clearLogo.checked) body.logo = null;
+    else if (f.logo.files[0]) {
+      if (f.logo.files[0].size > 28_000) return editError(TENANT_ERRORS.logo_invalid);
+      body.logo = await readFile(f.logo.files[0]);
+    }
+    const res = await fetch("/api/tenant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json();
+    if (!res.ok) return editError(TENANT_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
+    editError("");
+    await showTenant(openTenant);
+  } catch (err) {
+    editError(`Something went wrong: ${err.message}`);
+  }
+});
+
+$("tenant-archive").addEventListener("click", async () => {
+  const name = $("detail-name").textContent;
+  if (!confirm(`Archive ${name}? Its hubs are revoked, unused install codes expire, and it cannot enrol again. This cannot be undone from here.`)) return;
+  try {
+    await api("/api/tenant/archive", { tenantId: openTenant });
+    await showTenant(openTenant);
+  } catch (err) {
+    editError(err.status === 409 ? "This tenant is already archived." : `Something went wrong: ${err.message}`);
   }
 });
 

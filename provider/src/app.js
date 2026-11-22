@@ -125,6 +125,20 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       return reply(await tenants.create(read.body, who.email));
     }),
 
+    // Body: { tenantId, …fields }. Omitted fields stay. logo: null clears it.
+    "POST /api/tenant": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await tenants.update(read.body.tenantId, read.body, who.email));
+    }),
+
+    // Body: { tenantId }. Revokes hubs, expires unused codes, keeps the history.
+    "POST /api/tenant/archive": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await tenants.archive(read.body.tenantId, who.email));
+    }),
+
     // Body: { tenantId }. A new code; unused older ones stop working.
     "POST /api/tenant/code": operator(async (who, request) => {
       const read = await readJson(request);

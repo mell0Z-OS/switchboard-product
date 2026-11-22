@@ -65,6 +65,9 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
       const id = String(body?.id || "");
       if (!/^sup_[0-9a-f]{16}$/.test(id)) return { error: "bad_id", status: 400 };
       if (!LEVELS.includes(body.level)) return { error: "bad_level", status: 400 };
+      const ceiling = (await db.query("SELECT support FROM tenants WHERE id = $1", [hub.tenantId])).rows[0]?.support;
+      const allows = ceiling === "act" ? LEVELS : ceiling === "view" ? ["view"] : [];
+      if (!allows.includes(body.level)) return { error: "support_not_allowed", status: 403 };
       const expires = Number(body.expiresAt);
       if (!Number.isFinite(expires) || expires <= clock() || expires > clock() + MAX_HOURS * 3600_000) return { error: "bad_expiry", status: 400 };
       const by = String(body.grantedBy || "the owner").replace(/[\u0000-\u001f]/g, "").slice(0, 80);
