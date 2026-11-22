@@ -4,7 +4,7 @@ import net from "node:net";
 import { migrate } from "../src/db.js";
 import { testDb } from "./db.js";
 import { createTenants } from "../src/tenants.js";
-import { createMailBot } from "../src/mail.js";
+import { createMail, createMailBot } from "../src/mail.js";
 import { createApp } from "../src/app.js";
 import { sendSmtp } from "../src/smtp.js";
 
@@ -32,7 +32,8 @@ async function backend(transport) {
       return { status: "sent" };
     }),
   });
-  const app = createApp({ db, auth, tenants, mail, clock: () => time.now, version: "test" });
+  const manual = createMail({ db, transport: { sendMail: async () => ({}) }, from: "adsumus@example.com" });
+  const app = createApp({ db, auth, tenants, mail: manual, mailbot: mail, clock: () => time.now, version: "test" });
   const post = (path, body, headers = OP) => app.fetch(new Request(`https://console.example${path}`, { method: "POST", headers, body: JSON.stringify(body) }), LAN);
   return { db, tenants, mail, post, sent, time };
 }
@@ -48,6 +49,8 @@ const report = (over = {}) => ({
 test("a box token lets the hub email the contact before enrolment, and a lie does not", async () => {
   const b = await backend();
   const created = await (await b.post("/api/tenants", { name: "Acme", accent: "#0f6e6a", contactName: "Pat", contactEmail: "pat@example.com" })).json();
+  const message = await b.post("/api/messages", { tenantId: created.tenant.id, subject: "Hello", text: "Welcome" });
+  assert.equal(message.status, 200);
   const ship = await (await b.post("/api/tenant/ship", { tenantId: created.tenant.id })).json();
   assert.equal(typeof ship.token, "string");
 
@@ -71,7 +74,8 @@ test("a box token lets the hub email the contact before enrolment, and a lie doe
   assert.equal(again.status, 200);
   assert.equal(b.sent.length, 1);
 
-  b.time.now += 24 * 3600_000 + 1;
+  const firstLetter = (await b.db.query("SELECT created_at FROM letters ORDER BY id LIMIT 1")).rows[0];
+  b.time.now = new Date(firstLetter.created_at).getTime() + 24 * 3600_000 + 1;
   await b.post("/api/hub/arrive", { shipToken: ship.token, install: report() }, JSON_TYPE);
   assert.equal(b.sent.length, 2);
 
@@ -140,7 +144,10 @@ test("smtp sends one plain letter and insists on STARTTLS", async () => {
       else if (line === "AUTH LOGIN") reply("334 user");
       else if (line === Buffer.from("mailer").toString("base64")) reply("334 pass");
       else if (line === Buffer.from("secret").toString("base64")) reply("235 ok");
-      else if (line.startsWith("MAIL FROM")) reply("250 ok");
+      else if (line.startsWith("MAIL FROM")) {
+        assert.equal(line, "MAIL FROM:<adsumus@example.com>");
+        reply("250 ok");
+      }
       else if (line.startsWith("RCPT TO")) reply("250 ok");
       else if (line === "DATA") {
         reply("354 go on");
@@ -154,7 +161,7 @@ test("smtp sends one plain letter and insists on STARTTLS", async () => {
   try {
     await sendSmtp({
       url: `smtp://mailer:secret@127.0.0.1:${port}`,
-      from: "adsumus@example.com",
+      from: "Adsumus <adsumus@example.com>",
       to: "pat@example.com",
       subject: "Hello",
       body: "a line",

@@ -19,7 +19,7 @@ import { createHealth } from "./health.js";
 import { createReleases } from "./releases.js";
 import { createDiagnostics } from "./diagnostics.js";
 import { createSupport } from "./support.js";
-import { createMailBot } from "./mail.js";
+import { createMail, createMailBot } from "./mail.js";
 import { sanitizeInstall } from "../../shared/install-report.js";
 import { finalizer } from "../../shared/http.js";
 import { readFileSync } from "node:fs";
@@ -47,12 +47,13 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const ENROL_WINDOW_MS = 10 * 60_000;
 const ENROL_MAX_FAILURES = 10;
 
-export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, support, mail, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, support, mail, mailbot, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
   const sites = health || createHealth({ db, clock });
-  const mailbot = mail || createMailBot({ db, clock });
+  const bot = mailbot || createMailBot({ db, clock });
   const rel = releases || createReleases({ db });
   const diag = createDiagnostics({ db });
   const relay = support || createSupport({ db, clock });
+  const mailer = mail || createMail({ db });
   const asHub = (handler) => async (request, info, url) => {
     const hub = await tenants.hubFor(request);
     if (!hub) return json({ error: "unauthorized" }, { status: 401 });
@@ -163,6 +164,17 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       return reply(await tenants.revokeHub(read.body.hubId, who.email));
     }),
 
+    // ---- email to a tenant's contact (operators) ----
+
+    "GET /api/messages": operator(async (who, request, url) => json(await mailer.list(url.searchParams.get("tenant")))),
+
+    // Body: { tenantId, subject, text }. Sent to the tenant's contact email.
+    "POST /api/messages": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await mailer.send(read.body, who.email));
+    }),
+
     // ---- site health (operators) ----
 
     "GET /api/health": operator(async () => {
@@ -243,7 +255,7 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       const clean = sanitizeInstall(read.body.install);
       if (!clean) return json({ error: "bad_install" }, { status: 400 });
       await tenants.noteArrival(tenant.id);
-      await mailbot.consider(tenant, clean);
+      await bot.consider(tenant, clean);
       return json({ ok: true });
     },
 
@@ -275,7 +287,7 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       const clean = sanitizeInstall(read.body.install);
       if (clean) {
         const row = await db.query("SELECT * FROM tenants WHERE id = $1", [hub.tenantId]);
-        if (row.rows[0]) await mailbot.consider(row.rows[0], clean);
+        if (row.rows[0]) await bot.consider(row.rows[0], clean);
       }
       return json({ ...out, target: await rel.targetFor(hub) });
     },

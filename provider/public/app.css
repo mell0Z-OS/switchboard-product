@@ -44,7 +44,7 @@ h1 { font-size: 1.35rem; margin: 0 0 16px; }
 .note { margin: 0 0 20px; }
 .note label { display: block; font: 12px/1.4 var(--mono); color: var(--muted); margin-bottom: 4px; }
 .row { display: flex; gap: 8px; }
-input {
+input, textarea {
   flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--panel);
   border: 1px solid var(--control); border-radius: 6px; padding: 7px 10px;
 }
@@ -75,7 +75,8 @@ h2 { font-size: 1.05rem; margin: 28px 0 10px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; margin: 0 0 14px; }
 .fields label { display: flex; flex-direction: column; gap: 4px; font: 12px/1.4 var(--mono); color: var(--muted); }
 .fields .wide { grid-column: 1 / -1; }
-.fields input { flex: none; font: 15px/1.4 var(--sans); }
+.fields input, .fields textarea { flex: none; font: 15px/1.4 var(--sans); }
+.fields textarea { min-height: 160px; resize: vertical; }
 .fields input[type="color"] { height: 36px; padding: 2px; }
 .hint { font-family: var(--sans); }
 .row { flex-wrap: wrap; }

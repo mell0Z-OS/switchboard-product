@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the backend bundle for a server: the backend, its one dependency, its
+# Build the backend bundle for a server: the backend, its dependencies, its
 # own Node, and the setup files, in one tarball.
 #
 #   provider/deploy/bundle.sh            -> provider/deploy/dist/mell0z-adsumus-<version>-x64.tar.gz
@@ -34,9 +34,10 @@ for part in provider shared; do
   (cd "$ROOT/$part" && find . -type f ! -path './test/*' ! -path './node_modules/*' ! -path './data/*' ! -path './deploy/dist/*' -print) |
     while read -r f; do mkdir -p "$B/app/$part/$(dirname "$f")"; cp "$ROOT/$part/$f" "$B/app/$part/$f"; done
 done
-# The production dependency only (pg); PGlite is for development.
-printf '{ "name": "mell0z-adsumus-server", "private": true, "type": "module", "dependencies": { "pg": "%s" } }\n' \
-  "$(sed -n 's/.*"pg": "\([^"]*\)".*/\1/p' "$ROOT/provider/package.json")" > "$B/app/package.json"
+# The production dependencies only (pg, nodemailer); PGlite is for development.
+dep() { sed -n "s/.*\"$1\": \"\([^\"]*\)\".*/\1/p" "$ROOT/provider/package.json"; }
+printf '{ "name": "mell0z-adsumus-server", "private": true, "type": "module", "dependencies": { "pg": "%s", "nodemailer": "%s" } }\n' \
+  "$(dep pg)" "$(dep nodemailer)" > "$B/app/package.json"
 (cd "$B/app" && npm install --omit=dev --no-audit --no-fund --loglevel=error > /dev/null)
 
 cp "$HERE/setup-server.sh" "$HERE/backup.sh" "$HERE"/*.service "$HERE"/*.timer "$B/"

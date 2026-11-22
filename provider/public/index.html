@@ -116,6 +116,23 @@
         </div>
         <p class="empty" id="hubs-empty" hidden>No hub has enrolled yet.</p>
 
+        <h2>Messages</h2>
+        <p class="empty" id="mail-state"></p>
+        <form id="mail-form" class="panel" hidden>
+          <div class="fields">
+            <label class="wide">Subject <input name="subject" maxlength="200" required autocomplete="off"></label>
+            <label class="wide">Message <textarea name="text" maxlength="20000" required></textarea></label>
+          </div>
+          <p class="notice" id="mail-error" role="alert" hidden></p>
+          <div class="row"><button type="submit">Send email</button></div>
+        </form>
+        <div class="scroll">
+          <table id="mail-table" hidden>
+            <thead><tr><th>Sent</th><th>By</th><th>Subject</th><th>State</th></tr></thead>
+            <tbody id="mail-rows"></tbody>
+          </table>
+        </div>
+
         <h2>Remote support</h2>
         <p class="empty">Opened only by the customer's owner, from their Staff page. Every request is recorded on both sides.</p>
         <div class="scroll">
