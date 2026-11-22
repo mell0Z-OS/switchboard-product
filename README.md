@@ -27,7 +27,7 @@ Every phase of both plans is built except plan 1's pilot, which is running. As o
 | 1 | 6. Packaging | Built and verified live: a clean Debian 13 arm64 Pi became a hub from one command and one code; the laptop joined as a floor from the Staff page's line; updates (0.2.0 to 0.4.0) and a rollback (0.2.1 back to 0.2.0) went through the timers, with the floor following the hub by itself. |
 | 1 | 7. Pilot | Running since 20 November 2026 on Ethan's network, tenant one. Done after two weeks with no manual fixes on the hub (4 December 2026 at the earliest). An outside customer comes after. |
 | 2 | 1. Foundations | Built. Every backend test also passes on PostgreSQL 16, and the server bundle ran against it. The lab install on this laptop uses PGlite; the rented server is not set up yet. |
-| 2 | 2. Tenants and enrolment | Built and verified live: the Mellon Household tenant and its hub were created this way. |
+| 2 | 2. Tenants and enrolment | Built and verified live: the Mellon Household tenant and its hub were created this way. A revoked hub stops checking in and can enrol again with a new code; operators can update and archive a tenant; install-code spend and hub insert are one transaction. |
 | 2 | 3. Site health | Built and verified: a stopped hub raised a quiet alert and cleared it on return. Hubs out of date are marked. Alerts show in the console only; nothing is emailed or pushed. |
 | 2 | 4. Releases | Built and verified live: a signed APT repository, pilot and stable channels, staged rollout and pull-back; real `apt` installs from it and refuses a tampered index. |
 | 2 | 5. Diagnostics | Built and verified live: the owner sent a bundle from reinforce-bot; it held versions, counts and the hub's log, and none of the real staff names or session titles. Every read is recorded; bundles are deleted after 30 days. |
@@ -122,7 +122,13 @@ Creating a tenant in the console gives an install code, shown once, and a comman
 adsumus-hub enrol --backend https://<backend> --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX
 ```
 
-The hub swaps the code for its own credential and the code is spent. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Revoking a hub in the console stops that one credential. Site health lists every enrolled hub and flags one that has been silent for `QUIET_AFTER_MIN` minutes (default 10). Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
+The hub swaps the code for its own credential and the code is spent, in one transaction: either the code is spent and the hub exists, or neither happened. Codes last 7 days unless `INSTALL_CODE_DAYS` says otherwise. Guessing a code is cut off per address for ten minutes in this process; a restart starts the count again.
+
+Revoking a hub in the console stops that one credential. The hub learns on its next check-in, stops contacting the backend, and can enrol again with a new install code (`adsumus-hub enrol`). `--replace` is only for overwriting a credential the backend still accepts. An operator can update a tenant's name, contact, accent, logo and support ceiling, and can archive a tenant. Archiving revokes its hubs, expires unused codes, and keeps the history. The support ceiling is off, diagnostics, view or act: off and diagnostics allow no remote session, view allows view only, act allows both. Changing branding in the console does not push it to a hub that is already enrolled.
+
+Calls from the hub to the provider give up after 15 seconds (`ADSUMUS_PROVIDER_TIMEOUT_MS`, at least 1000). The support poll waits longer (`ADSUMUS_PROVIDER_POLL_TIMEOUT_MS`, default the longer of that and 30 seconds) so it outlasts the provider's 20 second hold.
+
+Site health lists every enrolled hub and flags one that has been silent for `QUIET_AFTER_MIN` minutes (default 10). Hubs call only `/api/hub/*`, which Cloudflare Access must bypass; everything else stays behind Access.
 
 A PGlite database can be used by one process at a time. With the backend running on PGlite, stop it before running `mell0z-adsumus release …` or `migrate`; they refuse to start otherwise. PostgreSQL has no such limit.
 

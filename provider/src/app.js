@@ -61,7 +61,8 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const reply = (out) => (out.error ? json({ error: out.error }, { status: out.status || 400 }) : json(out));
 
-  // Wrong install codes, counted per caller. Behind the tunnel every socket is
+  // Wrong install codes, counted per caller, in memory for this process only:
+  // a restart starts the count again. Behind the tunnel every socket is
   // loopback, so the address Cloudflare reports is used there.
   const failures = new Map();
   const caller = (request, info) =>

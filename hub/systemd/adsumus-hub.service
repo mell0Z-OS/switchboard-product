@@ -9,6 +9,7 @@ User=adsumus
 Group=adsumus
 Environment=ADSUMUS_DATA=/var/lib/adsumus
 Environment=ADSUMUS_PORT=7420
+EnvironmentFile=-/etc/adsumus/hub.env
 ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/adsumus/hub/bin/adsumus-hub.mjs serve
 Restart=on-failure
 RestartSec=5
