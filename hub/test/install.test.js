@@ -20,7 +20,7 @@ const LAN = { remoteAddress: "192.168.1.50" };
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const OWNER = { username: "ethan", displayName: "Ethan", password: "correct horse battery", siteName: "Mellon Household", accent: "#0F6E6A" };
 
-function hub({ file = ":memory:", backendUrl = "https://adsumus.example.com", link = undefined } = {}) {
+function hub({ file = ":memory:", backendUrl = "https://adsumus.example.com", link = undefined, fetchImpl } = {}) {
   const db = openDb(file);
   const time = { now: Date.now() };
   const clock = () => time.now;
@@ -29,10 +29,11 @@ function hub({ file = ":memory:", backendUrl = "https://adsumus.example.com", li
   const site = new Site(db);
   const setup = new Setup(db, { clock });
   const publicDir = join(new URL("../public", import.meta.url).pathname);
-  const app = createApp({ registry, auth, site, link: link === undefined ? new ProviderLink(db) : link, backendUrl, version: "0.3.0", clock, publicDir });
+  const provider = link === undefined ? new ProviderLink(db, fetchImpl ? { fetchImpl } : {}) : link;
+  const app = createApp({ registry, auth, site, link: provider, backendUrl, version: "0.3.0", clock, publicDir });
   const call = (path, init, info = LAN) => app.fetch(new Request(`http://hub.lan:7420${path}`, init), info);
   const post = (path, body, headers = JSON_TYPE, info) => call(path, { method: "POST", headers, body: JSON.stringify(body) }, info);
-  return { db, auth, site, setup, app, call, post, time };
+  return { db, auth, site, setup, app, call, post, time, link: provider };
 }
 
 test("the setup wizard needs the installer's one-time token, and closes once there is an owner", async () => {
@@ -171,6 +172,80 @@ test("adding a floor: the owner gets a one-line command with a code good once, f
   const fresh = h.setup.issueJoinCode("ethan");
   assert.equal((await h.post("/api/floor/join", { code: fresh.code, name: "y" }, JSON_TYPE, { remoteAddress: "192.168.1.66" })).status, 429);
   assert.equal((await h.post("/api/floor/join", { code: fresh.code, name: "y" })).status, 200);
+});
+
+test("GET /api/provider reports connected, revoked or none, and never includes the credential", async () => {
+  const secret = "cred-secret-value-that-must-not-leak-1234567890";
+  let answer = 200;
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith("/api/hub/enrol")) {
+      return new Response(JSON.stringify({
+        hubId: "hub_1",
+        credential: secret,
+        tenant: { id: "ten_1", name: "Acme Plumbing", accent: "#0f6e6a", logo: null },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("", { status: answer });
+  };
+  const h = hub({ fetchImpl });
+  await h.auth.addUser({ username: "ethan", displayName: "Ethan", role: "owner", password: OWNER.password });
+  const signed = await h.post("/api/login", { username: "ethan", password: OWNER.password });
+  const cookie = signed.headers.get("set-cookie").split(";")[0];
+
+  assert.equal((await h.call("/api/provider")).status, 403);
+  const none = await h.call("/api/provider", { headers: { cookie } });
+  assert.deepEqual(await none.json(), { state: "none", hubId: null, url: null });
+
+  await h.link.enrol({ backend: "https://adsumus.example.com", code: "GOOD", hubVersion: "0.3.0" });
+  const connected = await (await h.call("/api/provider", { headers: { cookie } })).json();
+  assert.deepEqual(connected, { state: "connected", hubId: "hub_1", url: "https://adsumus.example.com" });
+  assert.equal(JSON.stringify(connected).includes(secret), false);
+
+  answer = 401;
+  assert.equal(await h.link.checkin({ hubVersion: "0.3.0", floors: 1, staff: 1 }), "revoked");
+  const revoked = await (await h.call("/api/provider", { headers: { cookie } })).json();
+  assert.deepEqual(revoked, { state: "revoked", hubId: "hub_1", url: "https://adsumus.example.com" });
+  assert.equal(JSON.stringify(revoked).includes(secret), false);
+  const diag = await (await h.call("/api/diagnostics", { headers: { cookie } })).json();
+  assert.equal(diag.connected, false);
+  assert.equal(diag.revoked, true);
+});
+
+test("opening support or sending diagnostics after revoke is refused as revoked, not as not enrolled", async () => {
+  const h = hub();
+  await h.auth.addUser({ username: "ethan", displayName: "Ethan", role: "owner", password: OWNER.password });
+  const signed = await h.post("/api/login", { username: "ethan", password: OWNER.password });
+  const headers = { cookie: signed.headers.get("set-cookie").split(";")[0], ...JSON_TYPE };
+
+  const fresh = await h.post("/api/support", { level: "view", minutes: 30 }, headers);
+  assert.equal(fresh.status, 409);
+  assert.equal((await fresh.json()).error, "not_enrolled");
+
+  let answer = 200;
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith("/api/hub/enrol")) {
+      return new Response(JSON.stringify({
+        hubId: "hub_1",
+        credential: "c".repeat(43),
+        tenant: { id: "ten_1", name: "Acme Plumbing", accent: "#0f6e6a", logo: null },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("{}", { status: answer, headers: { "content-type": "application/json" } });
+  };
+  const enrolled = hub({ fetchImpl });
+  await enrolled.auth.addUser({ username: "ethan", displayName: "Ethan", role: "owner", password: OWNER.password });
+  const again = await enrolled.post("/api/login", { username: "ethan", password: OWNER.password });
+  const owner = { cookie: again.headers.get("set-cookie").split(";")[0], ...JSON_TYPE };
+  await enrolled.link.enrol({ backend: "https://adsumus.example.com", code: "GOOD", hubVersion: "0.3.0" });
+  answer = 401;
+  assert.equal(await enrolled.link.checkin({ hubVersion: "0.3.0", floors: 0, staff: 0 }), "revoked");
+
+  const support = await enrolled.post("/api/support", { level: "view", minutes: 30 }, owner);
+  assert.equal(support.status, 409);
+  assert.deepEqual(await support.json(), { error: "revoked" });
+  const sent = await enrolled.post("/api/diagnostics", {}, owner);
+  assert.equal(sent.status, 409);
+  assert.deepEqual(await sent.json(), { error: "revoked" });
 });
 
 test("a hub that is not enrolled and has no backend address cannot print a join line", async () => {

@@ -214,7 +214,7 @@ test("a real hub enrols against the backend over a socket", async () => {
     const { tenant, install } = await (await post("/api/tenants", ACME)).json();
     const hubDb = openDb(":memory:");
     const link = new ProviderLink(hubDb);
-    assert.deepEqual(link.status(), { enrolled: false, url: null, hubId: null, tenantId: null });
+    assert.deepEqual(link.status(), { enrolled: false, revoked: false, url: null, hubId: null, tenantId: null });
 
     await assert.rejects(link.enrol({ backend: "http://example.com", code: install.code }), /https/);
     await assert.rejects(link.enrol({ backend: "not a url", code: install.code }), /URL/);
@@ -224,13 +224,80 @@ test("a real hub enrols against the backend over a socket", async () => {
 
     const out = await link.enrol({ backend: url, code: install.code, hubVersion: "0.1.0" });
     assert.equal(out.tenant.name, "Acme Plumbing");
-    assert.deepEqual(link.status(), { enrolled: true, url, hubId: out.hubId, tenantId: tenant.id });
+    assert.deepEqual(link.status(), { enrolled: true, revoked: false, url, hubId: out.hubId, tenantId: tenant.id });
     assert.equal(new Site(hubDb).name(), "Acme Plumbing");
     assert.equal(await link.verify(), true);
     await assert.rejects(link.enrol({ backend: url, code: install.code }), /already enrolled/);
 
     await post("/api/hubs/revoke", { hubId: out.hubId });
     assert.equal(await link.verify(), false);
+    hubDb.close();
+  } finally {
+    await new Promise((r) => { server.close(r); server.closeAllConnections(); });
+  }
+});
+
+test("after the provider revokes a hub, the hub stops counting as enrolled and can enrol again with a new code", async () => {
+  const { app, post } = backend();
+  const server = await serve(app, { host: "127.0.0.1", port: 0 });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const { tenant, install } = await (await post("/api/tenants", ACME)).json();
+    const hubDb = openDb(":memory:");
+    const link = new ProviderLink(hubDb);
+    const { hubId } = await link.enrol({ backend: url, code: install.code, hubVersion: "0.1.0" });
+
+    await post("/api/hubs/revoke", { hubId });
+    assert.equal(await link.checkin({ hubVersion: "0.1.0", floors: 1, staff: 1 }), "revoked");
+    const stopped = link.status();
+    assert.equal(stopped.enrolled, false);
+    assert.equal(stopped.revoked, true);
+    assert.equal(stopped.hubId, hubId);
+    assert.equal(stopped.url, url);
+    assert.equal(stopped.tenantId, tenant.id);
+    assert.equal(JSON.stringify(stopped).includes("credential"), false);
+    assert.equal(await link.checkin({ hubVersion: "0.1.0", floors: 1, staff: 1 }), "not_enrolled");
+
+    const fresh = (await (await post("/api/tenant/code", { tenantId: tenant.id })).json()).install;
+    const again = await link.enrol({ backend: url, code: fresh.code, hubVersion: "0.1.0" });
+    assert.notEqual(again.hubId, hubId);
+    assert.equal(link.status().enrolled, true);
+    assert.equal(link.status().revoked, false);
+    assert.equal(await link.verify(), true);
+    hubDb.close();
+  } finally {
+    await new Promise((r) => { server.close(r); server.closeAllConnections(); });
+  }
+});
+
+test("enrol refuses a second time until the hub is revoked or --replace is passed", async () => {
+  const { app, post, call } = backend();
+  const server = await serve(app, { host: "127.0.0.1", port: 0 });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const { tenant, install } = await (await post("/api/tenants", ACME)).json();
+    const other = await (await post("/api/tenants", { ...ACME, name: "Bolt Electric" })).json();
+    const hubDb = openDb(":memory:");
+    const link = new ProviderLink(hubDb);
+    const first = await link.enrol({ backend: url, code: install.code, hubVersion: "0.1.0" });
+    const oldCredential = hubDb.prepare("SELECT value FROM meta WHERE key = ?").get("provider_credential").value;
+    const stranger = await (await post("/api/hub/enrol", { code: other.install.code }, JSON_TYPE)).json();
+
+    const second = (await (await post("/api/tenant/code", { tenantId: tenant.id })).json()).install;
+    await assert.rejects(link.enrol({ backend: url, code: second.code, hubVersion: "0.1.0" }), /already enrolled/);
+    assert.equal((await call("/api/hub/me", { headers: { authorization: `Bearer ${oldCredential}` } })).status, 200, "a refused enrol does not spend the new code or drop the live credential");
+
+    const replaced = await link.enrol({ backend: url, code: second.code, hubVersion: "0.1.0", replace: true });
+    assert.notEqual(replaced.hubId, first.hubId);
+    assert.equal(link.status().enrolled, true);
+    assert.equal(link.status().hubId, replaced.hubId);
+    assert.notEqual(hubDb.prepare("SELECT value FROM meta WHERE key = ?").get("provider_credential").value, oldCredential);
+    assert.equal(await link.verify(), true);
+    assert.equal((await call("/api/hub/me", { headers: { authorization: `Bearer ${oldCredential}` } })).status, 401);
+    assert.equal((await call("/api/hub/me", { headers: { authorization: `Bearer ${stranger.credential}` } })).status, 200, "a credential from another tenant is not retired");
+    const detail = await (await call(`/api/tenant?id=${tenant.id}`, { headers: OP })).json();
+    assert.equal(detail.hubs.find((h) => h.id === first.hubId).revokedBy, replaced.hubId);
+    assert.equal(detail.hubs.find((h) => h.id === replaced.hubId).revokedAt, null);
     hubDb.close();
   } finally {
     await new Promise((r) => { server.close(r); server.closeAllConnections(); });

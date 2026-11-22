@@ -13,7 +13,10 @@ let data = null; // { agents, floors, commands, now, at }
 let me = null;
 let setupNeeded = false;
 let support = null;
+let providerLink = null;
 let timer = null;
+
+const REVOKED = "Your provider has revoked this hub. It has stopped checking in. Enrol again with a new install code.";
 
 // h("div", { class: "x" }, child, "text") — attributes set to null or false are skipped.
 function h(tag, attrs = {}, ...children) {
@@ -92,8 +95,12 @@ $("signout").addEventListener("click", async () => {
 async function refresh() {
   clearTimeout(timer);
   try {
-    const [agents, floors, commands, supportNow] = await Promise.all([api("/api/agents"), api("/api/floors"), api("/api/commands"), api("/api/support").catch(() => null)]);
+    const [agents, floors, commands, supportNow, providerNow] = await Promise.all([
+      api("/api/agents"), api("/api/floors"), api("/api/commands"),
+      api("/api/support").catch(() => null), api("/api/provider").catch(() => null),
+    ]);
     support = supportNow;
+    providerLink = providerNow;
     data = { agents: agents.agents, floors: floors.floors, commands: commands.commands, pending: commands.pending || [], now: agents.now, at: Date.now() };
     $("stale").hidden = true;
   } catch (err) {
@@ -264,6 +271,13 @@ function draw() {
   const view = buildView({ ...data, now, filter: ui.filter, query: ui.query });
 
   $("summary").textContent = view.summary;
+
+  const revoked = providerLink?.state === "revoked";
+  $("provider-banner").hidden = !revoked;
+  if (revoked) {
+    const backend = providerLink.url || "https://…";
+    $("provider-banner-text").textContent = `${REVOKED} sudo adsumus-hub enrol --backend ${backend} --code …`;
+  }
 
   const open = support?.active;
   $("support-banner").hidden = !open;
@@ -534,7 +548,11 @@ $("support-form").addEventListener("submit", async (event) => {
   try {
     const res = await fetch("/api/support", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ level: f.level.value, minutes: Number(f.minutes.value) }) });
     const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(out.error === "not_enrolled" ? "This hub is not connected to a provider." : out.message || "Your provider could not be reached, so nothing was granted.");
+    if (!res.ok) {
+      throw new Error(out.error === "revoked" ? REVOKED
+        : out.error === "not_enrolled" ? "This hub is not connected to a provider."
+          : out.message || "Your provider could not be reached, so nothing was granted.");
+    }
     $("support").close();
     flash("Remote support is open. Your provider can now see this page; it ends on its own.");
     refresh();
@@ -568,7 +586,11 @@ $("diag-open").addEventListener("click", async () => {
     $("diag-history").textContent = last
       ? `Last sent ${new Date(last.sentAt).toLocaleString()} by ${last.sentBy}. ${out.sent.length} sent in all.`
       : "Nothing has been sent from this hub before.";
-    if (!out.connected) {
+    if (out.revoked) {
+      $("diag-send").disabled = true;
+      $("diag-error").textContent = REVOKED;
+      $("diag-error").hidden = false;
+    } else if (!out.connected) {
       $("diag-send").disabled = true;
       $("diag-error").textContent = "This hub is not connected to a provider, so there is nowhere to send it.";
       $("diag-error").hidden = false;
@@ -586,7 +608,7 @@ $("diag-form").addEventListener("submit", async (event) => {
   try {
     const res = await fetch("/api/diagnostics", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: event.target.elements.note.value }) });
     const out = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(out.message || "The hub could not send it.");
+    if (!res.ok) throw new Error(out.error === "revoked" ? REVOKED : out.message || "The hub could not send it.");
     $("diag").close();
     flash("Sent to your provider. They can now read it; it is deleted on their side after 30 days.");
   } catch (err) {

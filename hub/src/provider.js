@@ -9,6 +9,7 @@ const KEYS = {
   url: "provider_url",
   hubId: "provider_hub_id",
   credential: "provider_credential",
+  revokedAt: "provider_revoked_at",
   tenantId: "tenant_id",
   accent: "tenant_accent",
   logo: "tenant_logo",
@@ -23,6 +24,7 @@ export class ProviderLink {
     this.q = {
       get: db.prepare("SELECT value FROM meta WHERE key = ?"),
       put: db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
+      del: db.prepare("DELETE FROM meta WHERE key = ?"),
     };
   }
 
@@ -30,12 +32,27 @@ export class ProviderLink {
     return this.q.get.get(key)?.value ?? null;
   }
 
-  // { enrolled, url, hubId, tenantId } — never the credential.
-  status() {
-    return { enrolled: Boolean(this.#get(KEYS.credential)), url: this.#get(KEYS.url), hubId: this.#get(KEYS.hubId), tenantId: this.#get(KEYS.tenantId) };
+  // The backend has rejected the stored credential. Drop that secret and
+  // remember when, so the hub stops calling and can enrol again. Idempotent.
+  #markRevoked() {
+    if (!this.#get(KEYS.credential)) return;
+    this.q.del.run(KEYS.credential);
+    this.q.put.run(KEYS.revokedAt, new Date().toISOString());
   }
 
-  async enrol({ backend, code, hubVersion }) {
+  // { enrolled, revoked, url, hubId, tenantId } — never the credential.
+  status() {
+    const credential = this.#get(KEYS.credential);
+    return {
+      enrolled: Boolean(credential),
+      revoked: Boolean(this.#get(KEYS.revokedAt)) && !credential,
+      url: this.#get(KEYS.url),
+      hubId: this.#get(KEYS.hubId),
+      tenantId: this.#get(KEYS.tenantId),
+    };
+  }
+
+  async enrol({ backend, code, hubVersion, replace = false }) {
     let base;
     try {
       base = new URL(backend);
@@ -44,14 +61,17 @@ export class ProviderLink {
     }
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
     if (base.protocol !== "https:" && !(base.protocol === "http:" && (local || this.allowHttp))) throw new Error("backend must be an https:// address");
-    if (this.status().enrolled) throw new Error("this hub is already enrolled; a hub enrols once");
+    if (this.status().enrolled && replace !== true) throw new Error("this hub is already enrolled; a hub enrols once");
+    // Sent only when overwriting a credential the backend still accepts, so it
+    // can retire that hub. A revoked hub has already forgotten the secret.
+    const previous = replace === true ? this.#get(KEYS.credential) : null;
 
     let res;
     try {
       res = await this.fetch(new URL("/api/hub/enrol", base), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code, hubVersion }),
+        body: JSON.stringify({ code, hubVersion, ...(previous ? { replaceCredential: previous } : {}) }),
       });
     } catch (err) {
       throw new Error(`could not reach the backend: ${err.cause?.code || err.message}`);
@@ -65,6 +85,7 @@ export class ProviderLink {
     this.q.put.run(KEYS.url, base.origin);
     this.q.put.run(KEYS.hubId, out.hubId);
     this.q.put.run(KEYS.credential, out.credential);
+    this.q.del.run(KEYS.revokedAt);
     this.q.put.run(KEYS.tenantId, out.tenant.id);
     if (out.tenant.accent) this.q.put.run(KEYS.accent, out.tenant.accent);
     if (out.tenant.logo) this.q.put.run(KEYS.logo, out.tenant.logo);
@@ -85,7 +106,10 @@ export class ProviderLink {
         headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
         body: JSON.stringify({ hubVersion, floors, staff }),
       });
-      if (res.status === 401) return "revoked";
+      if (res.status === 401) {
+        this.#markRevoked();
+        return "revoked";
+      }
       if (!res.ok) return "unreachable";
       const out = await res.json().catch(() => ({}));
       // The version the provider wants this hub on. Installing it is the packaging phase's job.
@@ -110,6 +134,10 @@ export class ProviderLink {
       });
     } catch (err) {
       throw new Error(`could not reach your provider (${err.cause?.code || err.message})`);
+    }
+    if (res.status === 401) {
+      this.#markRevoked();
+      throw new Error("your provider no longer accepts this hub");
     }
     if (!res.ok) throw new Error(`your provider answered ${res.status}`);
     return res.json();
@@ -146,7 +174,10 @@ export class ProviderLink {
     } catch (err) {
       throw Object.assign(new Error(`could not reach your provider (${err.cause?.code || err.message})`), { code: "unreachable" });
     }
-    if (res.status === 401) throw Object.assign(new Error("your provider no longer accepts this hub"), { code: "revoked" });
+    if (res.status === 401) {
+      this.#markRevoked();
+      throw Object.assign(new Error("your provider no longer accepts this hub"), { code: "revoked" });
+    }
     if (res.status === 413) throw Object.assign(new Error("the bundle is too large"), { code: "too_large" });
     if (!res.ok) throw Object.assign(new Error(`your provider answered ${res.status}`), { code: "refused" });
     const out = await res.json();
@@ -164,7 +195,15 @@ export class ProviderLink {
     const { url } = this.status();
     const credential = this.#get(KEYS.credential);
     if (!url || !credential) return false;
-    const res = await this.fetch(new URL("/api/hub/me", url), { headers: { authorization: `Bearer ${credential}` } });
-    return res.ok;
+    try {
+      const res = await this.fetch(new URL("/api/hub/me", url), { headers: { authorization: `Bearer ${credential}` } });
+      if (res.status === 401) {
+        this.#markRevoked();
+        return false;
+      }
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 }

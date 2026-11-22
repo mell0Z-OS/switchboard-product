@@ -364,7 +364,7 @@ $("code-new").addEventListener("click", async () => {
 
 $("hubs").addEventListener("click", async (event) => {
   const hubId = event.target.dataset?.revoke;
-  if (!hubId || !confirm(`Revoke ${hubId}? That hub can no longer reach the backend until it enrols again with a new code.`)) return;
+  if (!hubId || !confirm(`Revoke ${hubId}? The hub will learn on its next check-in, stop contacting the backend, and can enrol again with a new install code.`)) return;
   try {
     await api("/api/hubs/revoke", { hubId });
     await showTenant(openTenant);
