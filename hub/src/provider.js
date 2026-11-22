@@ -18,9 +18,12 @@ const KEYS = {
 
 export class ProviderLink {
   // allowHttp is for testing a backend on the local network only.
-  constructor(db, { fetchImpl = fetch, allowHttp = false } = {}) {
+  constructor(db, { fetchImpl = fetch, allowHttp = false, timeoutMs = 15_000, pollTimeoutMs } = {}) {
     this.fetch = fetchImpl;
     this.allowHttp = allowHttp;
+    this.timeoutMs = timeoutMs;
+    // The provider holds a support poll open for 20s. The poll must outlast that.
+    this.pollTimeoutMs = pollTimeoutMs ?? Math.max(timeoutMs, 30_000);
     this.q = {
       get: db.prepare("SELECT value FROM meta WHERE key = ?"),
       put: db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
@@ -30,6 +33,25 @@ export class ProviderLink {
 
   #get(key) {
     return this.q.get.get(key)?.value ?? null;
+  }
+
+  // A hung provider must not pin the caller. The signal aborts a real fetch.
+  // AbortSignal.timeout does not keep the process alive by itself, so a
+  // ref'd timer rejects too when a stand-in fetch ignores the signal.
+  #fetch(url, init, { poll = false } = {}) {
+    const ms = poll ? this.pollTimeoutMs : this.timeoutMs;
+    const signal = AbortSignal.timeout(ms);
+    let timer;
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error("timed out"), { name: "TimeoutError" })), ms);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    return Promise.race([this.fetch(url, { ...init, signal }), expired]).finally(() => clearTimeout(timer));
+  }
+
+  #offline(err) {
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") return "timed out";
+    return err.cause?.code || err.message;
   }
 
   // The backend has rejected the stored credential. Drop that secret and
@@ -68,13 +90,13 @@ export class ProviderLink {
 
     let res;
     try {
-      res = await this.fetch(new URL("/api/hub/enrol", base), {
+      res = await this.#fetch(new URL("/api/hub/enrol", base), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ code, hubVersion, ...(previous ? { replaceCredential: previous } : {}) }),
       });
     } catch (err) {
-      throw new Error(`could not reach the backend: ${err.cause?.code || err.message}`);
+      throw new Error(`could not reach the backend: ${this.#offline(err)}`);
     }
     if (res.status === 401) throw new Error("that install code is wrong, already used, or expired");
     if (res.status === 429) throw new Error("too many wrong codes from this address; wait ten minutes");
@@ -101,7 +123,7 @@ export class ProviderLink {
     const credential = this.#get(KEYS.credential);
     if (!url || !credential) return "not_enrolled";
     try {
-      const res = await this.fetch(new URL("/api/hub/checkin", url), {
+      const res = await this.#fetch(new URL("/api/hub/checkin", url), {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
         body: JSON.stringify({ hubVersion, floors, staff }),
@@ -121,19 +143,19 @@ export class ProviderLink {
   }
 
   // Remote support calls. All go out from the hub; nothing comes in.
-  async #support(path, { method = "POST", body } = {}) {
+  async #support(path, { method = "POST", body, poll = false } = {}) {
     const { url } = this.status();
     const credential = this.#get(KEYS.credential);
     if (!url || !credential) throw new Error("this hub is not connected to a provider");
     let res;
     try {
-      res = await this.fetch(new URL(path, url), {
+      res = await this.#fetch(new URL(path, url), {
         method,
         headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
         body: body === undefined ? undefined : JSON.stringify(body),
-      });
+      }, { poll });
     } catch (err) {
-      throw new Error(`could not reach your provider (${err.cause?.code || err.message})`);
+      throw new Error(`could not reach your provider (${this.#offline(err)})`);
     }
     if (res.status === 401) {
       this.#markRevoked();
@@ -158,7 +180,7 @@ export class ProviderLink {
   }
 
   supportPoll(id) {
-    return this.#support(`/api/hub/support/poll?id=${encodeURIComponent(id)}`, { method: "GET" });
+    return this.#support(`/api/hub/support/poll?id=${encodeURIComponent(id)}`, { method: "GET", poll: true });
   }
 
   supportReply(body) {
@@ -172,13 +194,13 @@ export class ProviderLink {
     if (!url || !credential) throw Object.assign(new Error("this hub is not connected to a provider"), { code: "not_enrolled" });
     let res;
     try {
-      res = await this.fetch(new URL("/api/hub/diagnostics", url), {
+      res = await this.#fetch(new URL("/api/hub/diagnostics", url), {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
         body: JSON.stringify(body),
       });
     } catch (err) {
-      throw Object.assign(new Error(`could not reach your provider (${err.cause?.code || err.message})`), { code: "unreachable" });
+      throw Object.assign(new Error(`could not reach your provider (${this.#offline(err)})`), { code: "unreachable" });
     }
     if (res.status === 401) {
       this.#markRevoked();
@@ -202,7 +224,7 @@ export class ProviderLink {
     const credential = this.#get(KEYS.credential);
     if (!url || !credential) return false;
     try {
-      const res = await this.fetch(new URL("/api/hub/me", url), { headers: { authorization: `Bearer ${credential}` } });
+      const res = await this.#fetch(new URL("/api/hub/me", url), { headers: { authorization: `Bearer ${credential}` } });
       if (res.status === 401) {
         this.#markRevoked();
         return false;
