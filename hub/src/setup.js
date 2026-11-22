@@ -43,6 +43,19 @@ export class Setup {
     return this.q.owners.get().n === 0;
   }
 
+  // For the install run: whether the wizard link is missing or past its date.
+  linkState() {
+    if (!this.needed()) return { expired: false, missing: false };
+    const stored = this.q.get.get("setup_token")?.value;
+    if (!stored) return { expired: false, missing: true };
+    try {
+      const { expires } = JSON.parse(stored);
+      return { expired: this.clock() > expires, missing: false };
+    } catch {
+      return { expired: false, missing: true };
+    }
+  }
+
   // A fresh setup token (replacing any earlier one), or null once set up.
   // days: how long the link works. One day by default; a hub that is boxed
   // and shipped needs longer (at most 60).

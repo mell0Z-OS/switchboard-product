@@ -18,6 +18,8 @@
 //   RELEASE_GNUPGHOME   folder holding the signing key; keep it off REPO_DIR
 //   QUIET_AFTER_MIN     minutes of silence before a hub is flagged quiet (default 10)
 //   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM   email to tenant contacts (off when unset)
+//   SMTP_URL            smtp://user:pass@host:587 for mail-bot (optional)
+//   MAIL_FROM           the From address mail-bot uses when SMTP_URL is set
 //   HOST                address to listen on                      (default 127.0.0.1)
 //   PORT                port                                      (default 7430)
 //   DEV_NO_AUTH         1 = loopback is signed in as dev@localhost (PGlite only)
@@ -31,9 +33,10 @@ import { createApp } from "../src/app.js";
 import { append } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createHealth } from "../src/health.js";
+import { createMail, createMailBot, smtpFromEnv } from "../src/mail.js";
+import { transportFromEnv } from "../src/smtp.js";
 import { createReleases } from "../src/releases.js";
 import { createDiagnostics } from "../src/diagnostics.js";
-import { createMail, smtpFromEnv } from "../src/mail.js";
 import { ensureKey } from "../src/repo.js";
 import { serve } from "../../shared/server.js";
 
@@ -48,7 +51,7 @@ async function open() {
 }
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 24);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 26);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -98,7 +101,8 @@ async function main([cmd, sub, arg]) {
   const tenants = createTenants({ db, codeDays: Number(env.INSTALL_CODE_DAYS || 7), publicUrl });
   const health = createHealth({ db, quietAfterMin: Number(env.QUIET_AFTER_MIN || 10) });
   const mail = createMail({ db, ...(await smtpFromEnv(env)) });
-  const app = createApp({ db, auth, tenants, health, releases, mail, publicUrl: publicUrl || null, version: pkg.version, publicDir: join(here, "../public") });
+  const mailbot = createMailBot({ db, transport: transportFromEnv(env) });
+  const app = createApp({ db, auth, tenants, health, releases, mail, mailbot, publicUrl: publicUrl || null, version: pkg.version, publicDir: join(here, "../public") });
   const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-adsumus", error: `sweep: ${err.message}` })));
   const sweeper = setInterval(sweep, 30_000);
   // Diagnostics bundles older than 30 days are deleted, checked hourly.

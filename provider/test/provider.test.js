@@ -29,7 +29,7 @@ before(async () => {
   );
   jwk = { ...(await crypto.subtle.exportKey("jwk", keys.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
   db = await testDb();
-  assert.deepEqual(await migrate(db), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_messages.sql"]);
+  assert.deepEqual(await migrate(db), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_mail.sql", "008_messages.sql"]);
 });
 
 after(() => db.close());
@@ -95,7 +95,22 @@ test("a transaction rolls back when its function throws, and keeps the write whe
 test("migrations are recorded and run once", async () => {
   assert.deepEqual(await migrate(db), []);
   const rows = (await db.query("SELECT name FROM schema_migrations")).rows;
-  assert.deepEqual(rows.map((r) => r.name).sort(), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_messages.sql"]);
+  assert.deepEqual(rows.map((r) => r.name).sort(), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_mail.sql", "008_messages.sql"]);
+});
+
+test("either deployed mail migration can be upgraded without replaying it", async () => {
+  for (const [missing, tables] of [["008_mail.sql", "ship_tokens, letters"], ["008_messages.sql", "messages"]]) {
+    const upgrade = await testDb();
+    try {
+      await migrate(upgrade);
+      await upgrade.exec(`DROP TABLE ${tables}`);
+      await upgrade.query("DELETE FROM schema_migrations WHERE name = $1", [missing]);
+      assert.deepEqual(await migrate(upgrade), [missing]);
+      assert.deepEqual(await migrate(upgrade), []);
+    } finally {
+      await upgrade.close();
+    }
+  }
 });
 
 test("records cannot be changed, deleted or truncated", async () => {

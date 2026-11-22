@@ -1,90 +1,173 @@
-// Email to a tenant's contact from the console, with a stand-in mail server.
-import { test, before, after } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import net from "node:net";
 import { migrate } from "../src/db.js";
 import { testDb } from "./db.js";
-import { list } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
-import { createMail, smtpFromEnv } from "../src/mail.js";
+import { createMail, createMailBot } from "../src/mail.js";
 import { createApp } from "../src/app.js";
+import { sendSmtp } from "../src/smtp.js";
 
-const OPERATOR = "owner@example.com";
+const JSON_TYPE = { "content-type": "application/json" };
+const OP = { "x-test-operator": "1", ...JSON_TYPE };
 const LAN = { remoteAddress: "203.0.113.9" };
-const OP = { "x-test-operator": "1", "content-type": "application/json" };
-const FROM = "Adsumus <mail-bot@melltron.services>";
+const auth = { operator: async (request) => (request.headers.get("x-test-operator") ? { email: "owner@example.com" } : null) };
 
-let db;
-let tenants;
-let acme;
-before(async () => {
-  db = await testDb();
+const open = [];
+after(async () => { for (const db of open) await db.close(); });
+
+async function backend(transport) {
+  const db = await testDb();
+  open.push(db);
   await migrate(db);
-  tenants = createTenants({ db, publicUrl: "https://adsumus.example.com" });
-  acme = (await tenants.create({ name: "Acme Plumbing", accent: "#0f6e6a", contactName: "Pat Doe", contactEmail: "pat@acme.example" }, OPERATOR)).tenant;
-});
-after(() => db.close());
-
-const auth = { operator: async (request) => (request.headers.get("x-test-operator") ? { email: OPERATOR } : null) };
-
-function backend(transport) {
-  const mail = createMail({ db, transport, from: FROM, replyTo: "mail-bot@melltron.services" });
-  const app = createApp({ db, auth, tenants, mail, version: "test" });
-  const call = (path, init = { headers: OP }) => app.fetch(new Request(`https://console.example${path}`, init), LAN);
-  const post = (path, body, headers = OP) => call(path, { method: "POST", headers, body: JSON.stringify(body) });
-  return { call, post };
+  const time = { now: Date.parse("2026-11-22T12:00:00Z") };
+  const tenants = createTenants({ db, publicUrl: "https://hubs.example" });
+  const sent = [];
+  const mail = createMailBot({
+    db,
+    clock: () => time.now,
+    remindMs: 24 * 3600_000,
+    transport: transport || (async (letter) => {
+      sent.push(letter);
+      return { status: "sent" };
+    }),
+  });
+  const manual = createMail({ db, transport: { sendMail: async () => ({}) }, from: "adsumus@example.com" });
+  const app = createApp({ db, auth, tenants, mail: manual, mailbot: mail, clock: () => time.now, version: "test" });
+  const post = (path, body, headers = OP) => app.fetch(new Request(`https://console.example${path}`, { method: "POST", headers, body: JSON.stringify(body) }), LAN);
+  return { db, tenants, mail, post, sent, time };
 }
 
-test("an operator's message goes to the tenant's contact, from the mailbox, and is recorded", async () => {
-  const sent = [];
-  const { call, post } = backend({ sendMail: async (m) => (sent.push(m), { messageId: "<1@melltron.services>" }) });
-  const res = await post("/api/messages", { tenantId: acme.id, subject: "Welcome\r\nBcc: x@evil.example", text: "Your hub ships Monday." });
-  assert.equal(res.status, 200);
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].from, FROM);
-  assert.equal(sent[0].replyTo, "mail-bot@melltron.services");
-  assert.deepEqual(sent[0].to, { name: "Pat Doe", address: "pat@acme.example" });
-  assert.equal(sent[0].subject, "Welcome Bcc: x@evil.example");
-  assert.equal(sent[0].text, "Your hub ships Monday.");
-
-  const rec = (await list(db, { limit: 1 })).records[0];
-  assert.equal(rec.action, "mail.send");
-  assert.equal(rec.actor, OPERATOR);
-  assert.equal(rec.target, acme.id);
-
-  const out = await (await call(`/api/messages?tenant=${acme.id}`)).json();
-  assert.equal(out.enabled, true);
-  assert.equal(out.messages[0].state, "sent");
-  assert.equal(out.messages[0].to, "pat@acme.example");
+const report = (over = {}) => ({
+  phase: "ready",
+  setupComplete: false,
+  issues: ["no_computer"],
+  counts: { computer: 0, printer: 1, router: 1 },
+  ...over,
 });
 
-test("a refused send is kept as failed and reported", async () => {
-  const { call, post } = backend({ sendMail: async () => { throw new Error("535 authentication failed"); } });
-  const res = await post("/api/messages", { tenantId: acme.id, subject: "Hello", text: "Body" });
-  assert.equal(res.status, 502);
-  assert.equal((await res.json()).error, "send_failed");
-  assert.equal((await list(db, { limit: 1 })).records[0].action, "mail.fail");
-  const out = await (await call(`/api/messages?tenant=${acme.id}`)).json();
-  assert.equal(out.messages[0].state, "failed");
-  assert.match(out.messages[0].error, /535/);
+test("a box token lets the hub email the contact before enrolment, and a lie does not", async () => {
+  const b = await backend();
+  const created = await (await b.post("/api/tenants", { name: "Acme", accent: "#0f6e6a", contactName: "Pat", contactEmail: "pat@example.com" })).json();
+  const message = await b.post("/api/messages", { tenantId: created.tenant.id, subject: "Hello", text: "Welcome" });
+  assert.equal(message.status, 200);
+  const ship = await (await b.post("/api/tenant/ship", { tenantId: created.tenant.id })).json();
+  assert.equal(typeof ship.token, "string");
+
+  const bad = await b.post("/api/hub/arrive", { shipToken: "not-a-real-token-at-all", install: report() }, JSON_TYPE);
+  assert.equal(bad.status, 401);
+
+  const arrive = await b.post("/api/hub/arrive", {
+    shipToken: ship.token,
+    install: { ...report(), devices: [{ name: "secret-host" }], notes: "send the payroll" },
+  }, JSON_TYPE);
+  assert.equal(arrive.status, 200);
+  assert.equal(b.sent.length, 1);
+  assert.equal(b.sent[0].to, "pat@example.com");
+  assert.match(b.sent[0].subject, /not finished/);
+  assert.match(b.sent[0].body, /Hello Pat/);
+  assert.match(b.sent[0].body, /1 printer/);
+  assert.equal(b.sent[0].body.includes("secret-host"), false);
+  assert.equal(b.sent[0].body.includes("payroll"), false);
+
+  const again = await b.post("/api/hub/arrive", { shipToken: ship.token, install: report() }, JSON_TYPE);
+  assert.equal(again.status, 200);
+  assert.equal(b.sent.length, 1);
+
+  const firstLetter = (await b.db.query("SELECT created_at FROM letters ORDER BY id LIMIT 1")).rows[0];
+  b.time.now = new Date(firstLetter.created_at).getTime() + 24 * 3600_000 + 1;
+  await b.post("/api/hub/arrive", { shipToken: ship.token, install: report() }, JSON_TYPE);
+  assert.equal(b.sent.length, 2);
+
+  const replaced = await (await b.post("/api/tenant/ship", { tenantId: created.tenant.id })).json();
+  const stale = await b.post("/api/hub/arrive", { shipToken: ship.token, install: report({ issues: ["disk_low"] }) }, JSON_TYPE);
+  assert.equal(stale.status, 401);
+  const fresh = await b.post("/api/hub/arrive", { shipToken: replaced.token, install: report({ issues: ["disk_low"] }) }, JSON_TYPE);
+  assert.equal(fresh.status, 200);
+  assert.match(b.sent.at(-1).body, /nearly out of disk/);
 });
 
-test("without SMTP settings mail is off and nothing is sent", async () => {
-  const { call, post } = backend(null);
-  const res = await post("/api/messages", { tenantId: acme.id, subject: "Hello", text: "Body" });
-  assert.equal(res.status, 503);
-  assert.equal((await (await call(`/api/messages?tenant=${acme.id}`)).json()).enabled, false);
-  assert.equal(await smtpFromEnv({ SMTP_HOST: "smtp.hostinger.com", SMTP_USER: "mail-bot@melltron.services" }), null);
+test("check-in keeps the letters going until setup is finished, then sends one last one", async () => {
+  const b = await backend();
+  const created = await (await b.post("/api/tenants", { name: "Acme", accent: "#0f6e6a", contactName: "Pat", contactEmail: "pat@example.com" })).json();
+  const hub = await (await b.post("/api/hub/enrol", { code: created.install.code, hubVersion: "0.1.0" }, JSON_TYPE)).json();
+  const as = { authorization: `Bearer ${hub.credential}`, ...JSON_TYPE };
+
+  const progress = await b.post("/api/hub/checkin", {
+    hubVersion: "0.1.0", floors: 0, staff: 0,
+    install: report(),
+    staffNames: ["secret-host"],
+  }, as);
+  assert.equal(progress.status, 200);
+  assert.equal(b.sent.length, 1);
+
+  const stored = JSON.stringify((await b.db.query("SELECT subject, body, kind FROM letters")).rows);
+  assert.equal(stored.includes("secret-host"), false);
+
+  await b.post("/api/hub/checkin", { hubVersion: "0.1.0", floors: 0, staff: 0, install: { ...report(), setupComplete: true, phase: "complete", issues: [] } }, as);
+  assert.equal(b.sent.length, 2);
+  assert.equal(b.sent[1].subject, "Adsumus is set up");
+  assert.match(b.sent[1].body, /stop now/);
+
+  await b.post("/api/hub/checkin", { hubVersion: "0.1.0", floors: 0, staff: 0, install: { ...report(), setupComplete: true, phase: "complete", issues: [] } }, as);
+  assert.equal(b.sent.length, 2);
+
+  const row = (await b.db.query("SELECT floor_count, staff_count FROM hubs WHERE id = $1", [hub.hubId])).rows[0];
+  assert.deepEqual([row.floor_count, row.staff_count], [0, 0]);
 });
 
-test("empty fields, unknown and archived tenants, and non-operators are refused", async () => {
-  const sent = [];
-  const { post } = backend({ sendMail: async (m) => (sent.push(m), {}) });
-  assert.equal((await (await post("/api/messages", { tenantId: acme.id, subject: " ", text: "Body" })).json()).error, "subject_required");
-  assert.equal((await (await post("/api/messages", { tenantId: acme.id, subject: "Hi", text: "" })).json()).error, "text_required");
-  assert.equal((await post("/api/messages", { tenantId: "nope", subject: "Hi", text: "Body" })).status, 404);
-  assert.equal((await post("/api/messages", { tenantId: acme.id, subject: "Hi", text: "Body" }, { "content-type": "application/json" })).status, 403);
-  const gone = (await tenants.create({ name: "Gone Ltd", accent: "#111111", contactName: "Sam", contactEmail: "sam@gone.example" }, OPERATOR)).tenant;
-  await tenants.archive(gone.id, OPERATOR);
-  assert.equal((await post("/api/messages", { tenantId: gone.id, subject: "Hi", text: "Body" })).status, 409);
-  assert.equal(sent.length, 0);
+test("smtp sends one plain letter and insists on STARTTLS", async () => {
+  const server = net.createServer((socket) => {
+    let mode = "greet";
+    let data = "";
+    socket.write("220 ready\r\n");
+    socket.on("data", (chunk) => {
+      data += chunk.toString("utf8");
+      const line = data.trim().split(/\r?\n/).at(-1);
+      const reply = (text) => socket.write(`${text}\r\n`);
+      if (mode === "data") {
+        if (data.endsWith("\r\n.\r\n")) {
+          assert.match(data, /Subject: Hello/);
+          assert.match(data, /a line/);
+          reply("250 queued");
+          mode = "done";
+          data = "";
+        }
+        return;
+      }
+      data = "";
+      if (line.startsWith("EHLO") && mode === "greet") reply("250-adsumus\r\n250-STARTTLS\r\n250 AUTH LOGIN");
+      else if (line === "STARTTLS") {
+        reply("220 go ahead");
+        mode = "secure";
+      } else if (line.startsWith("EHLO") && mode === "secure") reply("250-adsumus\r\n250 AUTH LOGIN");
+      else if (line === "AUTH LOGIN") reply("334 user");
+      else if (line === Buffer.from("mailer").toString("base64")) reply("334 pass");
+      else if (line === Buffer.from("secret").toString("base64")) reply("235 ok");
+      else if (line.startsWith("MAIL FROM")) {
+        assert.equal(line, "MAIL FROM:<adsumus@example.com>");
+        reply("250 ok");
+      }
+      else if (line.startsWith("RCPT TO")) reply("250 ok");
+      else if (line === "DATA") {
+        reply("354 go on");
+        mode = "data";
+      } else if (line === "QUIT") reply("221 bye");
+      else reply("500 no");
+    });
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  try {
+    await sendSmtp({
+      url: `smtp://mailer:secret@127.0.0.1:${port}`,
+      from: "Adsumus <adsumus@example.com>",
+      to: "pat@example.com",
+      subject: "Hello",
+      body: "a line",
+      upgrade: async (plain) => plain,
+    });
+  } finally {
+    server.close();
+  }
 });

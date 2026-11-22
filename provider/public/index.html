@@ -167,8 +167,16 @@
         <p class="empty" id="diag-empty" hidden>Nothing sent.</p>
         <pre id="diag-view" hidden></pre>
 
+        <div class="panel" id="ship" hidden>
+          <h2>Box token</h2>
+          <p>Shown once. Pass it to <span class="code">provision-pi.sh --ship</span> before the Pi is boxed. From the moment that Pi is plugged in, mail-bot emails this tenant's contact until setup is finished. A new token replaces the previous one.</p>
+          <p class="code" id="ship-token"></p>
+          <div class="row"><button type="button" id="copy-ship">Copy token</button></div>
+        </div>
+
         <div class="head">
           <h2>Install codes</h2>
+          <button type="button" id="ship-new">Prepare a box</button>
           <button type="button" id="code-new">New install code</button>
         </div>
         <div class="scroll">

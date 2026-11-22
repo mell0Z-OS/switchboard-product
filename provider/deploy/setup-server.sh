@@ -84,6 +84,9 @@ REPO_DIR="/var/lib/mell0z-adsumus/repo"
 RELEASE_GNUPGHOME="/var/lib/mell0z-adsumus/gnupg"
 INSTALL_CODE_DAYS="7"
 QUIET_AFTER_MIN="10"
+# Mail the tenant contact until first setup finishes. Leave unset to keep the letters unsent.
+# SMTP_URL="smtp://user:password@smtp.example.com:587"
+# MAIL_FROM="adsumus@example.com"
 HOST="127.0.0.1"
 PORT="7430"
 EOF
