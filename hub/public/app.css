@@ -59,7 +59,7 @@ a:hover { color: var(--ink); }
    stacked beside it, then the page title. */
 .page__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); }
 /* The column is only as wide as the definition, so the buttons sit right beside it. */
-.page__emblem { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: min(100%, 255px); padding-left: var(--space-4); }
+.page__emblem { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: min(100%, 20rem); padding-left: var(--space-4); }
 .anim-mark.page__mark { width: 165px; height: 165px; }
 /* The four page buttons, two by two. Staff actions join the same grid. */
 .page__stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); width: min(100%, 400px); }
@@ -75,10 +75,10 @@ a:hover { color: var(--ink); }
 .defn p { margin: 0; }
 /* The word, then the pronunciation centred on the line beneath it. */
 .defn__head { display: flex; flex-direction: column; align-items: center; font-size: 13px; line-height: 1.3; }
-.defn__gram { font-size: 10px; white-space: nowrap; }
+.defn__gram { font-size: 13px; white-space: nowrap; }
 .defn__word { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; letter-spacing: 0.02em; }
 .defn__gram { font-style: italic; }
-.defn__body { margin-top: var(--space-1); font-style: italic; font-size: 10.5px; line-height: 1.45; text-wrap: balance; }
+.defn__body { margin-top: var(--space-1); font-style: italic; font-size: 16px; line-height: 1.5; text-wrap: balance; }
 /* Phrases that read as one unit are kept on one line. */
 .nobr { white-space: nowrap; }
 
