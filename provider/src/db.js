@@ -5,7 +5,11 @@
 // Both adapters expose:
 //   query(text, params) -> { rows }     one statement, with parameters
 //   exec(text)                           several statements, no parameters
+//   tx(fn)                               fn(query) on one connection; commit, or roll back
 //   close()
+//
+// Postgres gives tx its own pooled client, so BEGIN stays on that connection.
+// PGlite has one connection, so its transactions run one at a time.
 
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -22,6 +26,20 @@ export async function openPg(connectionString) {
     kind: "postgres",
     query: (text, params) => pool.query(text, params),
     exec: (text) => pool.query(text),
+    tx: async (fn) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await fn((text, params) => client.query(text, params));
+        await client.query("COMMIT");
+        return result;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
     close: () => pool.end(),
   };
 }
@@ -69,10 +87,26 @@ export async function openPglite(dir) {
     if (lock) await rm(lock, { force: true });
     throw err;
   }
+  let pending = Promise.resolve();
   return {
     kind: "pglite",
     query: (text, params) => db.query(text, params),
     exec: (text) => db.exec(text),
+    tx: (fn) => {
+      const run = pending.then(async () => {
+        await db.exec("BEGIN");
+        try {
+          const result = await fn((text, params) => db.query(text, params));
+          await db.exec("COMMIT");
+          return result;
+        } catch (err) {
+          await db.exec("ROLLBACK").catch(() => {});
+          throw err;
+        }
+      });
+      pending = run.then(() => {}, () => {});
+      return run;
+    },
     close: async () => {
       await db.close();
       if (lock) await rm(lock, { force: true });

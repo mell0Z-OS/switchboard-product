@@ -308,6 +308,37 @@ test("archiving a tenant revokes its hubs, expires unused codes, and refuses a n
   assert.equal(record.target, tenant.id);
 });
 
+test("enrol spends the code and creates the hub in one transaction", async () => {
+  const tenants = createTenants({ db, publicUrl: "https://adsumus.example.com" });
+  const { tenant, install } = await tenants.create(ACME, OPERATOR);
+  const out = await tenants.enrol({ code: install.code, hubVersion: "0.1.0" });
+  assert.match(out.hubId, /^hub_[0-9a-f]{16}$/);
+  assert.equal((await tenants.enrol({ code: install.code })).status, 401);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM hubs WHERE id = $1", [out.hubId])).rows[0].n, 1);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM hubs WHERE tenant_id = $1", [tenant.id])).rows[0].n, 1);
+
+  const second = await tenants.create({ ...ACME, name: "Bolt Electric" }, OPERATOR);
+  const codeHash = (await db.query(
+    "SELECT code_hash FROM install_codes WHERE tenant_id = $1 AND used_at IS NULL",
+    [second.tenant.id],
+  )).rows[0].code_hash;
+  const broken = {
+    query: async (text, params) => {
+      if (text.includes("INSERT INTO hubs")) throw new Error("insert failed");
+      return db.query(text, params);
+    },
+    tx: (fn) => db.tx((query) => fn(async (text, params) => {
+      if (text.includes("INSERT INTO hubs")) throw new Error("insert failed");
+      return query(text, params);
+    })),
+  };
+  await assert.rejects(createTenants({ db: broken }).enrol({ code: second.install.code, hubVersion: "0.1.0" }), /insert failed/);
+  assert.equal((await db.query("SELECT used_at FROM install_codes WHERE code_hash = $1", [codeHash])).rows[0].used_at, null);
+  const recovered = await tenants.enrol({ code: second.install.code, hubVersion: "0.1.0" });
+  assert.match(recovered.hubId, /^hub_[0-9a-f]{16}$/);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM hubs WHERE tenant_id = $1", [second.tenant.id])).rows[0].n, 1);
+});
+
 test("after the provider revokes a hub, the hub stops counting as enrolled and can enrol again with a new code", async () => {
   const { app, post } = backend();
   const server = await serve(app, { host: "127.0.0.1", port: 0 });

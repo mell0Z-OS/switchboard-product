@@ -77,6 +77,21 @@ test("a PGlite database folder is used by one process at a time", async () => {
   }
 });
 
+test("a transaction rolls back when its function throws, and keeps the write when it does not", async () => {
+  await db.exec("CREATE TABLE tx_probe (id int)");
+  try {
+    await assert.rejects(db.tx(async (query) => {
+      await query("INSERT INTO tx_probe (id) VALUES (1)");
+      throw new Error("nope");
+    }), /nope/);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM tx_probe")).rows[0].n, 0);
+    await db.tx(async (query) => { await query("INSERT INTO tx_probe (id) VALUES (2)"); });
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM tx_probe")).rows[0].n, 1);
+  } finally {
+    await db.exec("DROP TABLE tx_probe");
+  }
+});
+
 test("migrations are recorded and run once", async () => {
   assert.deepEqual(await migrate(db), []);
   const rows = (await db.query("SELECT name FROM schema_migrations")).rows;
