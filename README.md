@@ -33,7 +33,7 @@ Every phase of both plans is built except plan 1's pilot, which is running. As o
 | 2 | 5. Diagnostics | Built and verified live: the owner sent a bundle from reinforce-bot; it held versions, counts and the hub's log, and none of the real staff names or session titles. Every read is recorded; bundles are deleted after 30 days. |
 | 2 | 6. Remote support | Built and verified live: with the owner's View-and-act grant, the console read the Staff page through the hub's outbound link; a sign-off and diagnostics were refused; both sides recorded every step. The relay is held in one backend process's memory. |
 
-Decided on 20 November 2026: we supply each hub as a Raspberry Pi 5 and recommend hardware for everything else ([docs/hardware.md](docs/hardware.md)); the backend runs on a rented Linux server for now.
+Decided on 20 November 2026: we supply each hub as a Raspberry Pi 5 and recommend hardware for everything else ([docs/hardware.md](docs/hardware.md)); the backend runs on a rented Linux server for now. What that Pi is for the 7–10 pilot sites, and what the first release promises them, is [docs/pilot.md](docs/pilot.md). Later release targets are [docs/rollout.md](docs/rollout.md).
 
 Still open: how Claude Code sessions take instructions; which server provider and domain; how browsers on the local network trust the hub's address; support terms before an outside customer.
 
@@ -197,7 +197,7 @@ Updates may go down as well as up: that is how a pulled release rolls back. A fl
 
 ### Supplying a hub (Raspberry Pi 5)
 
-Each customer gets a Raspberry Pi 5 as their hub, prepared before it ships. Flash 64-bit Raspberry Pi OS Lite with Raspberry Pi Imager (with your SSH key), boot it on your network, then:
+Each customer gets a Raspberry Pi 5 as their hub, prepared before it ships. The role of that box for the pilot sites is [docs/pilot.md](docs/pilot.md). Flash 64-bit Raspberry Pi OS Lite with Raspberry Pi Imager (with your SSH key), boot it on your network, then:
 
 ```sh
 packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>
@@ -205,7 +205,7 @@ packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>
 
 It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Adsumus hub yet, names it `adsumus`, installs the hub without enrolling it, makes a setup link valid for 30 days, writes a card for the box to `packaging/cards/`, and then removes your SSH key and turns SSH off, so you keep no way into the customer's hub. Print the card, put it in the box, delete the file.
 
-The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. Two supplied hubs on one network would both answer to `adsumus.local`; that is not handled yet.
+The customer hangs the wall mount and connects its cable to a PoE port, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. The pilot parts, a PoE HAT, a 512 GB 2242 NVMe, and the three OLEDs in the wall mount, are in [docs/pilot.md](docs/pilot.md). Two supplied hubs on one network would both answer to `adsumus.local`; that is not handled yet.
 
 Run on reinforce-bot on 20 November 2026, before the rename (with `--keep-ssh`): it named the Pi `wardroom`, installed the hub unenrolled, wrote the card, and the name and hub came back after a cold reboot. `--keep-ssh` leaves SSH on, for trying it out; never ship a Pi with it.
 

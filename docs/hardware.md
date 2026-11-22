@@ -4,17 +4,20 @@ Adsumus needs one hub per site and runs a small floor service on each machine wh
 
 ## The hub: we supply it
 
-Your hub arrives ready: a Raspberry Pi 5 with Adsumus installed, named `adsumus` on your network. You plug it in, open the link on the card in the box, and enter the install code from your welcome email.
+Your hub arrives ready: a Raspberry Pi 5 with Adsumus installed, named `adsumus` on your network. Hang the wall mount, connect the network cable to a PoE port, open the link on the card in the box, and enter the install code from your welcome email.
+
+The first 7–10 sites get one of these boxes each. What the box is for, the parts for those sites, and what the first release includes are in [pilot.md](pilot.md). Later releases are in [rollout.md](rollout.md).
 
 | Part | What we use |
 | --- | --- |
 | Computer | Raspberry Pi 5, 4 GB |
-| Storage | 32 GB microSD card, A2 class, or an NVMe drive on an M.2 HAT (lasts longer) |
-| Power | The official Raspberry Pi 27 W USB-C power supply |
-| Case | A case with a fan, such as the official Raspberry Pi 5 case |
-| Network | A network cable to your router |
+| Storage | 512 GB M.2 2242 NVMe, installed on the Pi |
+| Power | A PoE HAT. The network cable powers the hub from a PoE switch or injector. |
+| Case | A wall mount |
+| Screens | Two 0.98 in banner OLEDs, and one 67 mm × 28 mm 4-pin OLED, built into the wall mount |
+| Network | A network cable from the wall mount to that PoE port |
 
-Keep it somewhere it can stay on, with a cable to your router. It uses about as much power as a phone charger.
+Keep it on the wall, with that cable connected. The screens show that the hub is up, its name on the network, and that the link is up. It uses about as much power as a phone charger.
 
 We keep no way into your hub: SSH is turned off before it ships. When you want help, you start a remote support session from your Staff page, and it ends when you say or when its time is up.
 
