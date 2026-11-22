@@ -28,7 +28,17 @@ export class Profiles {
           "department = excluded.department, note = excluded.note, decided_by = excluded.decided_by, decided_at = excluded.decided_at",
       ),
       clear: db.prepare("DELETE FROM profiles WHERE agent_id = ?"),
+      // Same rule as kindOf: a missing profile is staff unless discovery found a systemd service.
+      staffCount: db.prepare(
+        "SELECT count(*) AS n FROM agents a LEFT JOIN profiles p ON p.agent_id = a.id " +
+          "WHERE COALESCE(p.kind, CASE WHEN a.source = 'systemd' THEN 'review' ELSE 'staff' END) = 'staff'",
+      ),
     };
+  }
+
+  // How many agents count as staff, for the provider check-in. One query.
+  staffCount() {
+    return this.q.staffCount.get().n;
   }
 
   // staff | equipment | ignored | review, for an agent row or public agent.

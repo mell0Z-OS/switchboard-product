@@ -8,13 +8,19 @@
 // strings, shown once.
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import { append } from "./records.js";
+import { append, iso } from "./records.js";
 
 export const hash = (secret) => createHash("sha256").update(secret).digest("hex");
 
 const CONTROL = /[\u0000-\u001f\u007f]/g;
 const clip = (v, n) => (typeof v === "string" ? v.replace(CONTROL, "").trim().slice(0, n) : "");
-const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
+
+async function expireOpenCodes(db, tenantId) {
+  await db.query(
+    "UPDATE install_codes SET expires_at = now() WHERE tenant_id = $1 AND used_at IS NULL AND expires_at > now()",
+    [tenantId],
+  );
+}
 
 // No 0/O, 1/I/L: a code is read aloud or typed from a screen.
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -155,7 +161,7 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       }
       const hubs = await db.query("SELECT id FROM hubs WHERE tenant_id = $1 AND revoked_at IS NULL", [id]);
       for (const hub of hubs.rows) await this.revokeHub(hub.id, actor);
-      await db.query("UPDATE install_codes SET expires_at = now() WHERE tenant_id = $1 AND used_at IS NULL AND expires_at > now()", [id]);
+      await expireOpenCodes(db, id);
       await append(db, { actor, action: "tenant.archive", target: id, detail: { hubs: hubs.rows.length } });
       return { ok: true };
     },
@@ -165,7 +171,7 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       const found = await db.query("SELECT id, archived_at FROM tenants WHERE id = $1", [String(tenantId || "")]);
       if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
       if (found.rows[0].archived_at) return { error: "archived_tenant", status: 409 };
-      await db.query("UPDATE install_codes SET expires_at = now() WHERE tenant_id = $1 AND used_at IS NULL AND expires_at > now()", [tenantId]);
+      await expireOpenCodes(db, tenantId);
       return { install: await issueCode(tenantId, actor) };
     },
 

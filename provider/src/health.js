@@ -6,9 +6,7 @@
 // floors and staff it has. Anything else in the body is dropped, so a hub
 // cannot send business data to the provider even by mistake.
 
-import { append } from "./records.js";
-
-const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
+import { append, iso } from "./records.js";
 const count = (v) => (Number.isInteger(v) && v >= 0 && v <= 100_000 ? v : null);
 const version = (v) => (typeof v === "string" && /^[\w.+-]{1,40}$/.test(v) ? v : null);
 

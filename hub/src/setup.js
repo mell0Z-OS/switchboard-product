@@ -9,9 +9,8 @@
 // short code, valid for 15 minutes and once, that the machine swaps for its
 // own floor token.
 
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-
-const hash = (s) => createHash("sha256").update(s).digest("hex");
+import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { hashToken as hash } from "./auth.js";
 const SETUP_MS = 24 * 3600_000;
 export const JOIN_MS = 15 * 60_000;
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";

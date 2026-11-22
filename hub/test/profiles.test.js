@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDb } from "../src/db.js";
 import { Registry } from "../src/registry.js";
+import { Profiles } from "../src/profiles.js";
 import { Auth } from "../src/auth.js";
 import { createApp } from "../src/app.js";
 
@@ -144,4 +145,21 @@ test("only staff take instructions; equipment and things awaiting review do not"
   // Once the owner says a discovered service is staff, it takes instructions.
   await h.post("/api/profile", { id: "laptop/ollama", kind: "staff", title: "Model Runner" }, h.owner);
   assert.equal((await h.post("/api/commands", { action: "stop", agentId: "laptop/ollama" }, h.owner)).status, 200);
+});
+
+test("the check-in staff count follows the same rule as kindOf", () => {
+  const db = openDb(":memory:");
+  const registry = new Registry(db);
+  const profiles = new Profiles(db);
+  registry.report({
+    machine: "laptop",
+    now: 1,
+    agents: [FILEKEEPER, CLAUDE, OLLAMA, { name: "melltron-status", source: "systemd", status: "running" }],
+  });
+  const staff = () => registry.agents().agents.filter((a) => profiles.kindOf(a) === "staff").length;
+  assert.equal(profiles.staffCount(), staff());
+  profiles.set("laptop/ollama", { kind: "staff", title: "Model Runner" }, "ethan");
+  profiles.set("laptop/melltron-status", { kind: "equipment" }, "ethan");
+  assert.equal(profiles.staffCount(), staff());
+  db.close();
 });

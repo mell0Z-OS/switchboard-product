@@ -12,7 +12,7 @@
 // a cross-site form cannot send, so a signed-in browser cannot be steered into
 // an action.
 
-import { createHttpApp, json, readJson } from "../../shared/http.js";
+import { createHttpApp, json, readJson, reply } from "../../shared/http.js";
 import { append, list } from "./records.js";
 import { createTenants } from "./tenants.js";
 import { createHealth } from "./health.js";
@@ -59,7 +59,6 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
     return handler(hub, read.body, url);
   };
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
-  const reply = (out) => (out.error ? json({ error: out.error }, { status: out.status || 400 }) : json(out));
 
   // Wrong install codes, counted per caller, in memory for this process only:
   // a restart starts the count again. Behind the tunnel every socket is

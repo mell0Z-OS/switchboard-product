@@ -10,7 +10,7 @@
 // The queue lives in this process's memory: one backend process per server.
 
 import { randomBytes } from "node:crypto";
-import { append } from "./records.js";
+import { append, iso } from "./records.js";
 import { LEVELS, allowed } from "../../shared/support.js";
 
 const POLL_MS = 20_000;
@@ -22,8 +22,6 @@ const replyStatus = (v) => {
   const n = Number(v);
   return Number.isInteger(n) && n >= 200 && n <= 599 && ![204, 205, 304].includes(n) ? n : 502;
 };
-const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
-
 export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs = ANSWER_MS }) {
   // grant id -> { hubId, queue: [request], waiter: resolve | null, pending: Map(reqId -> resolve) }
   // hubId is the only hub allowed to collect, answer or end this slot.
