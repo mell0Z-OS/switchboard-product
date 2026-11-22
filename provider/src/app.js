@@ -19,6 +19,8 @@ import { createHealth } from "./health.js";
 import { createReleases } from "./releases.js";
 import { createDiagnostics } from "./diagnostics.js";
 import { createSupport } from "./support.js";
+import { createMailBot } from "./mail.js";
+import { sanitizeInstall } from "../../shared/install-report.js";
 import { finalizer } from "../../shared/http.js";
 import { readFileSync } from "node:fs";
 
@@ -45,8 +47,9 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const ENROL_WINDOW_MS = 10 * 60_000;
 const ENROL_MAX_FAILURES = 10;
 
-export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, support, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, support, mail, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
   const sites = health || createHealth({ db, clock });
+  const mailbot = mail || createMailBot({ db, clock });
   const rel = releases || createReleases({ db });
   const diag = createDiagnostics({ db });
   const relay = support || createSupport({ db, clock });
@@ -139,6 +142,13 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       return reply(await tenants.archive(read.body.tenantId, who.email));
     }),
 
+    // Body: { tenantId }. A ship token, shown once, for the Pi in the box.
+    "POST /api/tenant/ship": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await tenants.issueShip(read.body.tenantId, who.email));
+    }),
+
     // Body: { tenantId }. A new code; unused older ones stop working.
     "POST /api/tenant/code": operator(async (who, request) => {
       const read = await readJson(request);
@@ -219,7 +229,26 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       return reply(out);
     },
 
-    // Body: { hubVersion?, floors?, staff? }. Nothing else is kept.
+    // Body: { shipToken, install }. Before enrolment. install is codes and counts.
+    "POST /api/hub/arrive": async (request, info) => {
+      const key = caller(request, info);
+      if (blocked(key)) return json({ error: "too_many_attempts" }, { status: 429 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const tenant = await tenants.tenantForShip(read.body.shipToken);
+      if (!tenant) {
+        failed(key);
+        return json({ error: "unauthorized" }, { status: 401 });
+      }
+      const clean = sanitizeInstall(read.body.install);
+      if (!clean) return json({ error: "bad_install" }, { status: 400 });
+      await tenants.noteArrival(tenant.id);
+      await mailbot.consider(tenant, clean);
+      return json({ ok: true });
+    },
+
+    // Body: { hubVersion?, floors?, staff?, install? }. Counts, version, and the
+    // install report are kept. Names and anything else in the body are dropped.
     // ---- remote support: the hub's side (always outbound from the hub) ----
 
     "POST /api/hub/support/open": asHub(async (hub, body) => reply(await relay.hubOpen(hub, body))),
@@ -243,6 +272,11 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       if (read.error) return read.error;
       // The answer tells the hub which version it should be running.
       const out = await sites.checkin(hub, read.body);
+      const clean = sanitizeInstall(read.body.install);
+      if (clean) {
+        const row = await db.query("SELECT * FROM tenants WHERE id = $1", [hub.tenantId]);
+        if (row.rows[0]) await mailbot.consider(row.rows[0], clean);
+      }
       return json({ ...out, target: await rel.targetFor(hub) });
     },
 

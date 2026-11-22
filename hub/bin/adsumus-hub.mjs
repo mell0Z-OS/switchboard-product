@@ -42,6 +42,7 @@
 //   ADSUMUS_PROVIDER_POLL_TIMEOUT_MS  support poll, in ms (default the longer of that and 30000)
 
 import { mkdirSync, readFileSync } from "node:fs";
+import { statfs } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDb } from "../src/db.js";
@@ -53,6 +54,7 @@ import { Profiles } from "../src/profiles.js";
 import { Connectors } from "../src/connectors.js";
 import { createApp } from "../src/app.js";
 import { Setup } from "../src/setup.js";
+import { observeLan } from "../src/lan.js";
 import { backup, check, restore } from "../src/backup.js";
 import { startLogbook } from "../src/logbook.js";
 import { serve } from "../../shared/server.js";
@@ -172,10 +174,32 @@ async function main(argv) {
     const profiles = new Profiles(db);
     let linkState = null;
     let announced = null;
+    const setupState = new Setup(db);
+    const installTick = async () => {
+      try {
+        const report = await app.install.tick({
+          observe: () => observeLan(),
+          reach: () => link.reach(backendUrl),
+          diskFree: async () => {
+            const s = await statfs(dataDir);
+            return Number(s.bavail) * Number(s.bsize);
+          },
+          owner: () => auth.users().some((u) => u.role === "owner" && !u.disabledAt),
+          enrolled: () => link.status().enrolled,
+          setup: () => setupState.linkState(),
+        });
+        const ship = process.env.ADSUMUS_SHIP_TOKEN;
+        if (!link.status().enrolled && ship && (link.status().url || backendUrl)) {
+          await link.arrive({ backend: backendUrl, shipToken: ship, install: report.public });
+        }
+      } catch (err) {
+        console.error(JSON.stringify({ app: "adsumus-hub", error: `install: ${err.message}` }));
+      }
+    };
     const checkin = async () => {
       const staff = profiles.staffCount();
       const floors = auth.floors().filter((f) => !f.revokedAt).length;
-      const state = await link.checkin({ hubVersion: pkg.version, floors, staff });
+      const state = await link.checkin({ hubVersion: pkg.version, floors, staff, install: app.install.report() });
       if (state !== linkState) console.log(JSON.stringify({ app: "adsumus-hub", providerLink: state }));
       linkState = state;
       const target = link.updateTarget();
@@ -197,8 +221,11 @@ async function main(argv) {
     const tick = () => (link.status().enrolled ? checkin() : undefined);
     tick();
     linkTimer = setInterval(tick, 60_000);
+    installTick();
+    const installTimer = setInterval(installTick, 20_000);
     const stop = () => {
       clearInterval(linkTimer);
+      clearInterval(installTimer);
       clearInterval(subTimer);
       clearInterval(supportTimer);
       server.close(() => {

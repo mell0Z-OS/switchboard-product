@@ -19,6 +19,7 @@ import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
+import { InstallRun } from "./install-run.js";
 import { Diagnostics } from "./diagnostics.js";
 import { Support } from "./support.js";
 import { finalizer } from "../../shared/http.js";
@@ -46,8 +47,9 @@ function sessionCookie(request, value, maxAgeSec) {
 
 // link is the hub's ProviderLink; backendUrl is where its installer lives
 // (ADSUMUS_BACKEND), for enrolment from the wizard and floor join lines.
-export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null }) {
   const setup = new Setup(registry.db, { clock });
+  const installRun = install || new InstallRun(registry.db, { clock });
   const joinFailures = new Map();
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const decided = profiles || new Profiles(registry.db, { clock });
@@ -75,7 +77,13 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
 
     "GET /api/setup": (request) => {
       if (!setup.tokenOk(request)) return json({ error: "setup_token" }, { status: 403 });
-      return json({ enrolled: Boolean(link?.status().enrolled), backend: link?.status().url || backendUrl, name: site?.name() ?? "", accent: site?.accent() ?? "#2847c9" });
+      return json({
+        enrolled: Boolean(link?.status().enrolled),
+        backend: link?.status().url || backendUrl,
+        name: site?.name() ?? "",
+        accent: site?.accent() ?? "#2847c9",
+        install: installRun.view(),
+      });
     },
 
     // Body: { code }. Only needed when the install command had no code.
@@ -87,6 +95,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       if (read.error) return read.error;
       try {
         const out = await link.enrol({ backend: backendUrl, code: read.body.code, hubVersion: version });
+        installRun.mark({ enrolled: true });
         return json({ ok: true, tenant: out.tenant.name, accent: site?.accent(), name: site?.name() });
       } catch (err) {
         return json({ error: "enrol_failed", message: err.message }, { status: 400 });
@@ -110,6 +119,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
         return json({ error: "invalid", message: err.message }, { status: 400 });
       }
       setup.finish();
+      installRun.mark({ owner: true });
       const out = await auth.login({ username: b.username, password: b.password }, {});
       return json({ ok: true, user: out.user }, { headers: { "set-cookie": sessionCookie(request, out.token, Math.floor(SESSION_MS / 1000)) } });
     },
@@ -306,6 +316,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
 
   const finalize = finalizer(SECURITY_HEADERS);
   return {
+    install: installRun,
     support,
     tooLarge: inner.tooLarge,
     async fetch(request, info = {}) {

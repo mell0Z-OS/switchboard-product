@@ -46,7 +46,10 @@ test("the setup wizard needs the installer's one-time token, and closes once the
   const token = h.setup.newToken();
   const t = { ...JSON_TYPE, "x-setup-token": token };
   const state = await (await h.call("/api/setup", { headers: t })).json();
-  assert.deepEqual(state, { enrolled: false, backend: "https://adsumus.example.com", name: "", accent: "#2847c9" });
+  assert.deepEqual(state, {
+    enrolled: false, backend: "https://adsumus.example.com", name: "", accent: "#2847c9",
+    install: { phase: "power", events: [], issues: [], devices: [], complete: false },
+  });
 
   // Bad input leaves no half-made owner behind.
   const bad = await h.post("/api/setup/finish", { ...OWNER, password: "short" }, t);

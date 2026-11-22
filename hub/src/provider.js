@@ -116,9 +116,10 @@ export class ProviderLink {
     return { hubId: out.hubId, tenant: { id: out.tenant.id, name: out.tenant.name } };
   }
 
-  // Tell the provider this hub is alive. Sends the version and two counts,
-  // and nothing else. Returns "ok", "revoked" or "unreachable".
-  async checkin({ hubVersion, floors, staff }) {
+  // Tell the provider this hub is alive. Sends the version, two counts, and
+  // (while it is installing) the install report: phase, issue codes, counts.
+  // Returns "ok", "revoked" or "unreachable".
+  async checkin({ hubVersion, floors, staff, install }) {
     const { url } = this.status();
     const credential = this.#get(KEYS.credential);
     if (!url || !credential) return "not_enrolled";
@@ -126,7 +127,7 @@ export class ProviderLink {
       const res = await this.#fetch(new URL("/api/hub/checkin", url), {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
-        body: JSON.stringify({ hubVersion, floors, staff }),
+        body: JSON.stringify({ hubVersion, floors, staff, ...(install ? { install } : {}) }),
       });
       if (res.status === 401) {
         this.#markRevoked();
@@ -211,6 +212,50 @@ export class ProviderLink {
     const out = await res.json();
     if (typeof out.id !== "string") throw Object.assign(new Error("your provider's answer was not understood"), { code: "refused" });
     return out;
+  }
+
+  // Before enrolment, a boxed hub names itself with the ship token from
+  // provision. The provider uses that only to email the tenant's contact.
+  async arrive({ backend, shipToken, install }) {
+    let base;
+    try {
+      base = new URL(this.status().url || backend);
+    } catch {
+      return "unreachable";
+    }
+    try {
+      const res = await this.#fetch(new URL("/api/hub/arrive", base), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ shipToken, install }),
+      });
+      if (res.status === 401 || res.status === 429) return "refused";
+      if (!res.ok) return "unreachable";
+      return "ok";
+    } catch {
+      return "unreachable";
+    }
+  }
+
+  // "ok", "unreachable", "skipped" or "clock_off". Used by the install run.
+  async reach(backend) {
+    const raw = this.status().url || backend;
+    if (!raw) return "skipped";
+    let base;
+    try {
+      base = new URL(raw);
+    } catch {
+      return "unreachable";
+    }
+    try {
+      const res = await this.#fetch(new URL("/_health", base), { method: "GET" });
+      if (!res.ok) return "unreachable";
+      const date = Date.parse(res.headers.get("date") || "");
+      if (Number.isFinite(date) && Math.abs(Date.now() - date) > 5 * 60_000) return "clock_off";
+      return "ok";
+    } catch {
+      return "unreachable";
+    }
   }
 
   // The version the provider last said this hub should run, or null.

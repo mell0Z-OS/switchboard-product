@@ -201,10 +201,12 @@ async function showTenant(id, install = null) {
   const archived = Boolean(data.tenant.archivedAt);
   $("tenant-archive").hidden = archived;
   $("code-new").disabled = archived;
+  $("ship-new").disabled = archived;
   $("detail-meta").textContent = archived
     ? `${data.tenant.contactName} · ${data.tenant.contactEmail} · archived ${when(data.tenant.archivedAt)} by ${data.tenant.archivedBy}`
     : `${data.tenant.contactName} · ${data.tenant.contactEmail} · created ${when(data.tenant.createdAt)} by ${data.tenant.createdBy}`;
   showInstall(install);
+  $("ship").hidden = true;
   $("hubs").replaceChildren(...data.hubs.map((h) => {
     let action = "";
     if (!h.revokedAt) {
@@ -409,6 +411,17 @@ $("tenant-archive").addEventListener("click", async () => {
   }
 });
 
+$("ship-new").addEventListener("click", async () => {
+  if (!confirm("Prepare a box for this tenant? Any previous box token stops working.")) return;
+  try {
+    const out = await api("/api/tenant/ship", { tenantId: openTenant });
+    $("ship").hidden = false;
+    $("ship-token").textContent = out.token;
+  } catch (err) {
+    fail(err);
+  }
+});
+
 $("code-new").addEventListener("click", async () => {
   if (!confirm("Issue a new install code? Any unused code for this tenant stops working.")) return;
   try {
@@ -430,7 +443,7 @@ $("hubs").addEventListener("click", async (event) => {
   }
 });
 
-for (const [button, source] of [["copy-code", "install-code"], ["copy-command", "install-command"]]) {
+for (const [button, source] of [["copy-code", "install-code"], ["copy-command", "install-command"], ["copy-ship", "ship-token"]]) {
   $(button).addEventListener("click", async () => {
     const label = $(button).textContent;
     try {

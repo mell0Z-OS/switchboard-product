@@ -207,6 +207,9 @@ a:hover { color: var(--ink); }
 
 /* Setup, logo, add a floor */
 .setup { max-width: 460px; }
+.setup__found { display: grid; gap: var(--space-2); margin-bottom: var(--space-4); }
+.setup__found ul { margin: 0; padding-left: 1.1rem; }
+.setup__found li { margin: 0.15rem 0; }
 .setup__row { display: grid; grid-template-columns: auto 1fr; gap: var(--space-4); align-items: start; }
 .setup__colour { width: 64px; height: 44px; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); }
 .ms-bar__logo:has(.logo-img) { background: none; }
