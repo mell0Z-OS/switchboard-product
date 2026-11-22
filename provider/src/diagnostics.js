@@ -3,10 +3,9 @@
 // There is no route that asks a hub for anything.
 
 import { randomBytes } from "node:crypto";
-import { append } from "./records.js";
+import { append, iso } from "./records.js";
 
 export const KEEP_DAYS = 30;
-const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
 const clip = (v, n) => (typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, n) : "");
 
 export function createDiagnostics({ db }) {

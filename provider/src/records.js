@@ -5,10 +5,13 @@
 const ACTOR_KINDS = new Set(["operator", "backend", "hub"]);
 const ACTION = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 
+// Timestamps come back as Date from Postgres and as a string from some drivers.
+export const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
+
 function row(r) {
   return {
     id: String(r.id),
-    at: r.at instanceof Date ? r.at.toISOString() : String(r.at),
+    at: iso(r.at),
     actor: r.actor,
     actorKind: r.actor_kind,
     action: r.action,

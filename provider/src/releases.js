@@ -11,10 +11,9 @@
 // slice goes first next time.
 
 import { createHash } from "node:crypto";
-import { append } from "./records.js";
+import { append, iso } from "./records.js";
 import { CHANNELS, addToPool, inspectDeb, publish, repoFile, withRepoLock } from "./repo.js";
 
-const iso = (d) => (d == null ? null : d instanceof Date ? d.toISOString() : String(d));
 const parts = (v) => v.split(".").map(Number);
 export const compareVersions = (a, b) => {
   const [x, y] = [parts(a), parts(b)];
