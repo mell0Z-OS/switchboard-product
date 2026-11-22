@@ -33,7 +33,7 @@ Every phase of both plans is built except plan 1's pilot, which is running. As o
 | 2 | 5. Diagnostics | Built and verified live: the owner sent a bundle from reinforce-bot; it held versions, counts and the hub's log, and none of the real staff names or session titles. Every read is recorded; bundles are deleted after 30 days. |
 | 2 | 6. Remote support | Built and verified live: with the owner's View-and-act grant, the console read the Staff page through the hub's outbound link; a sign-off and diagnostics were refused; both sides recorded every step. The relay is held in one backend process's memory. |
 
-Decided on 20 November 2026: we supply each hub as a Raspberry Pi 5 and recommend hardware for everything else ([docs/hardware.md](docs/hardware.md)); the backend runs on a rented Linux server for now.
+Decided on 20 November 2026: we supply each hub as a Raspberry Pi 5 and recommend hardware for everything else ([docs/hardware.md](docs/hardware.md)); the backend runs on a rented Linux server for now. What that Pi is for the 7–10 pilot sites, and what the first release promises them, is [docs/pilot.md](docs/pilot.md). Later release targets are [docs/rollout.md](docs/rollout.md).
 
 Still open: how Claude Code sessions take instructions; which server provider and domain; how browsers on the local network trust the hub's address; support terms before an outside customer.
 
@@ -197,7 +197,7 @@ Updates may go down as well as up: that is how a pulled release rolls back. A fl
 
 ### Supplying a hub (Raspberry Pi 5)
 
-Each customer gets a Raspberry Pi 5 as their hub, prepared before it ships. Flash 64-bit Raspberry Pi OS Lite with Raspberry Pi Imager (with your SSH key), boot it on your network, then:
+Each customer gets a Raspberry Pi 5 as their hub, prepared before it ships. The role of that box for the pilot sites is [docs/pilot.md](docs/pilot.md). Flash 64-bit Raspberry Pi OS Lite with Raspberry Pi Imager (with your SSH key), boot it on your network, then:
 
 ```sh
 packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>

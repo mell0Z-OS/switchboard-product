@@ -6,6 +6,8 @@ Adsumus needs one hub per site and runs a small floor service on each machine wh
 
 Your hub arrives ready: a Raspberry Pi 5 with Adsumus installed, named `adsumus` on your network. You plug it in, open the link on the card in the box, and enter the install code from your welcome email.
 
+The first 7–10 sites get one of these boxes each. What the box is for, the parts frozen for those sites, and what the first release includes are in [pilot.md](pilot.md). Later hardware, including an NVMe hub, is in [rollout.md](rollout.md).
+
 | Part | What we use |
 | --- | --- |
 | Computer | Raspberry Pi 5, 4 GB |
