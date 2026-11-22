@@ -19,21 +19,22 @@ Nothing on the customer’s router has to be opened.
 
 ## What goes in every box
 
-The same parts for all 7–10, frozen from [hardware.md](hardware.md):
+The same parts for all 7–10. [hardware.md](hardware.md) is the customer-facing list; this is the assembly we actually ship.
 
 | Part | Pilot box |
 | --- | --- |
 | Computer | Raspberry Pi 5, 4 GB |
-| Storage | 32 GB A2 microSD |
-| Power | Official Raspberry Pi 27 W USB-C supply |
-| Case | A case with a fan |
-| Network | Ethernet cable to the router |
+| Storage | 512 GB M.2 2242 NVMe, installed on the Pi |
+| Power | A PoE HAT. The network cable powers the hub. The site provides PoE from a switch or an injector. |
+| Case | A wall mount |
+| Screens | Two 0.98 in banner OLEDs, and one 67 mm × 28 mm 4-pin OLED, built into the wall mount |
+| Network | One Ethernet cable, from the wall mount to the PoE port |
 
-An NVMe drive on an M.2 HAT is a later hardware option. It is not a second kind of pilot box. See [rollout.md](rollout.md).
+There is no separate USB-C supply in the box, and no microSD as the shipped disk. The provision script still expects a Pi that is already booted; copying the system onto the NVMe is part of assembly, and that script does not do it yet.
 
 ## What a pilot site is promised
 
-The first release is behaviour that is already built and has been checked live, plus the Mac and Windows gate in the next section. Anything unfinished, or checked only against a stand-in, is on the later board in [rollout.md](rollout.md).
+The first release is behaviour that is already built and has been checked live, plus the gates in the next sections: Mac and Windows check-in, the NVMe as the hub’s disk, and the three screens lit with hub status. Anything unfinished, or checked only against a stand-in, is on the later board in [rollout.md](rollout.md).
 
 ### On the box
 
@@ -68,6 +69,12 @@ This gate is part of the first release, and it is unpromised until it has been c
 
 Launchd jobs, Windows services, and any instruction sent to a Mac or Windows floor wait for a later release. See [rollout.md](rollout.md).
 
+## The screens, before a box ships
+
+Every wall mount is built with two 0.98 in banner OLEDs and one 67 mm × 28 mm 4-pin OLED. The hub does not drive them yet.
+
+They are part of this release, and unpromised until a real Pi in that wall mount shows hub status on them. Status means three things: the hub is up, its name on the network, and that the network link is up. Staff names, session titles, and work-order text stay off the panels. Which panel carries which of those three facts is fixed when the case is built; the promise is status only.
+
 ## Ship gates
 
 These are conditions for handing over a box, not extra features.
@@ -75,3 +82,4 @@ These are conditions for handing over a box, not extra features.
 - The rented backend is up: PostgreSQL, `console.<domain>` behind Cloudflare Access, and `hubs.<domain>` for hubs and apt. `provider/deploy/setup-server.sh` has not run on a real server yet.
 - On the same local network, a Mac browser and a Windows browser can open the link on the card and finish setup. The address stays plain HTTP in this release.
 - The box includes a short support note: we cannot sign in; the owner starts any remote view; and the note says what that view is allowed to do.
+- The hub boots and runs from the 512 GB 2242 NVMe, powered by the PoE HAT, and the three OLEDs show the status above.

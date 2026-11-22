@@ -205,7 +205,7 @@ packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>
 
 It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Adsumus hub yet, names it `adsumus`, installs the hub without enrolling it, makes a setup link valid for 30 days, writes a card for the box to `packaging/cards/`, and then removes your SSH key and turns SSH off, so you keep no way into the customer's hub. Print the card, put it in the box, delete the file.
 
-The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. Two supplied hubs on one network would both answer to `adsumus.local`; that is not handled yet.
+The customer hangs the wall mount and connects its cable to a PoE port, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. The pilot parts, a PoE HAT, a 512 GB 2242 NVMe, and the three OLEDs in the wall mount, are in [docs/pilot.md](docs/pilot.md). Two supplied hubs on one network would both answer to `adsumus.local`; that is not handled yet.
 
 Run on reinforce-bot on 20 November 2026, before the rename (with `--keep-ssh`): it named the Pi `wardroom`, installed the hub unenrolled, wrote the card, and the name and hub came back after a cold reboot. `--keep-ssh` leaves SSH on, for trying it out; never ship a Pi with it.
 
