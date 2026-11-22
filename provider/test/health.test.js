@@ -168,10 +168,13 @@ test("a real hub checks in over a socket, and learns when it has been revoked", 
     const view = await b.overview();
     assert.deepEqual([view.hubs[0].id, view.hubs[0].state, view.hubs[0].floors, view.hubs[0].staff, view.hubs[0].version], [hubId, "Live", 3, 5, "0.1.0"]);
 
+    const offline = new ProviderLink(hubDb, { fetchImpl: () => Promise.reject(new Error("down")) });
+    assert.equal(await offline.checkin({ hubVersion: "0.1.0", floors: 3, staff: 5 }), "unreachable");
     await b.post("/api/hubs/revoke", { hubId });
     assert.equal(await link.checkin({ hubVersion: "0.1.0", floors: 3, staff: 5 }), "revoked");
+    assert.equal(link.status().enrolled, false);
     await new Promise((r) => { server.close(r); server.closeAllConnections(); });
-    assert.equal(await link.checkin({ hubVersion: "0.1.0", floors: 3, staff: 5 }), "unreachable");
+    assert.equal(await link.checkin({ hubVersion: "0.1.0", floors: 3, staff: 5 }), "not_enrolled");
     hubDb.close();
   } finally {
     if (server.listening) await new Promise((r) => { server.close(r); server.closeAllConnections(); });

@@ -28,8 +28,8 @@
 //   adsumus-hub backup [--dir <folder>] [--keep 14]
 //   adsumus-hub restore <backup file> [--yes]  put a backup back (stop the hub first)
 //   adsumus-hub update-target                  the version the provider wants this hub on
-//   adsumus-hub enrol --backend <url> --code <install code>
-//                                              join the provider with a one-time code
+//   adsumus-hub enrol --backend <url> --code <code> [--replace]
+//                                              join once; --replace overwrites a live credential
 //
 // Passwords are typed at a prompt, or read from standard input when it is piped.
 //
@@ -316,8 +316,10 @@ async function main(argv) {
     const args = [sub, ...rest];
     const backend = flag(args, "--backend");
     const code = flag(args, "--code");
-    if (!backend || !code) throw new Error("usage: adsumus-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX");
-    const out = await new ProviderLink(open(), { allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1" }).enrol({ backend, code, hubVersion: pkg.version });
+    if (!backend || !code) throw new Error("usage: adsumus-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX [--replace]");
+    const out = await new ProviderLink(open(), { allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1" }).enrol({
+      backend, code, hubVersion: pkg.version, replace: args.includes("--replace"),
+    });
     console.log(`Enrolled as ${out.hubId} for ${out.tenant.name}. The install code is now spent.`);
     return;
   }

@@ -125,6 +125,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     // Owner only. Body: { level: "view" | "act", minutes: 30 | 60 | 240 }.
     "POST /api/support": person(async (who, request) => {
       if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
+      if (link?.status().revoked) return json({ error: "revoked" }, { status: 409 });
       if (!link?.status().enrolled) return json({ error: "not_enrolled" }, { status: 409 });
       const read = await readJson(request);
       if (read.error) return read.error;
@@ -141,12 +142,21 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     // Exactly what would be sent, and what was sent before.
     "GET /api/diagnostics": person((who) => {
       if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
-      return json({ preview: diagnostics.build(), sent: diagnostics.history(), connected: Boolean(link?.status().enrolled) });
+      const st = link?.status();
+      return json({ preview: diagnostics.build(), sent: diagnostics.history(), connected: Boolean(st?.enrolled), revoked: Boolean(st?.revoked) });
+    }),
+
+    // The provider link, for the Staff page. Never the credential.
+    "GET /api/provider": person(() => {
+      const st = link?.status();
+      const state = st?.revoked ? "revoked" : st?.enrolled ? "connected" : "none";
+      return json({ state, hubId: st?.hubId ?? null, url: st?.url ?? null });
     }),
 
     // Body: { note? }. Builds the bundle afresh and sends it to the provider.
     "POST /api/diagnostics": person(async (who, request) => {
       if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
+      if (link?.status().revoked) return json({ error: "revoked" }, { status: 409 });
       if (!link?.status().enrolled) return json({ error: "not_enrolled" }, { status: 409 });
       const read = await readJson(request);
       if (read.error) return read.error;
