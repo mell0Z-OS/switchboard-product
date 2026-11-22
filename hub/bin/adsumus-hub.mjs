@@ -38,6 +38,8 @@
 //   ADSUMUS_HOST         address to listen on               (default 0.0.0.0)
 //   ADSUMUS_PORT         port                               (default 7420)
 //   ADSUMUS_DEV_NO_AUTH  1 = no sign-in for loopback browsers (development only)
+//   ADSUMUS_PROVIDER_TIMEOUT_MS       short calls to the provider, in ms (default 15000, at least 1000)
+//   ADSUMUS_PROVIDER_POLL_TIMEOUT_MS  support poll, in ms (default the longer of that and 30000)
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -67,9 +69,27 @@ function open() {
 const when = (ms) => (ms ? new Date(ms).toISOString() : "never");
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 40);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 42);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
+}
+
+// A positive whole number of milliseconds, or undefined when the variable is unset.
+function envMs(name) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return undefined;
+  if (!/^\d+$/.test(raw) || Number(raw) < 1000) throw new Error(`${name} must be a whole number of milliseconds, at least 1000`);
+  return Number(raw);
+}
+
+function providerOptions() {
+  const timeoutMs = envMs("ADSUMUS_PROVIDER_TIMEOUT_MS");
+  const pollTimeoutMs = envMs("ADSUMUS_PROVIDER_POLL_TIMEOUT_MS");
+  return {
+    allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1",
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(pollTimeoutMs === undefined ? {} : { pollTimeoutMs }),
+  };
 }
 
 function flag(args, name) {
@@ -130,7 +150,7 @@ async function main(argv) {
     const dataDir = resolve(process.env.ADSUMUS_DATA || "./data");
     startLogbook(join(dataDir, "hub.log"));
     const backendUrl = process.env.ADSUMUS_BACKEND || null;
-    const link = new ProviderLink(db, { allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1" });
+    const link = new ProviderLink(db, providerOptions());
     const app = createApp({
       registry,
       auth,
@@ -317,7 +337,7 @@ async function main(argv) {
     const backend = flag(args, "--backend");
     const code = flag(args, "--code");
     if (!backend || !code) throw new Error("usage: adsumus-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX [--replace]");
-    const out = await new ProviderLink(open(), { allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1" }).enrol({
+    const out = await new ProviderLink(open(), providerOptions()).enrol({
       backend, code, hubVersion: pkg.version, replace: args.includes("--replace"),
     });
     console.log(`Enrolled as ${out.hubId} for ${out.tenant.name}. The install code is now spent.`);
