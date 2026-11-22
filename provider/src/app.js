@@ -19,6 +19,7 @@ import { createHealth } from "./health.js";
 import { createReleases } from "./releases.js";
 import { createDiagnostics } from "./diagnostics.js";
 import { createSupport } from "./support.js";
+import { createMail } from "./mail.js";
 import { finalizer } from "../../shared/http.js";
 import { readFileSync } from "node:fs";
 
@@ -45,11 +46,12 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const ENROL_WINDOW_MS = 10 * 60_000;
 const ENROL_MAX_FAILURES = 10;
 
-export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, support, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
+export function createApp({ db, auth, tenants = createTenants({ db }), health, releases, support, mail, publicUrl = null, version = "dev", publicDir = null, clock = Date.now }) {
   const sites = health || createHealth({ db, clock });
   const rel = releases || createReleases({ db });
   const diag = createDiagnostics({ db });
   const relay = support || createSupport({ db, clock });
+  const mailer = mail || createMail({ db });
   const asHub = (handler) => async (request, info, url) => {
     const hub = await tenants.hubFor(request);
     if (!hub) return json({ error: "unauthorized" }, { status: 401 });
@@ -151,6 +153,17 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
       const read = await readJson(request);
       if (read.error) return read.error;
       return reply(await tenants.revokeHub(read.body.hubId, who.email));
+    }),
+
+    // ---- email to a tenant's contact (operators) ----
+
+    "GET /api/messages": operator(async (who, request, url) => json(await mailer.list(url.searchParams.get("tenant")))),
+
+    // Body: { tenantId, subject, text }. Sent to the tenant's contact email.
+    "POST /api/messages": operator(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(await mailer.send(read.body, who.email));
     }),
 
     // ---- site health (operators) ----

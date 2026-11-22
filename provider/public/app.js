@@ -218,6 +218,15 @@ async function showTenant(id, install = null) {
   $("hubs-table").hidden = data.hubs.length === 0;
   $("hubs-empty").hidden = data.hubs.length > 0;
   $("codes").replaceChildren(...data.codes.map((c) => rowOf([when(c.createdAt), c.createdBy, when(c.expiresAt), c.state])));
+  const mail = await api(`/api/messages?tenant=${encodeURIComponent(id)}`);
+  $("mail-form").hidden = !mail.enabled || archived;
+  $("mail-state").textContent = !mail.enabled
+    ? "Email is off: the backend has no SMTP settings."
+    : archived
+      ? "This tenant is archived, so no email can be sent."
+      : `Sent from ${mail.from} to ${data.tenant.contactName} <${data.tenant.contactEmail}>. Replies arrive in that mailbox.`;
+  $("mail-rows").replaceChildren(...mail.messages.map((m) => rowOf([when(m.at), m.sentBy, m.subject, m.state === "sent" ? "Sent" : `Failed: ${m.error}`])));
+  $("mail-table").hidden = mail.messages.length === 0;
   const sup = await api(`/api/support?tenant=${encodeURIComponent(id)}`);
   $("sup-view").hidden = true;
   $("sup-rows").replaceChildren(...sup.sessions.map((s) => {
@@ -395,6 +404,44 @@ $("tenant-edit").addEventListener("submit", async (event) => {
     await showTenant(openTenant);
   } catch (err) {
     editError(`Something went wrong: ${err.message}`);
+  }
+});
+
+const MAIL_ERRORS = {
+  subject_required: "Enter a subject.",
+  text_required: "Write the message.",
+  mail_not_configured: "Email is off: the backend has no SMTP settings.",
+  tenant_archived: "This tenant is archived.",
+  send_failed: "The mail server refused it. The reason is in the list below.",
+};
+
+function mailError(text) {
+  $("mail-error").textContent = text;
+  $("mail-error").hidden = !text;
+}
+
+$("mail-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: openTenant, subject: form.elements.subject.value, text: form.elements.text.value }),
+    });
+    const out = await res.json();
+    if (!res.ok) mailError(MAIL_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
+    else {
+      mailError("");
+      form.reset();
+    }
+    await showTenant(openTenant);
+  } catch (err) {
+    mailError(`Something went wrong: ${err.message}`);
+  } finally {
+    button.disabled = false;
   }
 });
 
