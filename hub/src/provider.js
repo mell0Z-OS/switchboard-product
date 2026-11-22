@@ -139,7 +139,13 @@ export class ProviderLink {
       this.#markRevoked();
       throw new Error("your provider no longer accepts this hub");
     }
-    if (!res.ok) throw new Error(`your provider answered ${res.status}`);
+    if (!res.ok) {
+      const out = await res.json().catch(() => ({}));
+      if (out.error === "support_not_allowed") {
+        throw Object.assign(new Error("Your provider has not enabled remote support for this site."), { code: "support_not_allowed" });
+      }
+      throw new Error(`your provider answered ${res.status}`);
+    }
     return res.json();
   }
 

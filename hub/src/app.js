@@ -129,7 +129,9 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       if (!link?.status().enrolled) return json({ error: "not_enrolled" }, { status: 409 });
       const read = await readJson(request);
       if (read.error) return read.error;
-      return reply(await support.grant({ level: read.body.level, minutes: read.body.minutes, who }));
+      const out = await support.grant({ level: read.body.level, minutes: read.body.minutes, who });
+      if (out.error) return json({ error: out.error, ...(out.message ? { message: out.message } : {}) }, { status: out.status || 400 });
+      return json(out);
     }),
 
     "POST /api/support/end": person(async (who) => {

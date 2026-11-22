@@ -38,6 +38,8 @@ async function world() {
   const url = `http://127.0.0.1:${server.address().port}`;
   const bpost = (path, body, headers = OP) => fetch(url + path, { method: "POST", headers, body: JSON.stringify(body) });
   const { tenant, install } = await (await bpost("/api/tenants", { name: "Acme Plumbing", accent: "#0f6e6a", contactName: "Pat", contactEmail: "pat@example.com" })).json();
+  // The ceiling defaults to off. These tests are about a grant the operator allowed.
+  await db.query("UPDATE tenants SET support = 'act' WHERE id = $1", [tenant.id]);
 
   const hubDb = openDb(":memory:");
   const registry = new Registry(hubDb);
@@ -72,6 +74,33 @@ async function world() {
   const hubView = async () => (await (await hcall("/api/support", { headers: owner })).json());
   return { db, time, url, bpost, tenant, hcall, owner, manager: await signIn("sam"), registry, ask, grant, sessions, hubView, hub };
 }
+
+test("a hub cannot open support above the tenant's ceiling", async () => {
+  const w = await world();
+  const attempt = async (level) => {
+    const res = await w.hcall("/api/support", { method: "POST", headers: w.owner, body: JSON.stringify({ level, minutes: 30 }) });
+    return { status: res.status, body: await res.json() };
+  };
+  const end = () => w.hcall("/api/support/end", { method: "POST", headers: w.owner, body: "{}" });
+  for (const ceiling of ["off", "diagnostics"]) {
+    await w.db.query("UPDATE tenants SET support = $2 WHERE id = $1", [w.tenant.id, ceiling]);
+    for (const level of ["view", "act"]) {
+      const out = await attempt(level);
+      assert.equal(out.body.error, "support_not_allowed", ceiling);
+      assert.match(out.body.message, /not enabled remote support/);
+    }
+  }
+  await w.db.query("UPDATE tenants SET support = 'view' WHERE id = $1", [w.tenant.id]);
+  const act = await attempt("act");
+  assert.equal(act.body.error, "support_not_allowed");
+  const view = await attempt("view");
+  assert.match(view.body.id, /^sup_/);
+  await end();
+  await w.db.query("UPDATE tenants SET support = 'act' WHERE id = $1", [w.tenant.id]);
+  assert.match((await attempt("view")).body.id, /^sup_/);
+  await end();
+  assert.match((await attempt("act")).body.id, /^sup_/);
+});
 
 test("no grant, no session: the provider cannot start one", async () => {
   const w = await world();

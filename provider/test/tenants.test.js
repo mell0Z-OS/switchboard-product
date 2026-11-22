@@ -70,6 +70,8 @@ test("only an operator can create or read tenants", async () => {
   assert.equal((await call("/api/tenants")).status, 403);
   assert.equal((await call("/api/tenant?id=x")).status, 403);
   assert.equal((await post("/api/tenant/code", { tenantId: "x" }, JSON_TYPE)).status, 403);
+  assert.equal((await post("/api/tenant", { tenantId: "x", name: "Nope" }, JSON_TYPE)).status, 403);
+  assert.equal((await post("/api/tenant/archive", { tenantId: "x" }, JSON_TYPE)).status, 403);
   assert.equal((await post("/api/hubs/revoke", { hubId: "x" }, JSON_TYPE)).status, 403);
 });
 
@@ -235,6 +237,75 @@ test("a real hub enrols against the backend over a socket", async () => {
   } finally {
     await new Promise((r) => { server.close(r); server.closeAllConnections(); });
   }
+});
+
+test("an operator can update a tenant's name, contact, accent and logo", async () => {
+  const { call, post } = backend();
+  const { tenant } = await (await post("/api/tenants", ACME)).json();
+  const logo = "data:image/png;base64,iVBORw0KGgo=";
+  const updated = await post("/api/tenant", {
+    tenantId: tenant.id, name: "Acme Heating", accent: "#112233", contactName: "Jo", contactEmail: "jo@acme.example", logo,
+  });
+  assert.equal(updated.status, 200);
+  const body = await updated.json();
+  assert.equal(body.tenant.name, "Acme Heating");
+  assert.equal(body.tenant.logo, logo);
+  assert.equal(body.tenant.archivedAt, null);
+
+  const onlyName = await post("/api/tenant", { tenantId: tenant.id, contactEmail: "still@acme.example" });
+  assert.equal(onlyName.status, 200);
+  const kept = (await onlyName.json()).tenant;
+  assert.deepEqual([kept.name, kept.accent, kept.contactName, kept.contactEmail, kept.logo, kept.support], ["Acme Heating", "#112233", "Jo", "still@acme.example", logo, "off"]);
+
+  const bad = await post("/api/tenant", { tenantId: tenant.id, accent: "teal" });
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).error, "accent_invalid");
+  assert.equal((await post("/api/tenant", { tenantId: tenant.id, support: "sometimes" })).status, 400);
+
+  const cleared = await post("/api/tenant", { tenantId: tenant.id, logo: null, support: "view" });
+  assert.equal(cleared.status, 200);
+  const clearedTenant = (await cleared.json()).tenant;
+  assert.deepEqual([clearedTenant.logo, clearedTenant.support], [null, "view"]);
+  const detail = await (await call(`/api/tenant?id=${tenant.id}`, { headers: OP })).json();
+  assert.equal(detail.tenant.logo, null);
+  assert.equal(detail.tenant.support, "view");
+
+  const updates = (await list(db, { limit: 10 })).records.filter((r) => r.action === "tenant.update");
+  const withLogo = updates.find((r) => r.detail.logo === "set");
+  assert.equal(withLogo.actor, OPERATOR);
+  assert.equal(JSON.stringify(withLogo.detail).includes("iVBORw0KGgo"), false);
+  assert.equal(updates.find((r) => r.detail.logo === "cleared").detail.support, "view");
+  assert.equal((await post("/api/tenant", { tenantId: "ten_missing", name: "Nope" })).status, 404);
+});
+
+test("archiving a tenant revokes its hubs, expires unused codes, and refuses a new enrol", async () => {
+  const { call, post } = backend();
+  const live = await (await post("/api/tenants", { ...ACME, name: "Still Live" })).json();
+  const { tenant, install } = await (await post("/api/tenants", ACME)).json();
+  const hub = await (await post("/api/hub/enrol", { code: install.code }, JSON_TYPE)).json();
+  const spare = (await (await post("/api/tenant/code", { tenantId: tenant.id })).json()).install;
+
+  const archived = await post("/api/tenant/archive", { tenantId: tenant.id });
+  assert.equal(archived.status, 200);
+  const listed = (await (await call("/api/tenants", { headers: OP })).json()).tenants;
+  const row = listed.find((t) => t.id === tenant.id);
+  assert.equal(row.status, "Archived");
+  assert.ok(listed.findIndex((t) => t.id === live.tenant.id) < listed.findIndex((t) => t.id === tenant.id));
+  assert.equal((await call("/api/hub/me", { headers: { authorization: `Bearer ${hub.credential}` } })).status, 401);
+  const code = await post("/api/tenant/code", { tenantId: tenant.id });
+  assert.equal(code.status, 409);
+  assert.equal((await code.json()).error, "archived_tenant");
+  const again = await post("/api/hub/enrol", { code: spare.code }, JSON_TYPE);
+  assert.equal(again.status, 409);
+  assert.equal((await again.json()).error, "archived_tenant");
+  const detail = await (await call(`/api/tenant?id=${tenant.id}`, { headers: OP })).json();
+  assert.ok(detail.tenant.archivedAt);
+  assert.equal(detail.hubs[0].revokedAt !== null, true);
+  assert.equal(detail.codes.find((c) => c.state === "Waiting"), undefined);
+  assert.equal((await post("/api/tenant/archive", { tenantId: tenant.id })).status, 409);
+  assert.equal((await post("/api/tenant/archive", { tenantId: "ten_missing" })).status, 404);
+  const record = (await list(db, { limit: 8 })).records.find((r) => r.action === "tenant.archive");
+  assert.equal(record.target, tenant.id);
 });
 
 test("after the provider revokes a hub, the hub stops counting as enrolled and can enrol again with a new code", async () => {

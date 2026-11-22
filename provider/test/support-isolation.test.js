@@ -10,7 +10,7 @@ async function setup() {
   const db = await testDb();
   await migrate(db);
   for (const t of ["ten_a", "ten_b"]) {
-    await db.query("INSERT INTO tenants (id, name, accent, contact_name, contact_email, created_by) VALUES ($1, $1, '#000000', 'x', 'x@example.com', 'test')", [t]);
+    await db.query("INSERT INTO tenants (id, name, accent, contact_name, contact_email, support, created_by) VALUES ($1, $1, '#000000', 'x', 'x@example.com', 'act', 'test')", [t]);
   }
   await db.query("INSERT INTO hubs (id, tenant_id, credential_hash) VALUES ('hub_a', 'ten_a', 'ha'), ('hub_b', 'ten_b', 'hb')");
   const relay = createSupport({ db, pollMs: 200, answerMs: 1500 });
