@@ -270,6 +270,35 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       });
     },
 
+    // A token for the Pi in the box. Shown once. Replaces any token this tenant
+    // already had, so a Pi prepared earlier stops being able to arrive.
+    async issueShip(tenantId, actor) {
+      const id = String(tenantId || "");
+      const found = await db.query("SELECT id, archived_at FROM tenants WHERE id = $1", [id]);
+      if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
+      if (found.rows[0].archived_at) return { error: "archived_tenant", status: 409 };
+      const token = randomBytes(32).toString("base64url");
+      await db.query("DELETE FROM ship_tokens WHERE tenant_id = $1", [id]);
+      await db.query("INSERT INTO ship_tokens (token_hash, tenant_id, created_by) VALUES ($1, $2, $3)", [hash(token), id, actor]);
+      await append(db, { actor, action: "tenant.ship", target: id });
+      return { token };
+    },
+
+    // The live tenant a ship token names, or null. The token is not a credential.
+    async tenantForShip(token) {
+      if (typeof token !== "string" || token.length < 20 || token.length > 200) return null;
+      const res = await db.query(
+        "SELECT t.* FROM ship_tokens s JOIN tenants t ON t.id = s.tenant_id " +
+          "WHERE s.token_hash = $1 AND t.archived_at IS NULL",
+        [hash(token)],
+      );
+      return res.rows[0] || null;
+    },
+
+    async noteArrival(tenantId) {
+      await db.query("UPDATE ship_tokens SET arrived_at = COALESCE(arrived_at, now()) WHERE tenant_id = $1", [tenantId]);
+    },
+
     async revokeHub(hubId, actor) {
       const res = await db.query(
         "UPDATE hubs SET revoked_at = now(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING tenant_id",

@@ -28,6 +28,40 @@ function error(id, text) {
   $(id).hidden = !text;
 }
 
+const PHASE = {
+  power: "Power on",
+  link: "Network cable has an address",
+  scan: "Looked at the devices on this network",
+  reach: "Reached Adsumus",
+  ready: "Waiting for you",
+  enrol: "Connected with the install code",
+  owner: "Owner account created",
+  complete: "Setup finished",
+};
+const TYPE = {
+  router: "Router", computer: "Computer", printer: "Printer", phone: "Phone", tablet: "Tablet",
+  media: "Media", speaker: "Speaker", storage: "Storage", other_hub: "Other hub", unknown: "Unknown",
+};
+
+function showFound(install) {
+  if (!install) return;
+  const events = (install.events || []).map((name) => PHASE[name] || name);
+  $("found-phase").textContent = PHASE[install.phase] || "Starting";
+  const fill = (id, items) => {
+    const list = $(id);
+    list.replaceChildren(...items.map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }));
+    list.hidden = items.length === 0;
+  };
+  fill("found-events", events);
+  fill("found-issues", (install.issues || []).map((issue) => issue.text));
+  fill("found-devices", (install.devices || []).map((device) => [TYPE[device.type] || device.type, device.name, device.ip].filter(Boolean).join(" · ")));
+  $("found").hidden = false;
+}
+
 function showOwner(state, oneStep) {
   const f = $("owner").elements;
   f.siteName.value = state.name || "";
@@ -54,6 +88,7 @@ async function start() {
   if (!token) return stop("This link is not complete", "Open the whole link the installer printed. To get a new one, run on the hub: sudo adsumus-hub setup-link");
   const { status, out } = await call("/api/setup");
   if (status !== 200) return stop("This link has expired or was already used", "Run on the hub: sudo adsumus-hub setup-link, then open the new link.");
+  showFound(out.install);
   if (out.enrolled || !out.backend) showOwner(out, true);
   else $("enrol").hidden = false;
 }

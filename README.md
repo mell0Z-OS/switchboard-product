@@ -28,7 +28,7 @@ Every phase of both plans is built except plan 1's pilot, which is running. As o
 | 1 | 7. Pilot | Running since 20 November 2026 on Ethan's network, tenant one. Done after two weeks with no manual fixes on the hub (4 December 2026 at the earliest). An outside customer comes after. |
 | 2 | 1. Foundations | Built. Every backend test also passes on PostgreSQL 16, and the server bundle ran against it. The lab install on this laptop uses PGlite; the rented server is not set up yet. |
 | 2 | 2. Tenants and enrolment | Built and verified live: the Mellon Household tenant and its hub were created this way. A revoked hub stops checking in and can enrol again with a new code; operators can update and archive a tenant; install-code spend and hub insert are one transaction. |
-| 2 | 3. Site health | Built and verified: a stopped hub raised a quiet alert and cleared it on return. Hubs out of date are marked. Alerts show in the console only; nothing is emailed or pushed. |
+| 2 | 3. Site health | Built and verified: a stopped hub raised a quiet alert and cleared it on return. Hubs out of date are marked. Quiet alerts show in the console only. Setup is the exception: mail-bot emails the tenant's contact until the first installation is finished. |
 | 2 | 4. Releases | Built and verified live: a signed APT repository, pilot and stable channels, staged rollout and pull-back; real `apt` installs from it and refuses a tampered index. |
 | 2 | 5. Diagnostics | Built and verified live: the owner sent a bundle from reinforce-bot; it held versions, counts and the hub's log, and none of the real staff names or session titles. Every read is recorded; bundles are deleted after 30 days. |
 | 2 | 6. Remote support | Built and verified live: with the owner's View-and-act grant, the console read the Staff page through the hub's outbound link; a sign-off and diagnostics were refused; both sides recorded every step. The relay is held in one backend process's memory. |
@@ -211,7 +211,11 @@ packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>
 
 It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Adsumus hub yet, names it `adsumus`, installs the hub without enrolling it, makes a setup link valid for 30 days, writes a card for the box to `packaging/cards/`, and then removes your SSH key and turns SSH off, so you keep no way into the customer's hub. Print the card, put it in the box, delete the file.
 
-The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. Two supplied hubs on one network would both answer to `adsumus.local`; that is not handled yet.
+The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. On that first boot the hub looks at the network, runs the initial installation, and mail-bot emails the tenant's contact until setup is finished. The order of that boot is [docs/first-boot.md](docs/first-boot.md).
+
+To email them from the moment the cable is in, before they type the code: on the tenant's page choose **Prepare a box**, then pass that token to `provision-pi.sh --ship`. Without it, the emails start once the hub has enrolled. Set `SMTP_URL` and `MAIL_FROM` on the backend or the letters are kept and not sent.
+
+Two supplied hubs on one network would both answer to `adsumus.local`; the first boot notices the other one and treats it as a problem.
 
 Run on reinforce-bot on 20 November 2026, before the rename (with `--keep-ssh`): it named the Pi `wardroom`, installed the hub unenrolled, wrote the card, and the name and hub came back after a cold reboot. `--keep-ssh` leaves SSH on, for trying it out; never ship a Pi with it.
 
