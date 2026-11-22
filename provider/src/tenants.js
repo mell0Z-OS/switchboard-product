@@ -215,47 +215,53 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
     },
 
     // Hub → backend. Spends the code and returns the hub's credential, once.
+    // The spend and the hub row commit together. If the hub dies after that
+    // and before it stores the credential, the operator issues a new code.
     async enrol({ code, hubVersion, replaceCredential }) {
       const clean = normaliseCode(code);
       if (!clean) return { error: "bad_code", status: 401 };
-      // One statement, so two hubs racing with the same code cannot both win.
-      // Spend only a code whose tenant is still live, so an archived tenant
-      // cannot consume a code. The used_at check stays in this one statement.
-      const spent = await db.query(
-        "UPDATE install_codes AS c SET used_at = now() FROM tenants AS t " +
-          "WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now() " +
-          "AND t.id = c.tenant_id AND t.archived_at IS NULL RETURNING c.tenant_id",
-        [hash(clean)],
-      );
-      if (!spent.rows.length) {
-        const why = await db.query(
-          "SELECT t.archived_at FROM install_codes c JOIN tenants t ON t.id = c.tenant_id " +
-            "WHERE c.code_hash = $1 AND c.used_at IS NULL",
-          [hash(clean)],
+      const codeHash = hash(clean);
+      return db.tx(async (query) => {
+        const txDb = { query };
+        // One statement, so two hubs racing with the same code cannot both win.
+        // Spend only a code whose tenant is still live, so an archived tenant
+        // cannot consume a code. The used_at check stays in this one statement.
+        const spent = await query(
+          "UPDATE install_codes AS c SET used_at = now() FROM tenants AS t " +
+            "WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now() " +
+            "AND t.id = c.tenant_id AND t.archived_at IS NULL RETURNING c.tenant_id",
+          [codeHash],
         );
-        if (why.rows[0]?.archived_at) return { error: "archived_tenant", status: 409 };
-        return { error: "bad_code", status: 401 };
-      }
-      const tenantId = spent.rows[0].tenant_id;
-      const hubId = `hub_${randomBytes(8).toString("hex")}`;
-      const credential = randomBytes(32).toString("base64url");
-      const version = clip(hubVersion, 40) || null;
-      await db.query("INSERT INTO hubs (id, tenant_id, credential_hash, hub_version) VALUES ($1, $2, $3, $4)", [hubId, tenantId, hash(credential), version]);
-      await append(db, { actor: hubId, actorKind: "hub", action: "hub.enrol", target: tenantId, detail: { version } });
-      // A hub that still holds a live credential (--replace) proves it by
-      // sending that secret. Retire that hub so the old bearer stops working.
-      // A secret for a different tenant is ignored.
-      if (typeof replaceCredential === "string" && replaceCredential.length >= 24) {
-        const gone = await db.query(
-          "UPDATE hubs SET revoked_at = now(), revoked_by = $2 WHERE credential_hash = $1 AND tenant_id = $3 AND revoked_at IS NULL AND id <> $2 RETURNING id",
-          [hash(replaceCredential), hubId, tenantId],
-        );
-        if (gone.rows.length) {
-          await append(db, { actor: hubId, actorKind: "hub", action: "hub.revoke", target: gone.rows[0].id, detail: { tenant: tenantId, replaced: true } });
+        if (!spent.rows.length) {
+          const why = await query(
+            "SELECT t.archived_at FROM install_codes c JOIN tenants t ON t.id = c.tenant_id " +
+              "WHERE c.code_hash = $1 AND c.used_at IS NULL",
+            [codeHash],
+          );
+          if (why.rows[0]?.archived_at) return { error: "archived_tenant", status: 409 };
+          return { error: "bad_code", status: 401 };
         }
-      }
-      const t = (await db.query("SELECT * FROM tenants WHERE id = $1", [tenantId])).rows[0];
-      return { hubId, credential, tenant: { id: t.id, name: t.name, accent: t.accent, logo: t.logo } };
+        const tenantId = spent.rows[0].tenant_id;
+        const hubId = `hub_${randomBytes(8).toString("hex")}`;
+        const credential = randomBytes(32).toString("base64url");
+        const version = clip(hubVersion, 40) || null;
+        await query("INSERT INTO hubs (id, tenant_id, credential_hash, hub_version) VALUES ($1, $2, $3, $4)", [hubId, tenantId, hash(credential), version]);
+        await append(txDb, { actor: hubId, actorKind: "hub", action: "hub.enrol", target: tenantId, detail: { version } });
+        // A hub that still holds a live credential (--replace) proves it by
+        // sending that secret. Retire that hub so the old bearer stops working.
+        // A secret for a different tenant is ignored.
+        if (typeof replaceCredential === "string" && replaceCredential.length >= 24) {
+          const gone = await query(
+            "UPDATE hubs SET revoked_at = now(), revoked_by = $2 WHERE credential_hash = $1 AND tenant_id = $3 AND revoked_at IS NULL AND id <> $2 RETURNING id",
+            [hash(replaceCredential), hubId, tenantId],
+          );
+          if (gone.rows.length) {
+            await append(txDb, { actor: hubId, actorKind: "hub", action: "hub.revoke", target: gone.rows[0].id, detail: { tenant: tenantId, replaced: true } });
+          }
+        }
+        const t = (await query("SELECT * FROM tenants WHERE id = $1", [tenantId])).rows[0];
+        return { hubId, credential, tenant: { id: t.id, name: t.name, accent: t.accent, logo: t.logo } };
+      });
     },
 
     async revokeHub(hubId, actor) {
