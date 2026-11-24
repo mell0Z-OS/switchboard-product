@@ -109,7 +109,7 @@ export async function sendSmtp({ url, from, to, subject, body, timeoutMs = 15_00
   try {
     const greet = await io.read.reply();
     if (!greet.startsWith("220")) throw new Error("mail server did not greet");
-    let hello = await command(io, "EHLO adsumus");
+    let hello = await command(io, "EHLO switchboard");
     if (!cfg.secure) {
       if (!/^250[ -].*STARTTLS/im.test(hello)) throw new Error("mail server did not offer STARTTLS");
       await command(io, "STARTTLS");
@@ -120,7 +120,7 @@ export async function sendSmtp({ url, from, to, subject, body, timeoutMs = 15_00
         s.once("error", reject);
       })))(socket);
       io = { socket, read: reader(socket) };
-      hello = await command(io, "EHLO adsumus");
+      hello = await command(io, "EHLO switchboard");
     }
     if (cfg.user) {
       if (!/^250[ -].*AUTH/im.test(hello)) throw new Error("mail server did not offer AUTH");

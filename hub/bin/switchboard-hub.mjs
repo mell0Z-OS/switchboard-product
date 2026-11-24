@@ -1,45 +1,45 @@
 #!/usr/bin/env node
-// Adsumus hub command line.
+// Switchboard hub command line.
 //
-//   adsumus-hub serve                         run the hub
+//   switchboard-hub serve                         run the hub
 //
-//   adsumus-hub user add <username> --role owner|manager [--name "Full Name"]
-//   adsumus-hub user passwd <username>        set a new password; signs that person out everywhere
-//   adsumus-hub user disable|enable <username>
-//   adsumus-hub user list
+//   switchboard-hub user add <username> --role owner|manager [--name "Full Name"]
+//   switchboard-hub user passwd <username>        set a new password; signs that person out everywhere
+//   switchboard-hub user disable|enable <username>
+//   switchboard-hub user list
 //
-//   adsumus-hub floor add <id>                enrol a floor (or rotate its token); prints the token once
-//   adsumus-hub floor import <id> <file>      enrol a floor with the token already in <file>
-//   adsumus-hub floor revoke <id>             stop accepting that floor's token
-//   adsumus-hub floor list                    floors and when each last checked in
-//   adsumus-hub floor code [--hub <url>]      the one-line install for a new floor, with a 15-minute code
+//   switchboard-hub floor add <id>                enrol a floor (or rotate its token); prints the token once
+//   switchboard-hub floor import <id> <file>      enrol a floor with the token already in <file>
+//   switchboard-hub floor revoke <id>             stop accepting that floor's token
+//   switchboard-hub floor list                    floors and when each last checked in
+//   switchboard-hub floor code [--hub <url>]      the one-line install for a new floor, with a 15-minute code
 //
-//   adsumus-hub profile <agent id> staff|equipment|ignored|review [--name ..] [--title ..] [--department ..] [--note ..]
+//   switchboard-hub profile <agent id> staff|equipment|ignored|review [--name ..] [--title ..] [--department ..] [--note ..]
 //                                              what the owner decides on the Staff page, from here
 //
-//   adsumus-hub subcontractor add-routine "<name>" --id trig_… [--schedule "weekdays 7:00"]
+//   switchboard-hub subcontractor add-routine "<name>" --id trig_… [--schedule "weekdays 7:00"]
 //                                              add a Claude routine; its API token is read like a password
-//   adsumus-hub subcontractor token "<name>"   replace a routine's API token
-//   adsumus-hub subcontractor remove|list
+//   switchboard-hub subcontractor token "<name>"   replace a routine's API token
+//   switchboard-hub subcontractor remove|list
 //
-//   adsumus-hub site name "Company Name"      the name shown on the Staff page
-//   adsumus-hub setup-link [--host <address>] [--days 1-60]
+//   switchboard-hub site name "Company Name"      the name shown on the Staff page
+//   switchboard-hub setup-link [--host <address>] [--days 1-60]
 //                                              a one-time link to the setup wizard (until an owner exists)
-//   adsumus-hub backup [--dir <folder>] [--keep 14]
-//   adsumus-hub restore <backup file> [--yes]  put a backup back (stop the hub first)
-//   adsumus-hub update-target                  the version the provider wants this hub on
-//   adsumus-hub enrol --backend <url> --code <code> [--replace]
+//   switchboard-hub backup [--dir <folder>] [--keep 14]
+//   switchboard-hub restore <backup file> [--yes]  put a backup back (stop the hub first)
+//   switchboard-hub update-target                  the version the provider wants this hub on
+//   switchboard-hub enrol --backend <url> --code <code> [--replace]
 //                                              join once; --replace overwrites a live credential
 //
 // Passwords are typed at a prompt, or read from standard input when it is piped.
 //
 // Settings come from the environment:
-//   ADSUMUS_DATA         folder holding hub.db              (default ./data)
-//   ADSUMUS_HOST         address to listen on               (default 0.0.0.0)
-//   ADSUMUS_PORT         port                               (default 7420)
-//   ADSUMUS_DEV_NO_AUTH  1 = no sign-in for loopback browsers (development only)
-//   ADSUMUS_PROVIDER_TIMEOUT_MS       short calls to the provider, in ms (default 15000, at least 1000)
-//   ADSUMUS_PROVIDER_POLL_TIMEOUT_MS  support poll, in ms (default the longer of that and 30000)
+//   SWITCHBOARD_DATA         folder holding hub.db              (default ./data)
+//   SWITCHBOARD_HOST         address to listen on               (default 0.0.0.0)
+//   SWITCHBOARD_PORT         port                               (default 7420)
+//   SWITCHBOARD_DEV_NO_AUTH  1 = no sign-in for loopback browsers (development only)
+//   SWITCHBOARD_PROVIDER_TIMEOUT_MS       short calls to the provider, in ms (default 15000, at least 1000)
+//   SWITCHBOARD_PROVIDER_POLL_TIMEOUT_MS  support poll, in ms (default the longer of that and 30000)
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
@@ -63,7 +63,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
 
 function open() {
-  const dir = resolve(process.env.ADSUMUS_DATA || "./data");
+  const dir = resolve(process.env.SWITCHBOARD_DATA || "./data");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return openDb(join(dir, "hub.db"));
 }
@@ -85,10 +85,10 @@ function envMs(name) {
 }
 
 function providerOptions() {
-  const timeoutMs = envMs("ADSUMUS_PROVIDER_TIMEOUT_MS");
-  const pollTimeoutMs = envMs("ADSUMUS_PROVIDER_POLL_TIMEOUT_MS");
+  const timeoutMs = envMs("SWITCHBOARD_PROVIDER_TIMEOUT_MS");
+  const pollTimeoutMs = envMs("SWITCHBOARD_PROVIDER_POLL_TIMEOUT_MS");
   return {
-    allowHttp: process.env.ADSUMUS_INSECURE_BACKEND === "1",
+    allowHttp: process.env.SWITCHBOARD_INSECURE_BACKEND === "1",
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(pollTimeoutMs === undefined ? {} : { pollTimeoutMs }),
   };
@@ -146,12 +146,12 @@ async function main(argv) {
 
   if (cmd === "serve") {
     const db = open();
-    const devNoAuth = process.env.ADSUMUS_DEV_NO_AUTH === "1";
+    const devNoAuth = process.env.SWITCHBOARD_DEV_NO_AUTH === "1";
     const auth = new Auth(db, { devNoAuth });
     const registry = new Registry(db);
-    const dataDir = resolve(process.env.ADSUMUS_DATA || "./data");
+    const dataDir = resolve(process.env.SWITCHBOARD_DATA || "./data");
     startLogbook(join(dataDir, "hub.log"));
-    const backendUrl = process.env.ADSUMUS_BACKEND || null;
+    const backendUrl = process.env.SWITCHBOARD_BACKEND || null;
     const link = new ProviderLink(db, providerOptions());
     const app = createApp({
       registry,
@@ -163,12 +163,12 @@ async function main(argv) {
       version: pkg.version,
       publicDir: join(here, "../public"),
     });
-    const host = process.env.ADSUMUS_HOST || "0.0.0.0";
-    const port = Number(process.env.ADSUMUS_PORT || 7420);
+    const host = process.env.SWITCHBOARD_HOST || "0.0.0.0";
+    const port = Number(process.env.SWITCHBOARD_PORT || 7420);
     const server = await serve(app, { host, port });
-    console.log(JSON.stringify({ app: "adsumus-hub", version: pkg.version, listening: `${host}:${port}`, devNoAuth }));
+    console.log(JSON.stringify({ app: "switchboard-hub", version: pkg.version, listening: `${host}:${port}`, devNoAuth }));
     if (!devNoAuth && !auth.users().length) {
-      console.log("Not set up yet. Get a link to the setup wizard: sudo adsumus-hub setup-link");
+      console.log("Not set up yet. Get a link to the setup wizard: sudo switchboard-hub setup-link");
     }
     // The provider link: one outbound check-in a minute, counts only.
     const profiles = new Profiles(db);
@@ -188,29 +188,29 @@ async function main(argv) {
           enrolled: () => link.status().enrolled,
           setup: () => setupState.linkState(),
         });
-        const ship = process.env.ADSUMUS_SHIP_TOKEN;
+        const ship = process.env.SWITCHBOARD_SHIP_TOKEN;
         if (!link.status().enrolled && ship && (link.status().url || backendUrl)) {
           await link.arrive({ backend: backendUrl, shipToken: ship, install: report.public });
         }
       } catch (err) {
-        console.error(JSON.stringify({ app: "adsumus-hub", error: `install: ${err.message}` }));
+        console.error(JSON.stringify({ app: "switchboard-hub", error: `install: ${err.message}` }));
       }
     };
     const checkin = async () => {
       const staff = profiles.staffCount();
       const floors = auth.floors().filter((f) => !f.revokedAt).length;
       const state = await link.checkin({ hubVersion: pkg.version, floors, staff, install: app.install.report() });
-      if (state !== linkState) console.log(JSON.stringify({ app: "adsumus-hub", providerLink: state }));
+      if (state !== linkState) console.log(JSON.stringify({ app: "switchboard-hub", providerLink: state }));
       linkState = state;
       const target = link.updateTarget();
       if (target && target !== pkg.version && target !== announced) {
-        console.log(JSON.stringify({ app: "adsumus-hub", updateAvailable: target, running: pkg.version }));
+        console.log(JSON.stringify({ app: "switchboard-hub", updateAvailable: target, running: pkg.version }));
         announced = target;
       }
     };
     // Subcontractors check in from inside the hub on the floors' schedule.
     const connectors = new Connectors(db, { registry });
-    const subTick = () => connectors.tick().catch((err) => console.error(JSON.stringify({ app: "adsumus-hub", error: `subcontractors: ${err.message}` })));
+    const subTick = () => connectors.tick().catch((err) => console.error(JSON.stringify({ app: "switchboard-hub", error: `subcontractors: ${err.message}` })));
     subTick();
     const subTimer = setInterval(subTick, 15_000);
     // Remote support: asks the provider for requests only while the owner has a grant open.
@@ -271,14 +271,14 @@ async function main(argv) {
   if (cmd === "floor" && sub === "code") {
     const db = open();
     const link = new ProviderLink(db);
-    const backend = link.status().url || process.env.ADSUMUS_BACKEND;
+    const backend = link.status().url || process.env.SWITCHBOARD_BACKEND;
     if (!backend) throw new Error("this hub is not connected to a provider, so there is no installer to point at");
     let hub = flag(rest, "--hub");
     if (!hub) {
       try {
-        hub = readFileSync("/etc/adsumus/hub-url", "utf8").trim();
+        hub = readFileSync("/etc/switchboard/hub-url", "utf8").trim();
       } catch {
-        hub = `http://localhost:${process.env.ADSUMUS_PORT || 7420}`;
+        hub = `http://localhost:${process.env.SWITCHBOARD_PORT || 7420}`;
       }
     }
     const { code, expiresAt } = new Setup(db).issueJoinCode("hub command line");
@@ -363,7 +363,7 @@ async function main(argv) {
     const args = [sub, ...rest];
     const backend = flag(args, "--backend");
     const code = flag(args, "--code");
-    if (!backend || !code) throw new Error("usage: adsumus-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX [--replace]");
+    if (!backend || !code) throw new Error("usage: switchboard-hub enrol --backend https://… --code XXXXX-XXXXX-XXXXX-XXXXX-XXXXX [--replace]");
     const out = await new ProviderLink(open(), providerOptions()).enrol({
       backend, code, hubVersion: pkg.version, replace: args.includes("--replace"),
     });
@@ -379,7 +379,7 @@ async function main(argv) {
       return;
     }
     const host = flag([sub, ...rest], "--host") || "localhost";
-    const port = process.env.ADSUMUS_PORT || 7420;
+    const port = process.env.SWITCHBOARD_PORT || 7420;
     const within = days === 1 ? "within 24 hours" : `within ${days} days`;
     console.log(`Open this link in a browser on your network, ${within}:\n  http://${host}:${port}/setup#${token}`);
     return;
@@ -392,7 +392,7 @@ async function main(argv) {
   }
 
   if (cmd === "backup") {
-    const dir = flag([sub, ...rest], "--dir") || join(resolve(process.env.ADSUMUS_DATA || "./data"), "backups");
+    const dir = flag([sub, ...rest], "--dir") || join(resolve(process.env.SWITCHBOARD_DATA || "./data"), "backups");
     console.log(`Backed up to ${await backup(open(), dir, { keep: flag([sub, ...rest], "--keep") === undefined ? 14 : Number(flag([sub, ...rest], "--keep")) })}`);
     return;
   }
@@ -401,11 +401,11 @@ async function main(argv) {
     const info = check(sub);
     if (!rest.includes("--yes")) {
       console.log(`${sub} is a good hub backup (schema v${info.schema}).`);
-      console.log("Stop the hub first (sudo systemctl stop adsumus-hub), then run this again with --yes.");
+      console.log("Stop the hub first (sudo systemctl stop switchboard-hub), then run this again with --yes.");
       return;
     }
-    const aside = await restore(sub, resolve(process.env.ADSUMUS_DATA || "./data"));
-    console.log(`Restored. ${aside ? `The database it replaced is at ${aside}. ` : ""}Start the hub: sudo systemctl start adsumus-hub`);
+    const aside = await restore(sub, resolve(process.env.SWITCHBOARD_DATA || "./data"));
+    console.log(`Restored. ${aside ? `The database it replaced is at ${aside}. ` : ""}Start the hub: sudo systemctl start switchboard-hub`);
     return;
   }
 

@@ -33,13 +33,13 @@ export async function join({ hub, code, name, home, fetchImpl = fetch }) {
     throw new Error(`could not reach the hub at ${base.origin} (${err.cause?.code || err.message})`);
   }
   if (res.status === 401) throw new Error("that code is wrong, used or expired; ask the owner for a new line from the Staff page");
-  if (res.status === 409) throw new Error(`the hub already has a floor named ${floor}; join with a different --name, or ask the owner to re-enrol it on the hub (adsumus-hub floor add ${floor})`);
+  if (res.status === 409) throw new Error(`the hub already has a floor named ${floor}; join with a different --name, or ask the owner to re-enrol it on the hub (switchboard-hub floor add ${floor})`);
   if (res.status === 429) throw new Error("too many wrong codes; wait ten minutes");
   if (!res.ok) throw new Error(`the hub answered ${res.status}`);
   const out = await res.json();
   if (typeof out.token !== "string" || out.floor !== floor) throw new Error("the hub's answer was not understood");
 
-  const dir = joinPath(home, ".config", "adsumus");
+  const dir = joinPath(home, ".config", "switchboard");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const tokenFile = joinPath(dir, "token");
   await writeFile(tokenFile, `${out.token}\n`, { mode: 0o600 });
@@ -54,7 +54,7 @@ export async function join({ hub, code, name, home, fetchImpl = fetch }) {
     machine: floor,
     endpoint: new URL("/api/report", base).toString(),
     tokenFile,
-    stateFile: joinPath(home, ".local", "state", "adsumus", "floor.json"),
+    stateFile: joinPath(home, ".local", "state", "switchboard", "floor.json"),
   };
   await mkdir(dirname(config.stateFile), { recursive: true });
   await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
@@ -70,7 +70,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const hub = arg("--hub");
   const code = arg("--code");
   if (!hub || !code) {
-    console.error("usage: adsumus-floor join --hub http://<hub>:7420 --code <code> [--name <floor name>]");
+    console.error("usage: switchboard-floor join --hub http://<hub>:7420 --code <code> [--name <floor name>]");
     process.exit(2);
   }
   join({ hub, code, name: arg("--name"), home: process.env.HOME })

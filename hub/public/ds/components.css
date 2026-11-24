@@ -1,4 +1,4 @@
-/* Adsumus reference component styles. Tokens only; no colour literals. Prefix: ms- */
+/* Switchboard reference component styles. Tokens only; no colour literals. Prefix: ms- */
 
 .ms-root { font-family: var(--font-sans); font-size: 15px; line-height: 1.55; color: var(--ink); background: var(--bg); --ms-fast: 120ms; --ms-ease: cubic-bezier(.2, 0, 0, 1); }
 .ms-root *, .ms-root *::before, .ms-root *::after { box-sizing: border-box; }

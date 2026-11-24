@@ -2,15 +2,15 @@
 # Open the Staff page as an app window (the app-menu entry runs this).
 #
 #   Chromium, Chrome, Brave, Edge, Vivaldi: their app mode, a window with no tabs or address bar.
-#   Firefox: a profile kept only for Adsumus, with tabs and toolbars hidden,
+#   Firefox: a profile kept only for Switchboard, with tabs and toolbars hidden,
 #            in its own window class so the panel shows it as its own app.
 #   Anything else: the default browser.
-URL="$(cat /etc/adsumus/hub-url 2>/dev/null || echo http://localhost:7420)/"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/adsumus"
+URL="$(cat /etc/switchboard/hub-url 2>/dev/null || echo http://localhost:7420)/"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/switchboard"
 
 for b in chromium chromium-browser google-chrome google-chrome-stable brave-browser microsoft-edge vivaldi; do
   if command -v "$b" > /dev/null; then
-    exec "$b" --app="$URL" --class=Adsumus --user-data-dir="$DATA/chromium-profile"
+    exec "$b" --app="$URL" --class=Switchboard --user-data-dir="$DATA/chromium-profile"
   fi
 done
 
@@ -18,7 +18,7 @@ if command -v firefox > /dev/null; then
   P="$DATA/firefox-profile"
   mkdir -p "$P/chrome"
   cat > "$P/user.js" <<'EOF'
-// Written by adsumus-open each time it starts; edits here are replaced.
+// Written by switchboard-open each time it starts; edits here are replaced.
 user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.aboutwelcome.enabled", false);
@@ -32,10 +32,10 @@ user_pref("browser.tabs.inTitlebar", 0);
 user_pref("signon.rememberSignons", true);
 EOF
   cat > "$P/chrome/userChrome.css" <<'EOF'
-/* Adsumus's app window: the page only, no tabs, address bar or bookmarks. */
+/* Switchboard's app window: the page only, no tabs, address bar or bookmarks. */
 #TabsToolbar, #nav-bar, #PersonalToolbar, #sidebar-box, #titlebar { visibility: collapse !important; }
 EOF
-  exec firefox --profile "$P" --class Adsumus --name Adsumus --new-window "$URL"
+  exec firefox --profile "$P" --class Switchboard --name Switchboard --new-window "$URL"
 fi
 
 exec xdg-open "$URL"

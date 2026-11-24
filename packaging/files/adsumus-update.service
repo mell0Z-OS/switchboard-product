@@ -1,8 +1,0 @@
-[Unit]
-Description=Adsumus: install the version this machine should run
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/opt/adsumus/bin/adsumus-update

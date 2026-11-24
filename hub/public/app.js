@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 
 const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff" };
 const TABS = { staff: "Staff", org: "Org Chart + Directory" };
-let siteName = "Adsumus";
+let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
 let setupNeeded = false;
@@ -276,7 +276,7 @@ function draw() {
   $("provider-banner").hidden = !revoked;
   if (revoked) {
     const backend = providerLink.url || "https://…";
-    $("provider-banner-text").textContent = `${REVOKED} sudo adsumus-hub enrol --backend ${backend} --code …`;
+    $("provider-banner-text").textContent = `${REVOKED} sudo switchboard-hub enrol --backend ${backend} --code …`;
   }
 
   const open = support?.active;
@@ -340,7 +340,7 @@ function draw() {
     }
   });
   if (view.noFloors) {
-    floors.replaceChildren(empty("No floors yet", "A floor is a machine that checks in to this hub. Enrol one on the hub with: adsumus-hub floor add <name>, then start the floor service on that machine with the token it prints."));
+    floors.replaceChildren(empty("No floors yet", "A floor is a machine that checks in to this hub. Enrol one on the hub with: switchboard-hub floor add <name>, then start the floor service on that machine with the token it prints."));
   } else if (view.noMatches) {
     floors.replaceChildren(empty("Nobody matches", "No one on staff fits that filter and search. Clear the search or choose All."));
   } else {
@@ -714,9 +714,9 @@ async function start() {
 
   const site = await api("/api/site").catch(() => ({ name: null }));
   setupNeeded = site.setupNeeded === true;
-  const name = site.name || "Adsumus";
+  const name = site.name || "Switchboard";
   for (const id of ["site-name", "signin-site"]) $(id).textContent = name;
-  // A site with no name yet keeps the Adsumus mark the page ships with.
+  // A site with no name yet keeps the Switchboard mark the page ships with.
   for (const id of ["site-logo", "signin-logo"]) {
     if (site.hasLogo) $(id).replaceChildren(h("img", { class: "logo-img", src: "/logo", alt: "" }));
     else if (site.name) $(id).textContent = initials(name);

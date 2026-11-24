@@ -13,7 +13,7 @@ test("a device is classified from its name and the services it announced", () =>
   assert.equal(classifyDevice({ ip: "192.168.1.50", name: "Living Room", services: ["_googlecast._tcp"], gateway: gw }), "media");
   assert.equal(classifyDevice({ ip: "192.168.1.51", name: "Kitchen", services: ["_raop._tcp"], gateway: gw }), "speaker");
   assert.equal(classifyDevice({ ip: "192.168.1.60", name: "synology", gateway: gw }), "storage");
-  assert.equal(classifyDevice({ ip: "192.168.1.9", name: "adsumus", gateway: gw }), "other_hub");
+  assert.equal(classifyDevice({ ip: "192.168.1.9", name: "switchboard", gateway: gw }), "other_hub");
   assert.equal(classifyDevice({ ip: "192.168.1.9", port7420: true, gateway: gw }), "other_hub");
   assert.equal(classifyDevice({ ip: "192.168.1.70", gateway: gw }), "unknown");
 });

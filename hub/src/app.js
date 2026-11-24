@@ -24,7 +24,7 @@ import { Diagnostics } from "./diagnostics.js";
 import { Support } from "./support.js";
 import { finalizer } from "../../shared/http.js";
 
-export const APP = "adsumus-hub";
+export const APP = "switchboard-hub";
 
 // The lab's header set without HSTS: a hub is reached by LAN name or address,
 // often over plain HTTP until the local-certificate decision is made.
@@ -46,7 +46,7 @@ function sessionCookie(request, value, maxAgeSec) {
 }
 
 // link is the hub's ProviderLink; backendUrl is where its installer lives
-// (ADSUMUS_BACKEND), for enrolment from the wizard and floor join lines.
+// (SWITCHBOARD_BACKEND), for enrolment from the wizard and floor join lines.
 export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null }) {
   const setup = new Setup(registry.db, { clock });
   const installRun = install || new InstallRun(registry.db, { clock });

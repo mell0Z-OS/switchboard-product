@@ -1,5 +1,5 @@
 {
-  "name": "@adsumus/provider",
+  "name": "@switchboard/provider",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,11 +8,11 @@
     "node": ">=22.13"
   },
   "bin": {
-    "mell0z-adsumus": "bin/mell0z-adsumus.mjs"
+    "mell0z-switchboard": "bin/mell0z-switchboard.mjs"
   },
   "scripts": {
-    "start": "node bin/mell0z-adsumus.mjs serve",
-    "dev": "DEV_NO_AUTH=1 PGLITE_DIR=./data/pg node bin/mell0z-adsumus.mjs serve",
+    "start": "node bin/mell0z-switchboard.mjs serve",
+    "dev": "DEV_NO_AUTH=1 PGLITE_DIR=./data/pg node bin/mell0z-switchboard.mjs serve",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
   },
   "dependencies": {

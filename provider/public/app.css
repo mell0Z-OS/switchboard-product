@@ -1,4 +1,4 @@
-/* Provider console, on the Adsumus design system: colours, type and fonts
+/* Provider console, on the Switchboard design system: colours, type and fonts
    come from ds/tokens.css (copied as published from the design system; do
    not edit it here). The short names below are this file's aliases for those
    tokens. Mono for interface chrome, sans for content, colour for status only.
@@ -106,7 +106,7 @@ select { font: 14px/1.4 var(--sans); color: var(--fg); background: var(--panel);
 
 #diag-view { max-height: 480px; overflow: auto; white-space: pre; overflow-wrap: normal; }
 
-/* Animated Adsumus mark, top left of the header. Each seat flashes its tracer
+/* Animated Switchboard mark, top left of the header. Each seat flashes its tracer
    colour and a pulse runs out along its tracer, staggered on a 3.2s cycle.
    Reduced motion shows the still mark. */
 .anim-mark { width: 28px; height: 28px; flex: none; display: block; }

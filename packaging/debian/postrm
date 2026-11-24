@@ -3,10 +3,10 @@
 # never deleted by the package, not even on purge.
 set -e
 if [ "$1" = "purge" ]; then
-  rm -f /etc/adsumus/role /etc/adsumus/hub-url
-  rmdir /etc/adsumus 2>/dev/null || true
-  if [ -d /var/lib/adsumus ]; then
-    echo "adsumus: the hub's data is still in /var/lib/adsumus (with its backups). Delete it yourself if you no longer need it."
+  rm -f /etc/switchboard/role /etc/switchboard/hub-url
+  rmdir /etc/switchboard 2>/dev/null || true
+  if [ -d /var/lib/switchboard ]; then
+    echo "switchboard: the hub's data is still in /var/lib/switchboard (with its backups). Delete it yourself if you no longer need it."
   fi
 fi
 if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi

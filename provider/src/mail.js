@@ -25,7 +25,7 @@ export async function smtpFromEnv(env) {
     requireTLS: port !== 465,
     auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
   });
-  return { transport, from: env.MAIL_FROM || `Adsumus <${env.SMTP_USER}>`, replyTo: env.SMTP_USER };
+  return { transport, from: env.MAIL_FROM || `Switchboard <${env.SMTP_USER}>`, replyTo: env.SMTP_USER };
 }
 
 function row(r) {

@@ -72,7 +72,7 @@ test("no cable stays at power, and a second hub blocks completion", async () => 
 
   const crowded = new InstallRun(openDb(), { clock: () => time.now });
   await crowded.tick({
-    observe: async () => ({ ...network, devices: [...network.devices, { ip: "192.168.1.9", name: "adsumus", type: "other_hub" }] }),
+    observe: async () => ({ ...network, devices: [...network.devices, { ip: "192.168.1.9", name: "switchboard", type: "other_hub" }] }),
     reach: async () => "ok",
     diskFree: async () => 8 * 1024 ** 3,
     owner: () => true,

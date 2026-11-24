@@ -1,4 +1,4 @@
-# The Node that Adsumus's packages and the backend bundle carry, pinned by
+# The Node that Switchboard's packages and the backend bundle carry, pinned by
 # hash. Sourced by packaging/build.sh and provider/deploy/bundle.sh, which set
 # CACHE first. Change the version and both hashes together.
 

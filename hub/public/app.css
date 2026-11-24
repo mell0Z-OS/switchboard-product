@@ -1,4 +1,4 @@
-/* Staff page layout. Colours, type and components come from the Adsumus
+/* Staff page layout. Colours, type and components come from the Switchboard
    design system in ds/ (copied as published; do not edit those files here).
    This file holds the fonts and the page layout the artboard set inline, which
    the hub's CSP does not allow. Tokens only; no colour literals. */
@@ -55,7 +55,7 @@ a:hover { color: var(--ink); }
 }
 .page { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-6); }
 .page__view { display: flex; flex-direction: column; gap: var(--space-8); }
-/* Page head: the Adsumus mark with its definition beneath, the page buttons
+/* Page head: the Switchboard mark with its definition beneath, the page buttons
    stacked beside it, then the page title. */
 .page__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); }
 /* The column is only as wide as the definition, so the buttons sit right beside it. */
@@ -225,14 +225,14 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 /* Remote support */
 #support-banner .ms-alert__actions { flex-wrap: wrap; }
 
-/* Adsumus mark: the one-colour version, in ink in the bar before a site has a
-   name, and in muted beside "Powered by Adsumus". Tracers never appear here. */
+/* Switchboard mark: the one-colour version, in ink in the bar before a site has a
+   name, and in muted beside "Powered by Switchboard". Tracers never appear here. */
 .ms-bar__logo--mark { background: none; color: var(--ink); }
 .brand-mark { width: 24px; height: 24px; }
 .powered { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); }
 .powered__mark { width: 16px; height: 16px; flex: none; }
 
-/* Animated Adsumus mark, top left of the header. Each seat flashes its tracer
+/* Animated Switchboard mark, top left of the header. Each seat flashes its tracer
    colour and a pulse runs out along its tracer, staggered on a 3.2s cycle.
    Reduced motion shows the still mark. */
 .anim-mark { width: 28px; height: 28px; flex: none; display: block; }

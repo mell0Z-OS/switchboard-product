@@ -1,4 +1,4 @@
-// mell0Z.adsumus backend: Request -> Response.
+// mell0Z.switchboard backend: Request -> Response.
 //
 // Request flow:  /_health -> version and database check
 //                /api/*   -> routes below, operators only
@@ -26,7 +26,7 @@ import { readFileSync } from "node:fs";
 
 const INSTALLER = readFileSync(new URL("../install.sh", import.meta.url), "utf8");
 
-export const APP = "mell0z-adsumus";
+export const APP = "mell0z-switchboard";
 
 // The lab's header set, unchanged: the console is always served over HTTPS.
 export const SECURITY_HEADERS = {

@@ -1,0 +1,13 @@
+[Unit]
+Description=Switchboard: back up the hub's data
+
+[Service]
+Type=oneshot
+User=switchboard
+Group=switchboard
+Environment=SWITCHBOARD_DATA=/var/lib/switchboard
+ExecStart=/opt/switchboard/node/bin/node --disable-warning=ExperimentalWarning /opt/switchboard/app/hub/bin/switchboard-hub.mjs backup
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/switchboard

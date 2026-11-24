@@ -1,5 +1,5 @@
 [Unit]
-Description=Adsumus: nightly backup of the hub's data
+Description=Switchboard: nightly backup of the hub's data
 
 [Timer]
 OnCalendar=*-*-* 03:30
