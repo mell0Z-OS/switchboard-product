@@ -32,7 +32,14 @@ echo "$TARGET" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "ignoring odd tar
 CURRENT=$(dpkg-query -W -f='${Version}' switchboard 2>/dev/null || true)
 [ "$TARGET" = "$CURRENT" ] && exit 0
 
-LIST=/etc/apt/sources.list.d/switchboard.list
+# The machine's own source names the stable suite only, so a person running
+# apt upgrade never gets a pilot build. The target may be a pilot release
+# (a pilot tenant, or a floor following its hub), so this run alone also
+# reads the pilot suite.
+LIST=$(mktemp)
+trap 'rm -f "$LIST"' EXIT
+sed -n 's/ stable main$/ stable main/p' /etc/apt/sources.list.d/switchboard.list > "$LIST"
+sed -n 's/ stable main$/ pilot main/p' /etc/apt/sources.list.d/switchboard.list >> "$LIST"
 apt-get update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -qq
 
 # (apt-cache show exits 0 for a missing version, so look the version up in madison's list.)
