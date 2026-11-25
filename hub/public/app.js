@@ -7,7 +7,7 @@ const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
 const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff" };
-const TABS = { staff: "Staff", proposals: "Proposals", org: "Org Chart + Directory" };
+const TABS = { staff: "Staff", proposals: "Proposals", org: "Org Chart + Directory", settings: "Settings" };
 let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
@@ -67,6 +67,7 @@ function showApp(user) {
   $("floor-open").hidden = user.role !== "owner";
   $("diag-open").hidden = user.role !== "owner";
   $("support-open").hidden = user.role !== "owner";
+  if (ui.tab === "settings") loadSettings();
   refresh();
 }
 
@@ -470,9 +471,11 @@ function showTab(tab) {
   $("view-staff").hidden = ui.tab !== "staff";
   $("view-org").hidden = ui.tab !== "org";
   $("view-proposals").hidden = ui.tab !== "proposals";
+  $("view-settings").hidden = ui.tab !== "settings";
   $("staff-actions").hidden = ui.tab !== "staff";
   $("page-title").textContent = TABS[ui.tab];
   document.title = `${TABS[ui.tab]} · ${siteName}`;
+  if (ui.tab === "settings" && me) loadSettings();
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
@@ -782,6 +785,168 @@ $("profile-form").addEventListener("submit", async (event) => {
     refresh();
   } catch (err) {
     fail(err.status === 403 ? "Only the owner can change this." : "The hub did not save that. Try again.");
+  }
+});
+
+// ---- settings ----
+
+const SETTINGS_ERRORS = {
+  owner_only: "Only an owner can change this.",
+  not_yourself: "You cannot disable your own account. Ask another owner.",
+  wrong_password: "That is not your current password.",
+  unknown_user: "That account no longer exists.",
+  unknown_floor: "That floor is already revoked.",
+};
+
+function settingsError(id, err) {
+  const el = $(id);
+  el.textContent = err.message || "The hub did not save that. Try again.";
+  el.hidden = false;
+}
+
+// Like api(), but carries the hub's own explanation of a refusal.
+async function post(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(SETTINGS_ERRORS[out.error] || out.message || "The hub did not save that. Try again."), { status: res.status });
+  return out;
+}
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error("That file could not be read."));
+    r.readAsDataURL(file);
+  });
+}
+
+const resetFor = { username: null };
+
+async function loadSettings() {
+  $("settings-owner").hidden = !owner();
+  if (!owner()) return;
+  let s;
+  try {
+    s = await api("/api/settings");
+  } catch {
+    return flash("The hub did not send its settings. Try again.", true);
+  }
+  const f = $("site-form").elements;
+  f.name.value = s.site.name;
+  f.accent.value = s.site.accent;
+  f.logo.value = "";
+  f.removeLogo.checked = false;
+  $("site-logo-remove-row").hidden = !s.site.hasLogo;
+
+  $("people").replaceChildren(...s.users.map((u) => h("tr", {},
+    h("td", {}, u.displayName),
+    h("td", {}, u.username),
+    h("td", {}, u.role),
+    h("td", {}, u.disabledAt ? "Disabled" : "Active"),
+    h("td", { class: "is-right" },
+      h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-reset": u.username }, "Reset password"),
+      u.username === me.username ? null
+        : h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-disable": u.username, "data-to": String(!u.disabledAt) }, u.disabledAt ? "Enable" : "Disable")))));
+
+  const now = Date.now();
+  $("settings-floors").replaceChildren(...(s.floors.length ? s.floors.map((fl) => h("tr", {},
+    h("td", {}, fl.id),
+    h("td", {}, fl.revokedAt ? "Revoked" : fl.presence),
+    h("td", {}, fl.lastReport ? `${span(now - fl.lastReport)} ago` : "never"),
+    h("td", { class: "is-right" }, fl.revokedAt ? null
+      : h("button", { type: "button", class: "ms-btn ms-btn--danger ms-btn--compact", "data-revoke": fl.id }, "Revoke"))))
+    : [h("tr", {}, h("td", { colspan: "4" }, "No floors yet."))]));
+
+  const PROVIDER = { connected: "Connected", revoked: "Revoked by your provider", none: "Not connected" };
+  $("hub-facts").replaceChildren(
+    h("dt", {}, "Version"), h("dd", {}, s.hub.version),
+    h("dt", {}, "Provider"), h("dd", {}, PROVIDER[s.hub.provider] + (s.hub.url ? ` · ${s.hub.url}` : "")),
+    ...(s.hub.hubId ? [h("dt", {}, "Hub id"), h("dd", {}, s.hub.hubId)] : []),
+  );
+}
+
+$("site-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  $("site-error").hidden = true;
+  const body = { name: f.name.value, accent: f.accent.value };
+  try {
+    const file = f.logo.files[0];
+    if (file) {
+      if (file.size > 28_000) throw new Error("The logo must be under 28 KB.");
+      body.logo = await readFile(file);
+    } else if (f.removeLogo.checked) body.logo = null;
+    await post("/api/settings/site", body);
+    location.reload(); // the name, accent and logo appear on every part of the page
+  } catch (err) {
+    settingsError("site-error", err);
+  }
+});
+
+$("user-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  $("user-error").hidden = true;
+  try {
+    const out = await post("/api/users", { displayName: f.displayName.value, username: f.username.value, role: f.role.value, password: f.password.value });
+    event.target.reset();
+    flash(`${out.user.displayName} can now sign in as ${out.user.username}.`);
+    loadSettings();
+  } catch (err) {
+    settingsError("user-error", err);
+  }
+});
+
+$("view-settings").addEventListener("click", async (event) => {
+  const b = event.target.closest("button");
+  if (!b) return;
+  try {
+    if (b.dataset.disable) {
+      await post("/api/users/disable", { username: b.dataset.disable, disabled: b.dataset.to === "true" });
+      flash(b.dataset.to === "true" ? `${b.dataset.disable} is disabled and signed out.` : `${b.dataset.disable} can sign in again.`);
+      loadSettings();
+    } else if (b.dataset.revoke) {
+      if (!confirm(`Revoke floor ${b.dataset.revoke}? The hub stops accepting its reports at once.`)) return;
+      await post("/api/floors/revoke", { id: b.dataset.revoke });
+      flash(`Floor ${b.dataset.revoke} is revoked.`);
+      loadSettings();
+      refresh();
+    } else if (b.dataset.reset) {
+      resetFor.username = b.dataset.reset;
+      $("reset-title").textContent = `Reset password for ${b.dataset.reset}`;
+      $("reset-form").reset();
+      $("reset-error").hidden = true;
+      $("reset").showModal();
+    }
+  } catch (err) {
+    flash(err.message, true);
+  }
+});
+
+$("reset-cancel").addEventListener("click", () => $("reset").close());
+$("reset-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await post("/api/users/password", { username: resetFor.username, password: event.target.elements.password.value });
+    $("reset").close();
+    if (resetFor.username === me.username) return showSignIn("Your password was changed. Sign in with the new one.");
+    flash(`${resetFor.username} is signed out and can sign in with the new password.`);
+  } catch (err) {
+    settingsError("reset-error", err);
+  }
+});
+
+$("mypass-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  $("mypass-error").hidden = true;
+  try {
+    await post("/api/me/password", { current: f.current.value, password: f.password.value });
+    event.target.reset();
+    showSignIn("Your password was changed. Sign in with the new one.");
+  } catch (err) {
+    settingsError("mypass-error", err);
   }
 });
 
