@@ -73,14 +73,10 @@ a:hover { color: var(--ink); }
 /* The definition, set like a dictionary entry. */
 .defn { font-family: Georgia, "Times New Roman", Times, serif; color: var(--ink); text-align: center; }
 .defn p { margin: 0; }
-/* The word, then the pronunciation centred on the line beneath it. */
+/* The product name, centred above its one-line description. */
 .defn__head { display: flex; flex-direction: column; align-items: center; font-size: 13px; line-height: 1.3; }
-.defn__gram { font-size: 10px; white-space: nowrap; }
 .defn__word { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; letter-spacing: 0.02em; }
-.defn__gram { font-style: italic; }
 .defn__body { margin-top: var(--space-1); font-style: italic; font-size: 10.5px; line-height: 1.45; text-wrap: balance; }
-/* Phrases that read as one unit are kept on one line. */
-.nobr { white-space: nowrap; }
 
 @media (max-width: 640px) {
   .page__emblem { width: 100%; padding-left: 0; }
