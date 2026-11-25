@@ -45,6 +45,7 @@
     <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Switchboard</span></span>
     <nav class="tabpair" aria-label="Pages">
       <a href="#staff" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
+      <a href="#proposals" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
       <a href="#org" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="org">Org Chart + Directory</a>
     </nav>
     <span class="ms-spacer"></span>
@@ -168,6 +169,18 @@
           <div id="orders"></div>
         </aside>
       </div>
+      </div>
+
+      <div class="page__view stack-3" id="view-proposals" hidden>
+        <p class="lede">Changes your staff want made but are not allowed to make themselves. Each one says what to change, how, the risk and how to undo it. Your decision goes back to the floor as a file next to the proposal, where staff can read it.</p>
+        <section class="stack-3" aria-labelledby="proposals-waiting-head">
+          <h2 class="ms-label section-head" id="proposals-waiting-head">Waiting for a decision</h2>
+          <div class="ms-cmds" id="proposals-waiting"></div>
+        </section>
+        <section class="stack-3" aria-labelledby="proposals-decided-head">
+          <h2 class="ms-label section-head" id="proposals-decided-head">Decided</h2>
+          <div class="ms-cmds" id="proposals-decided"></div>
+        </section>
       </div>
 
       <div class="page__view org" id="view-org" hidden>
