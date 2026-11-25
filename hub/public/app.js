@@ -1,12 +1,12 @@
 // Staff page. Plain DOM, no dependencies, no inline script or style (strict CSP).
 // staff.js decides what to show; this file draws it and talks to the hub.
 
-import { buildView, buildDirectory, buildLedger, buildProposals, initials, liveRun, RISKS, span } from "/staff.js";
+import { buildView, buildDirectory, buildLedger, buildProposals, initials, livePanel, liveRun, RISKS, span } from "/staff.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
-const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff", proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
+const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), tab: "staff", proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
 const TABS = { staff: "Staff", proposals: "Proposals", decisions: "Decisions", org: "Org Chart + Directory", settings: "Settings" };
 let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
@@ -215,12 +215,59 @@ function row(m) {
     h("td", { class: "ms-meta" }, m.checkin));
 }
 
+// ---- the live wall ----
+
+// How many lines of each run were already drawn, so only new ones animate in.
+const seenLines = new Map();
+const FEED_MARK = { cmd: "$", ok: "✓", fail: "✗", blocked: "⛔", look: "◇", write: "✎", say: "·", start: "▶", summary: "=" };
+
+function panel(m) {
+  const p = livePanel(m);
+  const before = seenLines.get(p.key) ?? p.lines;
+  seenLines.set(p.key, p.lines);
+  const firstNew = p.feed.length - Math.max(0, Math.min(p.feed.length, p.lines - before));
+  const running = p.run?.running;
+  const stopped = p.run && !running && p.run.outcome === "Stopped";
+  return h("article", { class: `wall__panel${running ? " is-busy" : ""}${stopped ? " is-stopped" : ""}${m.out ? " is-out" : ""}` },
+    h("div", { class: "wall__head" },
+      h("span", { class: "ms-avatar wall__avatar", "aria-hidden": "true" }, initials(m.name)),
+      h("div", { class: "wall__who" },
+        h("h3", { class: "wall__name" }, m.name),
+        m.role ? h("div", { class: "ms-meta" }, m.role) : null),
+      pill(m.pill, m.glyph, m.state)),
+    p.run?.order ? h("p", { class: "wall__order", title: p.run.order }, `“${p.run.order}”`) : null,
+    h("p", { class: "wall__now" },
+      running ? h("span", { class: "ms-glyph ms-glyph--ring ms-spin", "aria-hidden": "true" }) : null,
+      h("span", {}, p.headline)),
+    p.steps.length
+      ? h("ol", { class: "wall__track", "aria-label": "Steps" }, p.steps.map((s) =>
+        h("li", { class: `wall__seg wall__seg--${s.state}`, title: `${s.title} (${s.state})` })))
+      : null,
+    h("ul", { class: "wall__feed", "aria-live": running ? "polite" : "off" }, p.feed.length
+      ? p.feed.map((l, i) => h("li", { class: `live__line live__line--${l.kind}${i >= firstNew ? " is-new" : ""}` },
+        h("span", { class: "live__mark", "aria-hidden": "true" }, FEED_MARK[l.kind] || "·"), h("span", { class: "live__text" }, l.text)))
+      : h("li", { class: "wall__quiet" }, "Nothing in the work log yet.")),
+    h("div", { class: "wall__foot" },
+      h("span", { class: "ms-meta" }, p.meta),
+      h("span", { class: "ms-spacer" }),
+      m.proposals ? h("a", { class: "ms-btn ms-btn--secondary ms-btn--compact", href: "#proposals", "data-author": m.reportedAs }, `${m.proposals} waiting`) : null,
+      running && m.canStop ? h("button", { type: "button", class: "ms-btn ms-btn--danger ms-btn--compact", "data-act": "stop", "data-id": m.id, "data-name": m.name }, "Stop") : null,
+      p.run ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-watch": m.id }, "Expand") : null),
+    m.canDirect
+      ? h("form", { class: "ms-card__row wall__direct", "data-direct": m.id },
+        h("input", { class: "ms-input", name: "message", maxlength: "2000", autocomplete: "off", placeholder: `Instructions for ${m.name}`, "aria-label": `Give ${m.name} instructions`, "data-keep": `direct:${m.id}` }),
+        h("button", { type: "submit", class: "ms-btn ms-btn--primary ms-btn--compact" }, "Send"))
+      : null);
+}
+
 function floor(f) {
   const body = f.empty
     ? h("p", { class: "floor__empty" }, "Nobody on staff on this floor yet.")
-    : ui.density === "compact"
-      ? h("div", { class: "floor__scroll" }, h("table", { class: "rows" }, h("tbody", {}, f.staff.map(row))))
-      : h("div", { class: "floor__cards" }, f.staff.map(card));
+    : ui.density === "live"
+      ? h("div", { class: "wall" }, f.staff.map(panel))
+      : ui.density === "compact"
+        ? h("div", { class: "floor__scroll" }, h("table", { class: "rows" }, h("tbody", {}, f.staff.map(row))))
+        : h("div", { class: "floor__cards" }, f.staff.map(card));
   return h("div", { class: "floor" },
     h("div", { class: "floor__head" },
       pill(f.pill, f.glyph, f.status),
@@ -657,7 +704,8 @@ $("density").addEventListener("click", (event) => {
   if (!choice) return;
   ui.density = choice;
   for (const b of $("density").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.density === choice));
-  try { localStorage.setItem("density", choice); } catch { /* storage blocked */ }
+  document.querySelector(".columns").classList.toggle("columns--wall", choice === "live");
+  try { localStorage.setItem("staffView", choice); } catch { /* storage blocked */ }
   draw();
 });
 
@@ -1113,8 +1161,9 @@ $("mypass-form").addEventListener("submit", async (event) => {
 
 async function start() {
   try {
-    const saved = localStorage.getItem("density");
-    if (saved === "compact") $("density").querySelector('[data-density="compact"]').click();
+    // The view chosen last; the live wall when there is none.
+    const saved = localStorage.getItem("staffView") || "live";
+    $("density").querySelector(`[data-density="${saved}"]`)?.click();
   } catch { /* storage blocked */ }
 
   const site = await api("/api/site").catch(() => ({ name: null }));

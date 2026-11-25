@@ -1,7 +1,7 @@
 // The Staff page's view logic (public/staff.js), which has no DOM in it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLedger, buildProposals, buildView, initials, liveRun, proposalStage, span, staffMember, workOrder } from "../public/staff.js";
+import { buildLedger, buildProposals, buildView, initials, livePanel, liveRun, proposalStage, span, staffMember, workOrder } from "../public/staff.js";
 
 const NOW = 10_000_000;
 const agent = (machine, name, extra = {}) => ({
@@ -301,4 +301,28 @@ test("a member in the middle of a narrated run is Busy, even if the floor says o
   assert.equal(done.state, "Available");
   const away = staffMember(agent("hq", "fleet-steward", { logs, presence: "offline" }), Date.parse("2026-11-25T10:02:00Z"));
   assert.equal(away.state, "Out");
+});
+
+test("live wall panels: the step under way, a step track, and the newest lines of the run", () => {
+  const logs = [
+    "=== 2026-11-25T10:00:00+00:00 order ===", "brief", "=== working ===", "▶ started",
+    "§ STEP 1: read reports", ...Array.from({ length: 10 }, (_, i) => `◇ read r${i}.md`),
+    "§ STEP 2: write the brief", "✎ reports/chief-of-staff/brief.md",
+  ];
+  const m = staffMember(agent("hq", "chief-of-staff", { logs }), Date.parse("2026-11-25T10:03:00Z"));
+  const p = livePanel(m);
+  assert.equal(p.headline, "STEP 2: write the brief");
+  assert.deepEqual(p.steps.map((s) => s.state), ["done", "active"]);
+  assert.equal(p.feed.length, 8);
+  assert.deepEqual(p.feed.at(-1), { kind: "write", text: "reports/chief-of-staff/brief.md" });
+  assert.equal(p.lines, 12);
+  assert.match(p.meta, /^3m so far · 11 actions · checked in/);
+  const idle = livePanel(staffMember(agent("hq", "registrar", { logs: ["plain line"] }), Date.parse("2026-11-25T10:03:00Z")));
+  assert.deepEqual([idle.run, idle.feed], [null, [{ kind: "say", text: "plain line" }]]);
+});
+
+test("a member started per order is on call between orders, not out", () => {
+  const idle = staffMember(agent("hq", "registrar", { status: "stopped", can: ["direct", "stop"] }), NOW);
+  assert.deepEqual([idle.state, idle.task], ["Available", "On call. Starts when given instructions."]);
+  assert.equal(staffMember(agent("hq", "backup", { status: "stopped", can: ["stop"] }), NOW).state, "Out");
 });

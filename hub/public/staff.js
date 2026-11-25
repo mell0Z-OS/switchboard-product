@@ -82,6 +82,10 @@ export function staffMember(agent, now) {
       } else {
         task = agent.currentTask || "Ready for instructions.";
       }
+    } else if (agent.status === "stopped" && agent.can?.includes("direct")) {
+      // Started per order (the team's roles): idle between orders is on call, not out.
+      state = "Available";
+      task = "On call. Starts when given instructions.";
     } else {
       task = agent.status === "stopped" ? "Stopped." : "The floor cannot tell whether they are working.";
     }
@@ -517,6 +521,38 @@ export function liveRun(logs = [], now = Date.now()) {
     steps,
     summary,
     commands: lines.filter((l) => l.kind === "cmd").length,
+    actions: lines.filter((l) => l.kind === "cmd" || l.kind === "look" || l.kind === "write").length,
     blocks: lines.filter((l) => l.kind === "blocked").length,
+  };
+}
+
+// ---- the live wall ----
+//
+// Every member of staff as one large panel on their floor: what they are on now,
+// a track of the run's steps, and the newest lines of the run as they arrive.
+// lines counts every line of the run, so the page can tell which are new.
+
+const FEED = 8;
+
+export function livePanel(m) {
+  const run = m.live;
+  if (!run) {
+    const feed = m.logs.slice(-FEED).map((text) => ({ kind: "say", text }));
+    return { run: null, headline: m.task, steps: [], feed, lines: m.logs.length, key: `${m.id}:plain`, meta: m.checkin };
+  }
+  const all = [...run.steps.flatMap((s) => s.lines), ...run.summary.map((text) => ({ kind: "summary", text }))];
+  return {
+    run,
+    headline: run.running ? run.current || "Starting…" : `Last run: ${run.outcome.toLowerCase()}${run.end ? ` · ${run.end}` : ""}`,
+    steps: run.steps.filter((s) => s.title !== "Getting started" || run.steps.length === 1).map((s) => ({ title: s.title, state: s.state })),
+    feed: all.slice(-FEED),
+    lines: all.length,
+    key: `${m.id}:${run.started}`,
+    meta: [
+      run.running ? `${run.elapsed} so far` : null,
+      `${run.actions} ${run.actions === 1 ? "action" : "actions"}`,
+      run.blocks ? `${run.blocks} blocked` : null,
+      m.checkin,
+    ].filter(Boolean).join(" · "),
   };
 }
