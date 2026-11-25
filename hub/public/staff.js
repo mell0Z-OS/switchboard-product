@@ -86,6 +86,12 @@ export function staffMember(agent, now) {
       task = agent.status === "stopped" ? "Stopped." : "The floor cannot tell whether they are working.";
     }
   }
+  // A narrated run still going is work, whatever the floor says about the unit.
+  const live = liveRun(agent.logs || [], now);
+  if (!offline && live?.running) {
+    state = "Busy";
+    task = live.order ? `Working on “${live.order.length > 140 ? `${live.order.slice(0, 139)}…` : live.order}”` : "Working on an order.";
+  }
   const age = span(now - agent.lastSeen);
   return {
     id: agent.id,
@@ -110,6 +116,7 @@ export function staffMember(agent, now) {
     workspaceUrl: agent.playgroundUrl,
     workspaceLabel: agent.source === "routine" ? "Open last run" : "Open workspace",
     logs: agent.logs || [],
+    live,
     ...STATES[state],
   };
 }
@@ -217,10 +224,13 @@ function signoffs(pending, now) {
   }));
 }
 
-export function buildView({ agents = [], floors = [], commands = [], pending = [], now, filter = "all", query = "" }) {
+export function buildView({ agents = [], floors = [], commands = [], pending = [], proposals = [], now, filter = "all", query = "" }) {
   // kind comes from the hub: staff, equipment, ignored, or review (undecided).
   const kindOf = (a) => a.kind || "staff";
   const staff = agents.filter((a) => kindOf(a) === "staff").map((a) => staffMember(a, now));
+  // What each member has waiting on the owner, matched by the name they report as.
+  const asking = proposals.filter((p) => NEEDS_OWNER.has(proposalStage(p)));
+  for (const m of staff) m.proposals = asking.filter((p) => p.author === m.reportedAs).length;
   const byName = (a, b) => a.name.localeCompare(b.name) || a.where.localeCompare(b.where);
   const equipment = agents.filter((a) => kindOf(a) === "equipment").map((a) => equipmentItem(a, now)).sort(byName);
   const review = agents.filter((a) => kindOf(a) === "review").map((a) => equipmentItem(a, now)).sort(byName);
@@ -279,12 +289,14 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
     { group: "now", label: "Busy", value: String(count("Busy")), sub: `of ${staff.length} on staff`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
     { group: "now", label: "Available", value: String(count("Available")), sub: names(staff.filter((m) => m.state === "Available")), glyph: "ms-glyph--disc", mark: "", tone: "tone-ok" },
     { group: "now", label: "Out", value: String(count("Out")), sub: names(staff.filter((m) => m.out)), glyph: "ms-glyph--hollow", mark: "", tone: "tone-off" },
+    { group: "orders", label: "Proposals", value: String(asking.length), sub: asking.length ? `oldest ${span(now - Math.min(...asking.map((p) => p.updatedAt)))}` : "none waiting", glyph: "ms-glyph--bang", mark: "!", tone: "tone-warn" },
     { group: "orders", label: "Sign-offs", value: String(waiting.length), sub: waiting.length ? `waiting ${waiting[0].order.waiting}` : "none waiting", glyph: "ms-glyph--bang", mark: "!", tone: "tone-warn" },
     { group: "orders", label: "Not done 24h", value: plus(failed.length), sub: failed.length ? names(failed.map((c) => ({ name: c.agentName }))) : "nothing failed", glyph: "ms-glyph--x", mark: "×", tone: "tone-fail" },
     { group: "orders", label: "Instructions 24h", value: plus(recent.length), sub: `${recent.filter((c) => c.state === "done").length} done`, glyph: "ms-glyph--ring", mark: "", tone: "tone-ink" },
   ];
 
   const attention = [
+    ...(asking.length ? [{ kind: "proposals", text: `${asking.length} ${asking.length === 1 ? "proposal waits" : "proposals wait"} for your decision`, meta: [...new Set(asking.map((p) => p.author || "unsigned"))].join(", ") }] : []),
     ...waiting,
     ...failed.slice(0, 5).map((c) => ({ kind: "failed", order: workOrder(c, now) })),
     ...staff.filter((m) => m.notCheckingIn).map((m) => ({ kind: "out", member: m })),
@@ -358,4 +370,153 @@ export function buildDirectory({ agents = [], floors = [], now }) {
   if (subs) places.push({ id: "Subcontractors", status: "Off-site", pill: "ms-pill--off", glyph: "ms-glyph--dashed", staff: subs, equipment: 0, checkin: "work off-site, no floor", offsite: true });
 
   return { departments, places, staffCount: staff.length, deptCount: departments.filter((d) => !d.unset).length };
+}
+
+// ---- proposals ----
+//
+// A proposal moves through: Decide -> Approved (someone has to carry it out)
+// -> Reported back (a status note arrived) or Declined. Rewritten after the
+// decision, it needs deciding again: the decision was about other words.
+
+export const STAGES = {
+  waiting: { state: "Decide", pill: "ms-pill--warn ms-pill--solid", glyph: "ms-glyph--bang", mark: "!" },
+  changed: { state: "Changed since decided", pill: "ms-pill--fail ms-pill--solid", glyph: "ms-glyph--bang", mark: "!" },
+  approved: { state: "Approved, not reported back", pill: "ms-pill--run", glyph: "ms-glyph--ring", mark: "" },
+  reported: { state: "Reported back", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
+  declined: { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
+};
+const NEEDS_OWNER = new Set(["waiting", "changed"]);
+const RISK_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
+export const RISKS = {
+  critical: "ms-pill--fail ms-pill--solid",
+  high: "ms-pill--fail",
+  medium: "ms-pill--warn",
+  low: "ms-pill--off",
+};
+
+export function proposalStage(p) {
+  if (p.changedSinceDecided) return "changed";
+  if (!p.decision) return "waiting";
+  if (p.decision === "declined") return "declined";
+  return p.status && p.status.trim() ? "reported" : "approved";
+}
+
+// The Proposals tab: what needs the owner (riskiest, then oldest, first), what
+// was approved and still has to be carried out, and what is closed.
+export function buildProposals(list = [], { author = "all" } = {}) {
+  const who = (p) => p.author || "unsigned";
+  const shown = list.filter((p) => author === "all" || who(p) === author).map((p) => ({ ...p, stage: proposalStage(p), ...STAGES[proposalStage(p)] }));
+  const rank = (p) => RISK_RANK[p.risk] ?? 2.5;
+  const needs = shown.filter((p) => NEEDS_OWNER.has(p.stage)).sort((a, b) => rank(a) - rank(b) || a.updatedAt - b.updatedAt);
+  const open = shown.filter((p) => p.stage === "approved").sort((a, b) => a.decidedAt - b.decidedAt);
+  const closed = shown.filter((p) => p.stage === "reported" || p.stage === "declined").sort((a, b) => b.updatedAt - a.updatedAt);
+  const authors = [...new Set(list.map(who))].sort();
+  const waitingFor = (name) => list.filter((p) => who(p) === name && NEEDS_OWNER.has(proposalStage(p))).length;
+  const chips = [["all", `All ${list.length}`], ...authors.map((a) => [a, waitingFor(a) ? `${a} · ${waitingFor(a)} waiting` : a])]
+    .map(([id, label]) => ({ id, label, pressed: author === id }));
+  return { needs, open, closed, chips, waiting: list.filter((p) => NEEDS_OWNER.has(proposalStage(p))).length };
+}
+
+// ---- decision ledger ----
+
+const LEDGER_EVENTS = {
+  "proposal/proposed": { state: "Proposed", pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" },
+  "proposal/changed": { state: "Changed after decision", pill: "ms-pill--fail", glyph: "ms-glyph--bang", mark: "!" },
+  "proposal/approved": { state: "Approved", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
+  "proposal/declined": { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
+  "proposal/status": { state: "Status", pill: "ms-pill--run", glyph: "ms-glyph--ring", mark: "" },
+  "proposal/withdrawn": { state: "Removed", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
+  "order/sent": { state: "Instructed", pill: "ms-pill--run", glyph: "ms-glyph--ring", mark: "" },
+  "order/held": { state: "Held for sign-off", pill: "ms-pill--warn", glyph: "ms-glyph--bang", mark: "!" },
+  "order/signed-off": { state: "Signed off", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
+  "order/declined": { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
+  "order/done": { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
+  "order/failed": { state: "Not done", pill: "ms-pill--fail", glyph: "ms-glyph--x", mark: "×" },
+};
+
+// "Today", "Yesterday", or "Mon 24 Nov": the heading a ledger line sits under.
+export function dayOf(at, now) {
+  const day = (t) => new Date(t).toDateString();
+  if (day(at) === day(now)) return "Today";
+  if (day(at) === day(now - 86_400_000)) return "Yesterday";
+  return new Date(at).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+// One ledger line as the Decisions tab shows it; lines grouped by day.
+export function buildLedger(lines = [], now) {
+  const days = [];
+  for (const l of lines) {
+    const look = LEDGER_EVENTS[`${l.kind}/${l.event}`] || { state: l.event, pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" };
+    const item = {
+      ...look,
+      seq: l.seq,
+      title: l.title,
+      note: l.note || "",
+      kind: l.kind === "proposal" ? "Proposal" : "Work order",
+      meta: [
+        l.kind === "order" && !l.staff ? "all staff" : l.staff,
+        l.byName ? `by ${l.byName}` : "from the floor",
+        l.machine ? `floor ${l.machine}` : null,
+        new Date(l.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        `${span(now - l.at)} ago`,
+      ].filter(Boolean).join(" · "),
+    };
+    const name = dayOf(l.at, now);
+    if (days.at(-1)?.name !== name) days.push({ name, items: [] });
+    days.at(-1).items.push(item);
+  }
+  return days;
+}
+
+// ---- watching a run live ----
+//
+// Team roles narrate each run into their work log (switchboard-team/bin/narrate.py),
+// one line per step, each starting with a marker. The newest run starts at its
+// "=== <time> order ===" line. Lines are grouped under the "§ STEP …" headings.
+
+const MARKS = {
+  "▶": "start", "§": "step", "·": "say", $: "cmd", "◇": "look", "✎": "write",
+  "✓": "ok", "✗": "fail", "⛔": "blocked", "=": "summary", "■": "end",
+};
+
+export function liveRun(logs = [], now = Date.now()) {
+  const at = logs.findLastIndex((l) => /^=== .+ order ===$/.test(l));
+  if (at < 0) return null;
+  const started = Date.parse(logs[at].slice(4, -10));
+  const rest = logs.slice(at + 1);
+  const working = rest.indexOf("=== working ===");
+  const order = (working < 0 ? rest : rest.slice(0, working)).join(" ").trim();
+  const lines = (working < 0 ? [] : rest.slice(working + 1)).map((l) => {
+    const kind = MARKS[[...l][0]];
+    return kind ? { kind, text: l.slice([...l][0].length).trim() } : { kind: "say", text: l };
+  });
+  const end = lines.find((l) => l.kind === "end");
+  const steps = [];
+  const summary = [];
+  for (const l of lines) {
+    if (l.kind === "summary") summary.push(l.text);
+    else if (l.kind === "end") continue;
+    else if (l.kind === "step" || !steps.length) steps.push({ title: l.kind === "step" ? l.text : "Getting started", lines: l.kind === "step" ? [] : [l] });
+    else steps.at(-1).lines.push(l);
+  }
+  const stopped = (s) => s.lines.some((l) => l.kind === "blocked" || l.kind === "fail");
+  steps.forEach((s, i) => {
+    const last = i === steps.length - 1;
+    s.state = stopped(s) && (last || end) ? "stopped" : last && !end ? "active" : "done";
+  });
+  const failed = Boolean(end && /^failed/.test(end.text)) || steps.some((s) => s.lines.some((l) => l.kind === "blocked"));
+  return {
+    order,
+    started: Number.isFinite(started) ? started : null,
+    // While running, time since the order; the end line carries the total.
+    elapsed: !end && Number.isFinite(started) ? span(now - started) : "",
+    running: !end,
+    outcome: end ? (failed ? "Stopped" : "Finished") : "Working",
+    end: end?.text || "",
+    current: !end && steps.length ? steps.at(-1).title : "",
+    steps,
+    summary,
+    commands: lines.filter((l) => l.kind === "cmd").length,
+    blocks: lines.filter((l) => l.kind === "blocked").length,
+  };
 }

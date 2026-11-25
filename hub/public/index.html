@@ -46,6 +46,7 @@
     <nav class="tabpair" aria-label="Pages">
       <a href="#staff" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
       <a href="#proposals" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
+      <a href="#decisions" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="decisions">Decisions</a>
       <a href="#org" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="org">Org Chart + Directory</a>
       <a href="#settings" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="settings">Settings</a>
     </nav>
@@ -173,15 +174,38 @@
       </div>
 
       <div class="page__view stack-3" id="view-proposals" hidden>
-        <p class="lede">Changes your staff want made but are not allowed to make themselves. Each one says what to change, how, the risk and how to undo it. Your decision goes back to the floor as a file next to the proposal, where staff can read it.</p>
+        <p class="lede">Changes your staff want made but are not allowed to make themselves. Each one says what to change, how, the risk and how to undo it. Your decision goes back to the floor as a file next to the proposal, where staff can read it. Every decision is kept on the Decisions tab.</p>
+        <div class="toolbar">
+          <div class="chips" id="proposals-chips" role="group" aria-label="Show proposals from"></div>
+        </div>
         <section class="stack-3" aria-labelledby="proposals-waiting-head">
           <h2 class="ms-label section-head" id="proposals-waiting-head">Waiting for a decision</h2>
           <div class="ms-cmds" id="proposals-waiting"></div>
         </section>
+        <section class="stack-3" aria-labelledby="proposals-open-head" hidden>
+          <h2 class="ms-label section-head" id="proposals-open-head">Approved, not reported back</h2>
+          <p class="ms-meta">Approved but nobody has written how it went yet. Whoever carries one out writes a status note next to it (&lt;name&gt;.STATUS.md) and it moves to Closed.</p>
+          <div class="ms-cmds" id="proposals-open"></div>
+        </section>
         <section class="stack-3" aria-labelledby="proposals-decided-head">
-          <h2 class="ms-label section-head" id="proposals-decided-head">Decided</h2>
+          <h2 class="ms-label section-head" id="proposals-decided-head">Closed</h2>
           <div class="ms-cmds" id="proposals-decided"></div>
         </section>
+      </div>
+
+      <div class="page__view stack-3" id="view-decisions" hidden>
+        <p class="lede">Every decision about your staff's work, newest first: proposals approved or declined, instructions given, orders signed off, and how each ended. Lines are only ever added, and they stay after a proposal file is deleted or an order leaves the Staff tab.</p>
+        <div class="toolbar">
+          <div class="chips" id="ledger-chips" role="group" aria-label="Show decisions about"></div>
+          <span class="ms-spacer"></span>
+          <div class="segmented" id="ledger-kind" role="group" aria-label="Kind">
+            <button type="button" class="ms-btn ms-btn--compact" data-kind="" aria-pressed="true">All</button>
+            <button type="button" class="ms-btn ms-btn--compact" data-kind="proposal" aria-pressed="false">Proposals</button>
+            <button type="button" class="ms-btn ms-btn--compact" data-kind="order" aria-pressed="false">Work orders</button>
+          </div>
+        </div>
+        <div class="stack-4" id="ledger-list"></div>
+        <button type="button" class="ms-btn ms-btn--secondary ledger__more" id="ledger-more" hidden>Show older</button>
       </div>
 
       <div class="page__view stack-6 settings" id="view-settings" hidden>
@@ -432,6 +456,25 @@
         <button type="button" class="ms-btn ms-btn--danger" id="support-end" hidden>End now</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="live" class="dialog dialog--wide live" aria-labelledby="live-title">
+    <div class="dialog__form">
+      <div class="live__head">
+        <h2 class="dialog__title" id="live-title">Watching</h2>
+        <span id="live-pill"></span>
+      </div>
+      <p class="ms-meta" id="live-meta"></p>
+      <p class="order__quote" id="live-order"></p>
+      <ol class="live__steps" id="live-steps" aria-live="polite" tabindex="0"></ol>
+      <div class="live__summary" id="live-summary" hidden></div>
+      <p class="ms-meta">Updates as the floor reports, every few seconds. Every command and its result is also kept on the floor in logs/&lt;role&gt;.jsonl.</p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--danger" id="live-stop" hidden>Stop now</button>
+        <span class="ms-spacer"></span>
+        <button type="button" class="ms-btn ms-btn--secondary" id="live-close">Close</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="diag" class="dialog dialog--wide" aria-labelledby="diag-title">

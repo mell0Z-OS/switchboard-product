@@ -199,6 +199,33 @@ const MIGRATIONS = [
     PRIMARY KEY (machine, file)
   ) STRICT;
   `,
+  `
+  -- The decision ledger: every decision about staff work, append only. A
+  -- proposal or work order can leave its own table (the file is deleted, the
+  -- order is trimmed); its ledger lines stay. sha is the SHA-256 of the
+  -- proposal text the line was about. On proposals, body_sha is that hash for
+  -- the current text (the floor's sha also covers the status note) and
+  -- decided_sha for the text the owner decided on, so a proposal rewritten
+  -- after its decision shows up.
+  CREATE TABLE ledger (
+    seq      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       INTEGER NOT NULL,
+    kind     TEXT NOT NULL CHECK (kind IN ('proposal', 'order')),
+    event    TEXT NOT NULL,
+    subject  TEXT NOT NULL,
+    title    TEXT NOT NULL,
+    staff    TEXT,
+    machine  TEXT,
+    by       TEXT,
+    by_name  TEXT,
+    note     TEXT,
+    sha      TEXT
+  ) STRICT;
+  CREATE INDEX ledger_staff ON ledger (staff, seq);
+  ALTER TABLE proposals ADD COLUMN body_sha TEXT;
+  ALTER TABLE proposals ADD COLUMN decided_sha TEXT;
+  ALTER TABLE proposals ADD COLUMN risk TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

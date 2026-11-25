@@ -219,20 +219,23 @@ async function reportedStatus(agent, deps) {
   return "unknown";
 }
 
+// Enough lines for the Staff page to follow a whole run live.
+const LOG_LINES = 60;
+
 async function recentLogs(agent, deps) {
   const spawnImpl = deps.spawnImpl || spawn;
   try {
     if (agent.logFile) {
       const text = await readFile(agent.logFile, "utf8");
-      return text.split(/\r?\n/).map((l) => l.slice(0, 240)).filter(Boolean).slice(-30);
+      return text.split(/\r?\n/).map((l) => l.slice(0, 240)).filter(Boolean).slice(-LOG_LINES);
     }
     if (agent.journal && UNIT_NAME.test(agent.journal)) {
       const r = await runCaptured(
-        ["journalctl", "--user", "-u", agent.journal, "-n", "30", "-o", "cat", "--no-pager"],
-        { timeoutMs: 5_000, maxBytes: 12_000, spawnImpl },
+        ["journalctl", "--user", "-u", agent.journal, "-n", String(LOG_LINES), "-o", "cat", "--no-pager"],
+        { timeoutMs: 5_000, maxBytes: 24_000, spawnImpl },
       );
       if (!r.output) return [];
-      return r.output.split("\n").map((l) => l.slice(0, 240)).filter(Boolean).slice(-30);
+      return r.output.split("\n").map((l) => l.slice(0, 240)).filter(Boolean).slice(-LOG_LINES);
     }
   } catch {
     return [];
@@ -343,6 +346,9 @@ export function decisionText(d) {
   const verb = d.decision === "approved" ? "Approved" : "Declined";
   const lines = [`# Decision: ${d.file}`, "", `${verb} by ${d.by} on ${new Date(d.at).toISOString()} (from the Staff page).`];
   if (d.note) lines.push("", `Note: ${d.note}`);
+  // The SHA-256 of the proposal text the owner decided on. Anything acting on an
+  // approval checks the file still hashes to this; an edited proposal does not.
+  if (d.sha) lines.push("", `Text sha256: ${d.sha}`);
   return `${lines.join("\n")}\n`;
 }
 

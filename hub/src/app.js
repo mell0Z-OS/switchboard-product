@@ -18,6 +18,7 @@ import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
 import { Proposals } from "./proposals.js";
+import { Ledger } from "./ledger.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
@@ -56,6 +57,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
   const proposals = new Proposals(registry.db, { clock });
+  const ledger = new Ledger(registry.db);
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
@@ -295,6 +297,13 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
       return reply(proposals.decide({ id: read.body.id, approve: read.body.approve, note: read.body.note, by: who }));
     }),
+
+    // The decision ledger, newest first. Query: before (seq), staff, kind.
+    "GET /api/ledger": person((who, request, url) => json(ledger.list({
+      before: url.searchParams.get("before"),
+      staff: url.searchParams.get("staff"),
+      kind: url.searchParams.get("kind"),
+    }))),
 
     // ---- settings (owner, never remote support) ----
 
