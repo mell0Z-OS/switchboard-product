@@ -47,6 +47,7 @@
       <a href="#staff" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
       <a href="#proposals" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
       <a href="#org" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="org">Org Chart + Directory</a>
+      <a href="#settings" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="settings">Settings</a>
     </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
@@ -180,6 +181,75 @@
         <section class="stack-3" aria-labelledby="proposals-decided-head">
           <h2 class="ms-label section-head" id="proposals-decided-head">Decided</h2>
           <div class="ms-cmds" id="proposals-decided"></div>
+        </section>
+      </div>
+
+      <div class="page__view stack-6 settings" id="view-settings" hidden>
+        <div class="stack-6" id="settings-owner" hidden>
+          <section class="stack-3" aria-labelledby="set-company">
+            <h2 class="ms-label section-head" id="set-company">Company</h2>
+            <form id="site-form" class="stack-4 settings__form">
+              <label class="ms-field"><span class="ms-field__label">Company name</span>
+                <input class="ms-input" name="name" maxlength="80" required></label>
+              <div class="setup__row">
+                <label class="ms-field"><span class="ms-field__label">Accent colour</span>
+                  <input class="setup__colour" name="accent" type="color" value="#2847c9"></label>
+                <label class="ms-field"><span class="ms-field__label">New logo</span>
+                  <span class="ms-field__help">PNG, JPEG or WebP, under 28 KB. Leave empty to keep the one you have.</span>
+                  <input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              </div>
+              <label class="choice" id="site-logo-remove-row" hidden><input type="checkbox" name="removeLogo"> <span>Remove the logo</span></label>
+              <p class="ms-field__error" id="site-error" role="alert" hidden></p>
+              <div><button type="submit" class="ms-btn ms-btn--primary">Save</button></div>
+            </form>
+          </section>
+
+          <section class="stack-3" aria-labelledby="set-people">
+            <h2 class="ms-label section-head" id="set-people">People</h2>
+            <p class="ms-meta">Owners sign off risky instructions, add floors and change these settings. Managers direct staff; their risky instructions wait for an owner.</p>
+            <div class="ms-tablewrap"><table class="ms-table"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>State</th><th class="is-right"></th></tr></thead><tbody id="people"></tbody></table></div>
+            <form id="user-form" class="stack-4 settings__form">
+              <h3 class="org__h3">Add someone</h3>
+              <label class="ms-field"><span class="ms-field__label">Their name</span>
+                <input class="ms-input" name="displayName" maxlength="64" autocomplete="off" required></label>
+              <label class="ms-field"><span class="ms-field__label">Username</span>
+                <input class="ms-input" name="username" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+              <fieldset class="choices">
+                <legend class="ms-field__label">Role</legend>
+                <label class="choice"><input type="radio" name="role" value="manager" checked> <span><b>Manager.</b> Directs staff.</span></label>
+                <label class="choice"><input type="radio" name="role" value="owner"> <span><b>Owner.</b> Everything a manager does, plus sign-offs and settings.</span></label>
+              </fieldset>
+              <label class="ms-field"><span class="ms-field__label">First password</span>
+                <span class="ms-field__help">At least 10 characters. Give it to them in person; they can change it under Your password.</span>
+                <input class="ms-input" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+              <p class="ms-field__error" id="user-error" role="alert" hidden></p>
+              <div><button type="submit" class="ms-btn ms-btn--primary">Add</button></div>
+            </form>
+          </section>
+
+          <section class="stack-3" aria-labelledby="set-floors">
+            <h2 class="ms-label section-head" id="set-floors">Floors</h2>
+            <p class="ms-meta">Revoking a floor stops the hub accepting its reports at once. To bring it back, add it again with Add a floor on the Staff tab.</p>
+            <div class="ms-tablewrap"><table class="ms-table"><thead><tr><th>Floor</th><th>State</th><th>Last check-in</th><th class="is-right"></th></tr></thead><tbody id="settings-floors"></tbody></table></div>
+          </section>
+
+          <section class="stack-3" aria-labelledby="set-hub">
+            <h2 class="ms-label section-head" id="set-hub">This hub</h2>
+            <dl class="settings__facts" id="hub-facts"></dl>
+          </section>
+        </div>
+
+        <section class="stack-3" aria-labelledby="set-me">
+          <h2 class="ms-label section-head" id="set-me">Your password</h2>
+          <form id="mypass-form" class="stack-4 settings__form">
+            <label class="ms-field"><span class="ms-field__label">Current password</span>
+              <input class="ms-input" name="current" type="password" autocomplete="current-password" required></label>
+            <label class="ms-field"><span class="ms-field__label">New password</span>
+              <span class="ms-field__help">At least 10 characters. You will be signed out everywhere and sign in again with it.</span>
+              <input class="ms-input" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+            <p class="ms-field__error" id="mypass-error" role="alert" hidden></p>
+            <div><button type="submit" class="ms-btn ms-btn--primary">Change password</button></div>
+          </form>
         </section>
       </div>
 
@@ -407,6 +477,20 @@
       <div class="dialog__actions">
         <button type="button" class="ms-btn ms-btn--secondary" id="memo-cancel">Cancel</button>
         <button type="submit" class="ms-btn ms-btn--primary">Send memo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reset" class="dialog" aria-labelledby="reset-title">
+    <form id="reset-form" method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="reset-title">Reset password</h2>
+      <p class="ms-meta">They are signed out everywhere and sign in with this one. Give it to them in person.</p>
+      <label class="ms-field"><span class="ms-field__label">New password</span>
+        <input class="ms-input" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+      <p class="ms-field__error" id="reset-error" role="alert" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--secondary" id="reset-cancel">Cancel</button>
+        <button type="submit" class="ms-btn ms-btn--primary">Reset</button>
       </div>
     </form>
   </dialog>
