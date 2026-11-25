@@ -195,6 +195,12 @@ a:hover { color: var(--ink); }
 .tabpair__btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .tabpair__btn:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
 .tabpair__btn[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); position: relative; z-index: 1; }
+.tabpair__btn:not(:first-child):not(:last-child) { border-radius: 0; margin-left: -1px; }
+
+/* Proposals */
+.proposal__read > summary { cursor: pointer; width: fit-content; }
+.proposal__read > .ms-cmd__out { margin-top: var(--space-2); max-height: 480px; overflow: auto; }
+.proposal__note { min-width: 14rem; }
 }
 .tone-warn { color: var(--status-warn); }
 .card__note { margin: 0; }

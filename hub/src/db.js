@@ -178,6 +178,27 @@ const MIGRATIONS = [
   -- When a timer starts an agent: its next and last run, as JSON.
   ALTER TABLE agents ADD COLUMN schedule TEXT;
   `,
+  `
+  -- Action proposals: changes staff want made but may not make themselves,
+  -- written as files on a floor. The floor keeps this table in step with its
+  -- proposals folder; the owner's decision goes back to the floor as a file.
+  CREATE TABLE proposals (
+    machine       TEXT NOT NULL,
+    file          TEXT NOT NULL,
+    sha           TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    author        TEXT,
+    body          TEXT NOT NULL,
+    status        TEXT,
+    updated_at    INTEGER NOT NULL,
+    decision      TEXT CHECK (decision IN ('approved', 'declined')),
+    decision_note TEXT,
+    decided_by    TEXT,
+    decided_name  TEXT,
+    decided_at    INTEGER,
+    PRIMARY KEY (machine, file)
+  ) STRICT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -1,13 +1,13 @@
 // Staff page. Plain DOM, no dependencies, no inline script or style (strict CSP).
 // staff.js decides what to show; this file draws it and talks to the hub.
 
-import { buildView, buildDirectory, initials } from "/staff.js";
+import { buildView, buildDirectory, initials, span } from "/staff.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
 const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff" };
-const TABS = { staff: "Staff", org: "Org Chart + Directory" };
+const TABS = { staff: "Staff", proposals: "Proposals", org: "Org Chart + Directory" };
 let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
@@ -15,6 +15,9 @@ let setupNeeded = false;
 let support = null;
 let providerLink = null;
 let timer = null;
+let proposals = null; // [proposal] from /api/proposals
+let proposalsDrawn = "";
+const openProposals = new Set();
 
 const REVOKED = "Your provider has revoked this hub. It has stopped checking in. Enrol again with a new install code.";
 
@@ -98,6 +101,7 @@ async function refresh() {
     const [agents, floors, commands, supportNow, providerNow] = await Promise.all([
       api("/api/agents"), api("/api/floors"), api("/api/commands"),
       api("/api/support").catch(() => null), api("/api/provider").catch(() => null),
+      api("/api/proposals").then((p) => { proposals = p.proposals; }).catch(() => null),
     ]);
     support = supportNow;
     providerLink = providerNow;
@@ -303,6 +307,7 @@ function draw() {
   $("tiles-orders").replaceChildren(...view.tiles.filter((t) => t.group === "orders").map(stat));
 
   drawDirectory(now);
+  drawProposals(now);
 
   $("attention").hidden = view.attention.length === 0;
   $("attention-head").textContent = `Needs your attention · ${view.attention.length}`;
@@ -352,6 +357,81 @@ function draw() {
     : empty("No work orders yet", "Instructions given to staff are listed here with what came of them."));
 }
 
+const DECISIONS = {
+  approved: { state: "Approved", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
+  declined: { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
+  waiting: { state: "Decide", pill: "ms-pill--warn ms-pill--solid", glyph: "ms-glyph--bang", mark: "!" },
+};
+
+function proposalItem(p, now) {
+  const look = DECISIONS[p.decision || "waiting"];
+  const read = h("details", { class: "proposal__read", "data-proposal": p.id, open: openProposals.has(p.id) },
+    h("summary", { class: "ms-meta" }, "Read the proposal"),
+    h("pre", { class: "ms-cmd__out" }, p.body));
+  let actions;
+  if (!owner()) actions = h("span", { class: "ms-meta" }, p.decision ? "" : "The owner decides");
+  else if (!p.decision) {
+    actions = [
+      h("input", { class: "ms-input proposal__note", id: `note-${p.id}`, placeholder: "Note for the team (optional)", "aria-label": `Note on ${p.title}` }),
+      h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-decide": p.id, "data-approve": "yes" }, "Approve"),
+      h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-decide": p.id, "data-approve": "no" }, "Decline"),
+    ];
+  } else {
+    const flip = p.decision === "approved" ? "no" : "yes";
+    actions = h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-decide": p.id, "data-approve": flip }, flip === "yes" ? "Approve instead" : "Decline instead");
+  }
+  const who = [p.author || "unsigned", `floor ${p.machine}`, `${span(now - p.updatedAt)} ago`].join(" · ");
+  return h("div", { class: `ms-cmd${p.decision ? "" : " ms-cmd--warn"}` },
+    pill(look.pill, look.glyph, look.state, look.mark),
+    h("div", { class: "ms-cmd__body" },
+      h("span", { class: "ms-cmd__what" }, h("b", {}, p.title)),
+      h("span", { class: "ms-meta" }, `${who} · ${p.file}`),
+      p.decision ? h("span", { class: "ms-meta" }, `${look.state} by ${p.decidedByName} ${span(now - p.decidedAt)} ago${p.decisionNote ? `: “${p.decisionNote}”` : ""}`) : null,
+      p.status ? h("pre", { class: "ms-cmd__out" }, p.status) : null,
+      read),
+    h("div", { class: "ms-cmd__actions" }, actions));
+}
+
+// Redrawn only when a proposal changes, so a note being typed survives the poll.
+function drawProposals(now) {
+  if (!proposals) return;
+  const waiting = proposals.filter((p) => !p.decision);
+  $("proposals-count").hidden = !waiting.length;
+  $("proposals-count").textContent = String(waiting.length);
+  const sig = JSON.stringify([owner(), proposals.map((p) => [p.id, p.updatedAt, p.decidedAt, p.decision])]);
+  if (sig === proposalsDrawn) return;
+  proposalsDrawn = sig;
+  const decided = proposals.filter((p) => p.decision);
+  $("proposals-waiting").replaceChildren(...(waiting.length
+    ? waiting.map((p) => proposalItem(p, now))
+    : [empty("Nothing waiting", "When staff need something changed that they may not change themselves, their proposal shows up here.")]));
+  $("proposals-decided").replaceChildren(...decided.map((p) => proposalItem(p, now)));
+  $("proposals-decided-head").parentElement.hidden = !decided.length;
+}
+
+$("view-proposals").addEventListener("toggle", (event) => {
+  const id = event.target.dataset?.proposal;
+  if (!id) return;
+  if (event.target.open) openProposals.add(id);
+  else openProposals.delete(id);
+}, true);
+
+$("view-proposals").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-decide]");
+  if (!button) return;
+  const id = button.dataset.decide;
+  const approve = button.dataset.approve === "yes";
+  button.disabled = true;
+  try {
+    await api("/api/proposals/decide", { id, approve, note: document.getElementById(`note-${id}`)?.value || "" });
+    flash(approve ? "Approved. The floor will write the decision next to the proposal." : "Declined. The floor will write the decision next to the proposal.");
+  } catch {
+    button.disabled = false;
+    return flash("The hub did not take that. Try again.", true);
+  }
+  refresh();
+});
+
 function drawDirectory(now) {
   const dir = buildDirectory({ agents: data.agents, floors: data.floors, now });
   $("dir-summary").textContent = dir.staffCount
@@ -389,6 +469,7 @@ function showTab(tab) {
   }
   $("view-staff").hidden = ui.tab !== "staff";
   $("view-org").hidden = ui.tab !== "org";
+  $("view-proposals").hidden = ui.tab !== "proposals";
   $("staff-actions").hidden = ui.tab !== "staff";
   $("page-title").textContent = TABS[ui.tab];
   document.title = `${TABS[ui.tab]} · ${siteName}`;

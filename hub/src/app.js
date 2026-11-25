@@ -17,6 +17,7 @@ import { createHttpApp, json, readJson, reply } from "../../shared/http.js";
 import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
+import { Proposals } from "./proposals.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
@@ -54,6 +55,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
+  const proposals = new Proposals(registry.db, { clock });
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
@@ -278,14 +280,33 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return reply(registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() }));
     }),
 
-    // Body: { agents?, acks?, results? }.
+    // Action proposals from every floor, newest first, with any decision.
+    "GET /api/proposals": person(() => json(proposals.list())),
+
+    // Owner only. Body: { id, approve, note? }. The floor writes it back as a file.
+    "POST /api/proposals/decide": person(async (who, request) => {
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
+      return reply(proposals.decide({ id: read.body.id, approve: read.body.approve, note: read.body.note, by: who }));
+    }),
+
+    // Body: { agents?, acks?, results?, proposals?, proposalBodies? }.
     "POST /api/report": async (request) => {
       const machine = auth.floorFor(request);
       if (!machine) return json({ error: "unauthorized" }, { status: 401 });
       const read = await readJson(request);
       if (read.error) return read.error;
       const { agents, acks, results } = read.body;
-      return reply(registry.report({ machine, agents, acks, results, now: clock() }));
+      if (read.body.proposalBodies !== undefined) {
+        const stored = proposals.store(machine, read.body.proposalBodies);
+        if (stored.error) return reply(stored);
+      }
+      const out = registry.report({ machine, agents, acks, results, now: clock() });
+      if (out.error || read.body.proposals === undefined) return reply(out);
+      const synced = proposals.sync(machine, read.body.proposals);
+      return reply(synced.error ? synced : { ...out, proposals: synced });
     },
   };
 
