@@ -1,4 +1,4 @@
--- Releases of the wardroom package, and which channel each tenant follows.
+-- Releases of the switchboard package, and which channel each tenant follows.
 --
 -- A release moves Not released -> Pilot -> Stable, and can be pulled back at
 -- any point. Stable rolls out to a percentage of hubs first; only the newest

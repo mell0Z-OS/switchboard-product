@@ -1,10 +1,10 @@
 [Unit]
-Description=Adsumus floor service
+Description=Switchboard floor service
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/opt/adsumus/node/bin/node /opt/adsumus/app/floor/floor.mjs --config %h/.config/adsumus/floor.json
+ExecStart=/opt/switchboard/node/bin/node /opt/switchboard/app/floor/floor.mjs --config %h/.config/switchboard/floor.json
 # The floor exits by itself after an update so it comes back on the new version.
 Restart=always
 RestartSec=5

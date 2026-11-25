@@ -4,15 +4,11 @@ set -e
 
 if [ "$1" = "configure" ]; then
   # The hub runs as its own unprivileged user.
-  if ! getent passwd adsumus > /dev/null; then
-    useradd --system --user-group --home-dir /var/lib/adsumus --no-create-home --shell /usr/sbin/nologin adsumus
+  if ! getent passwd switchboard > /dev/null; then
+    useradd --system --user-group --home-dir /var/lib/switchboard --no-create-home --shell /usr/sbin/nologin switchboard
   fi
-  install -d -o adsumus -g adsumus -m 0700 /var/lib/adsumus /var/lib/adsumus/backups
-  install -d -m 0755 /etc/adsumus
-
-  # A machine installed before the rename (as wardroom) moves its settings,
-  # data, package source and services over. Does nothing anywhere else.
-  /opt/adsumus/bin/adsumus-migrate-from-wardroom || echo "adsumus: moving over from wardroom did not finish; see above"
+  install -d -o switchboard -g switchboard -m 0700 /var/lib/switchboard /var/lib/switchboard/backups
+  install -d -m 0755 /etc/switchboard
 
   # The app-menu icon, on machines with a desktop.
   if command -v gtk-update-icon-cache > /dev/null && [ -d /usr/share/icons/hicolor ]; then
@@ -21,11 +17,11 @@ if [ "$1" = "configure" ]; then
 
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
-    ROLE=$(cat /etc/adsumus/role 2>/dev/null || true)
+    ROLE=$(cat /etc/switchboard/role 2>/dev/null || true)
     case "$ROLE" in
       hub)
         # An update restarts the hub on the new version.
-        systemctl try-restart adsumus-hub.service || true
+        systemctl try-restart switchboard-hub.service || true
         ;;
     esac
     # Floors restart themselves when they see the new version on disk.

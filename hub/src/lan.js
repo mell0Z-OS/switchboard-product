@@ -22,7 +22,7 @@ const clip = (v) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g,
 export function classifyDevice({ ip, name, services = [], port7420 = false, gateway }) {
   const n = (name || "").toLowerCase();
   const svc = new Set(services.map((s) => String(s).toLowerCase()));
-  if (port7420 || n === "adsumus" || n.startsWith("adsumus.")) return "other_hub";
+  if (port7420 || n === "switchboard" || n.startsWith("switchboard.")) return "other_hub";
   if (ip && ip === gateway) return "router";
   if (svc.has("_ipp._tcp") || svc.has("_printer._tcp") || svc.has("_pdl-datastream._tcp") || /printer|\bprint\b/.test(n)) return "printer";
   if (svc.has("_raop._tcp") || /sonos|homepod/.test(n)) return "speaker";

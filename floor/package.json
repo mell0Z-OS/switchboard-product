@@ -1,11 +1,11 @@
 {
-  "name": "@adsumus/floor",
+  "name": "@switchboard/floor",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "UNLICENSED",
   "engines": { "node": ">=22.13" },
-  "bin": { "adsumus-floor": "floor.mjs" },
+  "bin": { "switchboard-floor": "floor.mjs" },
   "scripts": {
     "test": "node --test test/*.test.js"
   }

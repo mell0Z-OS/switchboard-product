@@ -1,0 +1,18 @@
+#!/bin/sh
+# The hub's command line. Its data belongs to the switchboard user, so run it with
+# sudo; it switches to that user before touching anything.
+set -e
+NODE=/opt/switchboard/node/bin/node
+APP=/opt/switchboard/app/hub/bin/switchboard-hub.mjs
+export SWITCHBOARD_DATA="${SWITCHBOARD_DATA:-/var/lib/switchboard}"
+[ -f /etc/switchboard/hub.env ] && . /etc/switchboard/hub.env && export SWITCHBOARD_BACKEND SWITCHBOARD_INSECURE_BACKEND 2>/dev/null || true
+
+if [ "$(id -u)" = 0 ]; then
+  exec runuser -u switchboard -- env SWITCHBOARD_DATA="$SWITCHBOARD_DATA" SWITCHBOARD_BACKEND="${SWITCHBOARD_BACKEND:-}" \
+    SWITCHBOARD_INSECURE_BACKEND="${SWITCHBOARD_INSECURE_BACKEND:-}" "$NODE" --disable-warning=ExperimentalWarning "$APP" "$@"
+fi
+if [ "$(id -un)" != switchboard ]; then
+  echo "Run it with sudo: sudo switchboard-hub $*" >&2
+  exit 1
+fi
+exec "$NODE" --disable-warning=ExperimentalWarning "$APP" "$@"

@@ -32,7 +32,7 @@ const PHASE = {
   power: "Power on",
   link: "Network cable has an address",
   scan: "Looked at the devices on this network",
-  reach: "Reached Adsumus",
+  reach: "Reached Switchboard",
   ready: "Waiting for you",
   enrol: "Connected with the install code",
   owner: "Owner account created",
@@ -85,9 +85,9 @@ async function start() {
     location.replace("/");
     return;
   }
-  if (!token) return stop("This link is not complete", "Open the whole link the installer printed. To get a new one, run on the hub: sudo adsumus-hub setup-link");
+  if (!token) return stop("This link is not complete", "Open the whole link the installer printed. To get a new one, run on the hub: sudo switchboard-hub setup-link");
   const { status, out } = await call("/api/setup");
-  if (status !== 200) return stop("This link has expired or was already used", "Run on the hub: sudo adsumus-hub setup-link, then open the new link.");
+  if (status !== 200) return stop("This link has expired or was already used", "Run on the hub: sudo switchboard-hub setup-link, then open the new link.");
   showFound(out.install);
   if (out.enrolled || !out.backend) showOwner(out, true);
   else $("enrol").hidden = false;
@@ -114,7 +114,7 @@ $("owner").addEventListener("submit", async (event) => {
     body.logo = await readFile(file);
   }
   const { status, out } = await call("/api/setup/finish", body);
-  if (status === 403) return stop("This link has expired or was already used", "Run on the hub: sudo adsumus-hub setup-link, then open the new link.");
+  if (status === 403) return stop("This link has expired or was already used", "Run on the hub: sudo switchboard-hub setup-link, then open the new link.");
   if (status !== 200) return error("owner-error", out.message || "That did not work. Try again.");
   location.replace("/");
 });

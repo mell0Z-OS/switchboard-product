@@ -2,7 +2,7 @@
 # Build the backend bundle for a server: the backend, its dependencies, its
 # own Node, and the setup files, in one tarball.
 #
-#   provider/deploy/bundle.sh            -> provider/deploy/dist/mell0z-adsumus-<version>-x64.tar.gz
+#   provider/deploy/bundle.sh            -> provider/deploy/dist/mell0z-switchboard-<version>-x64.tar.gz
 #   provider/deploy/bundle.sh arm64      -> ...-arm64.tar.gz
 #
 # Copy it to the server and run setup-server.sh from inside it (see README).
@@ -19,7 +19,7 @@ mkdir -p "$CACHE" "$DIST"
 . "$ROOT/packaging/node-pin.sh"
 
 VERSION=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' "$ROOT/provider/package.json" | head -1)
-NAME="mell0z-adsumus-$VERSION-$NARCH"
+NAME="mell0z-switchboard-$VERSION-$NARCH"
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 B="$STAGE/$NAME"
@@ -36,7 +36,7 @@ for part in provider shared; do
 done
 # The production dependencies only (pg, nodemailer); PGlite is for development.
 dep() { sed -n "s/.*\"$1\": \"\([^\"]*\)\".*/\1/p" "$ROOT/provider/package.json"; }
-printf '{ "name": "mell0z-adsumus-server", "private": true, "type": "module", "dependencies": { "pg": "%s", "nodemailer": "%s" } }\n' \
+printf '{ "name": "mell0z-switchboard-server", "private": true, "type": "module", "dependencies": { "pg": "%s", "nodemailer": "%s" } }\n' \
   "$(dep pg)" "$(dep nodemailer)" > "$B/app/package.json"
 (cd "$B/app" && npm install --omit=dev --no-audit --no-fund --loglevel=error > /dev/null)
 

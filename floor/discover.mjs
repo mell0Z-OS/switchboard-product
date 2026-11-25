@@ -30,9 +30,8 @@ const MAX_ASSIGNMENTS = 20;
 const MAX_UNITS = 25;
 const UNIT = /^[a-zA-Z0-9][a-zA-Z0-9@:._-]{0,63}\.service$/;
 
-// Units that are part of Adsumus or the lab reporter, never staff or equipment.
-// wardroom-* are the same units from before the rename.
-const OWN_UNITS = /^((adsumus|wardroom)-(hub|floor)|sweatshop-reporter)(@.*)?\.service$/;
+// Units that are part of Switchboard or the lab reporter, never staff or equipment.
+const OWN_UNITS = /^(switchboard-(hub|floor)|sweatshop-reporter)(@.*)?\.service$/;
 
 function alive(pid) {
   try {

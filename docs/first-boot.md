@@ -1,12 +1,12 @@
 # First boot on the tenant's network
 
-A hub leaves here already installed, named `adsumus`, and not enrolled. SSH is off. The customer plugs the network cable into their router, then plugs in power. This is the order of what follows. Nothing here opens a port on their router, and nothing here is a remote shell.
+A hub leaves here already installed, named `switchboard`, and not enrolled. SSH is off. The customer plugs the network cable into their router, then plugs in power. This is the order of what follows. Nothing here opens a port on their router, and nothing here is a remote shell.
 
 The hub keeps device names and addresses. The provider receives the phase, a list of issue codes, and a count of each kind of device. Mail is written from those, plus the contact name and address already stored for the tenant.
 
 ## 1. Power and the cable
 
-Raspberry Pi OS boots. `adsumus-hub.service` waits for `network-online.target`, then starts as the user `adsumus` and listens on port 7420.
+Raspberry Pi OS boots. `switchboard-hub.service` waits for `network-online.target`, then starts as the user `switchboard` and listens on port 7420.
 
 If the cable has no address yet, the run records **power** and the issue `no_link`, and tries again. It cannot email anyone until it can reach the provider.
 
@@ -20,7 +20,7 @@ When the Ethernet port has a global IPv4 address, the run records **link**. No g
 
 ## 4. First scan
 
-The hub reads its neighbour table (`ip neigh`) and, when Avahi is installed, multicast DNS for a few seconds. It then tries port 7420 on those neighbours only, to notice another Adsumus hub. It does not walk the subnet.
+The hub reads its neighbour table (`ip neigh`) and, when Avahi is installed, multicast DNS for a few seconds. It then tries port 7420 on those neighbours only, to notice another Switchboard hub. It does not walk the subnet.
 
 Each device is one of: router (the default gateway), computer, printer, phone, tablet, media, speaker, storage, other hub, or unknown. A neighbour that has not said what it is stays unknown. The hub itself is left out.
 
@@ -58,7 +58,7 @@ The customer creates the owner account. The hub records **owner**. The setup tok
 
 ## 11. Complete
 
-When there is an owner and no blocking issue, the run records **complete**. mail-bot sends one letter, "Adsumus is set up", and stops. A blocking issue that shows up later steps the phase back, and the progress letters resume until it is clear again.
+When there is an owner and no blocking issue, the run records **complete**. mail-bot sends one letter, "Switchboard is set up", and stops. A blocking issue that shows up later steps the phase back, and the progress letters resume until it is clear again.
 
 ## What the letters say
 

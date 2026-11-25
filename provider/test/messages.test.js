@@ -11,7 +11,7 @@ import { createApp } from "../src/app.js";
 const OPERATOR = "owner@example.com";
 const LAN = { remoteAddress: "203.0.113.9" };
 const OP = { "x-test-operator": "1", "content-type": "application/json" };
-const FROM = "Adsumus <mail-bot@melltron.services>";
+const FROM = "Switchboard <mail-bot@melltron.services>";
 
 let db;
 let tenants;
@@ -19,7 +19,7 @@ let acme;
 before(async () => {
   db = await testDb();
   await migrate(db);
-  tenants = createTenants({ db, publicUrl: "https://adsumus.example.com" });
+  tenants = createTenants({ db, publicUrl: "https://switchboard.example.com" });
   acme = (await tenants.create({ name: "Acme Plumbing", accent: "#0f6e6a", contactName: "Pat Doe", contactEmail: "pat@acme.example" }, OPERATOR)).tenant;
 });
 after(() => db.close());

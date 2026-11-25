@@ -1,0 +1,47 @@
+#!/bin/sh
+# Bring this machine to the version it should run. Runs as root from
+# switchboard-update.timer.
+#
+#   hub    the version the provider named on the hub's last check-in
+#   floor  the version the hub is running, so a floor never runs ahead of it
+#
+# The version may be lower than the installed one: that is how a pulled
+# release is rolled back. Packages come only from the switchboard source.
+set -eu
+
+ROLE=$(cat /etc/switchboard/role 2>/dev/null || true)
+case "$ROLE" in
+  hub)
+    TARGET=$(switchboard-hub update-target 2>/dev/null || true)
+    ;;
+  floor)
+    HUB=$(cat /etc/switchboard/hub-url 2>/dev/null || true)
+    [ -n "$HUB" ] || { echo "no hub address in /etc/switchboard/hub-url"; exit 0; }
+    TARGET=$(curl -fsS --max-time 10 "$HUB/_health" | /opt/switchboard/node/bin/node -e '
+      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+        try { const v = JSON.parse(s).version; if (/^\d+\.\d+\.\d+$/.test(v)) console.log(v); } catch {}
+      });' || true)
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+
+[ -n "$TARGET" ] || { echo "no target version yet"; exit 0; }
+echo "$TARGET" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "ignoring odd target: $TARGET"; exit 0; }
+CURRENT=$(dpkg-query -W -f='${Version}' switchboard 2>/dev/null || true)
+[ "$TARGET" = "$CURRENT" ] && exit 0
+
+LIST=/etc/apt/sources.list.d/switchboard.list
+apt-get update -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -qq
+
+# (apt-cache show exits 0 for a missing version, so look the version up in madison's list.)
+if ! apt-cache -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- madison switchboard 2>/dev/null | awk -F'|' '{gsub(/ /, "", $2); print $2}' | grep -qxF "$TARGET"; then
+  echo "target $TARGET has no switchboard package published; staying on $CURRENT"
+  exit 0
+fi
+
+echo "updating switchboard $CURRENT -> $TARGET"
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades \
+  -o Dir::Etc::sourcelist="$LIST" -o Dir::Etc::sourceparts=- "switchboard=$TARGET"
+echo "now on $(dpkg-query -W -f='${Version}' switchboard)"

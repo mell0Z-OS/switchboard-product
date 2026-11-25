@@ -20,7 +20,7 @@ const LAN = { remoteAddress: "192.168.1.50" };
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const OWNER = { username: "ethan", displayName: "Ethan", password: "correct horse battery", siteName: "Mellon Household", accent: "#0F6E6A" };
 
-function hub({ file = ":memory:", backendUrl = "https://adsumus.example.com", link = undefined, fetchImpl } = {}) {
+function hub({ file = ":memory:", backendUrl = "https://switchboard.example.com", link = undefined, fetchImpl } = {}) {
   const db = openDb(file);
   const time = { now: Date.now() };
   const clock = () => time.now;
@@ -47,7 +47,7 @@ test("the setup wizard needs the installer's one-time token, and closes once the
   const t = { ...JSON_TYPE, "x-setup-token": token };
   const state = await (await h.call("/api/setup", { headers: t })).json();
   assert.deepEqual(state, {
-    enrolled: false, backend: "https://adsumus.example.com", name: "", accent: "#2847c9",
+    enrolled: false, backend: "https://switchboard.example.com", name: "", accent: "#2847c9",
     install: { phase: "power", events: [], issues: [], devices: [], complete: false },
   });
 
@@ -103,7 +103,7 @@ test("the wizard can enrol a hub whose install command had no code", async () =>
   const db = openDb(":memory:");
   const h = hub({ link: null });
   const link = new ProviderLink(h.db, { fetchImpl: fakeBackend });
-  const app = createApp({ registry: new Registry(h.db), auth: h.auth, site: h.site, link, backendUrl: "https://adsumus.example.com", version: "0.3.0" });
+  const app = createApp({ registry: new Registry(h.db), auth: h.auth, site: h.site, link, backendUrl: "https://switchboard.example.com", version: "0.3.0" });
   const t = { ...JSON_TYPE, "x-setup-token": h.setup.newToken() };
   const post = (body) => app.fetch(new Request("http://hub.lan:7420/api/setup/enrol", { method: "POST", headers: t, body: JSON.stringify(body) }), LAN);
   const wrong = await post({ code: "BAD" });
@@ -111,7 +111,7 @@ test("the wizard can enrol a hub whose install command had no code", async () =>
   assert.match((await wrong.json()).message, /wrong, already used, or expired/);
   const right = await (await post({ code: "GOOD" })).json();
   assert.deepEqual(right, { ok: true, tenant: "Acme Plumbing", accent: "#aa3300", name: "Acme Plumbing" });
-  assert.equal(calls[1][0], "https://adsumus.example.com/api/hub/enrol");
+  assert.equal(calls[1][0], "https://switchboard.example.com/api/hub/enrol");
   db.close();
 });
 
@@ -147,7 +147,7 @@ test("adding a floor: the owner gets a one-line command with a code good once, f
   assert.equal((await h.post("/api/floors/code", {}, await signIn("sam"))).status, 403);
   const made = await (await h.post("/api/floors/code", {}, await signIn("ethan"))).json();
   assert.match(made.code, /^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
-  assert.equal(made.command, `curl -fsSL https://adsumus.example.com/install.sh | sudo sh -s -- floor --hub http://hub.lan:7420 --code ${made.code}`);
+  assert.equal(made.command, `curl -fsSL https://switchboard.example.com/install.sh | sudo sh -s -- floor --hub http://hub.lan:7420 --code ${made.code}`);
 
   assert.equal((await h.post("/api/floor/join", { code: made.code, name: "Bad Name" })).status, 400);
   assert.equal((await h.post("/api/floor/join", { code: made.code, name: "subcontractors" })).status, 400);
@@ -199,15 +199,15 @@ test("GET /api/provider reports connected, revoked or none, and never includes t
   const none = await h.call("/api/provider", { headers: { cookie } });
   assert.deepEqual(await none.json(), { state: "none", hubId: null, url: null });
 
-  await h.link.enrol({ backend: "https://adsumus.example.com", code: "GOOD", hubVersion: "0.3.0" });
+  await h.link.enrol({ backend: "https://switchboard.example.com", code: "GOOD", hubVersion: "0.3.0" });
   const connected = await (await h.call("/api/provider", { headers: { cookie } })).json();
-  assert.deepEqual(connected, { state: "connected", hubId: "hub_1", url: "https://adsumus.example.com" });
+  assert.deepEqual(connected, { state: "connected", hubId: "hub_1", url: "https://switchboard.example.com" });
   assert.equal(JSON.stringify(connected).includes(secret), false);
 
   answer = 401;
   assert.equal(await h.link.checkin({ hubVersion: "0.3.0", floors: 1, staff: 1 }), "revoked");
   const revoked = await (await h.call("/api/provider", { headers: { cookie } })).json();
-  assert.deepEqual(revoked, { state: "revoked", hubId: "hub_1", url: "https://adsumus.example.com" });
+  assert.deepEqual(revoked, { state: "revoked", hubId: "hub_1", url: "https://switchboard.example.com" });
   assert.equal(JSON.stringify(revoked).includes(secret), false);
   const diag = await (await h.call("/api/diagnostics", { headers: { cookie } })).json();
   assert.equal(diag.connected, false);
@@ -239,7 +239,7 @@ test("opening support or sending diagnostics after revoke is refused as revoked,
   await enrolled.auth.addUser({ username: "ethan", displayName: "Ethan", role: "owner", password: OWNER.password });
   const again = await enrolled.post("/api/login", { username: "ethan", password: OWNER.password });
   const owner = { cookie: again.headers.get("set-cookie").split(";")[0], ...JSON_TYPE };
-  await enrolled.link.enrol({ backend: "https://adsumus.example.com", code: "GOOD", hubVersion: "0.3.0" });
+  await enrolled.link.enrol({ backend: "https://switchboard.example.com", code: "GOOD", hubVersion: "0.3.0" });
   answer = 401;
   assert.equal(await enrolled.link.checkin({ hubVersion: "0.3.0", floors: 0, staff: 0 }), "revoked");
 
@@ -260,7 +260,7 @@ test("a hub that is not enrolled and has no backend address cannot print a join 
 });
 
 test("the floor's join step writes its config and token from the code", async () => {
-  const home = await mkdtemp(join(tmpdir(), "adsumus-join-"));
+  const home = await mkdtemp(join(tmpdir(), "switchboard-join-"));
   const h = hub();
   try {
     const { code } = h.setup.issueJoinCode("ethan");
@@ -282,7 +282,7 @@ test("the floor's join step writes its config and token from the code", async ()
 });
 
 test("backup copies the live database, keeps the newest, and restore puts one back", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "adsumus-backup-"));
+  const dir = await mkdtemp(join(tmpdir(), "switchboard-backup-"));
   try {
     const live = join(dir, "hub.db");
     const db = openDb(live);
@@ -312,8 +312,8 @@ test("backup copies the live database, keeps the newest, and restore puts one ba
 });
 
 test("restore keeps writes still in the WAL with the set-aside copy, and backup always keeps the new one", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "adsumus-wal-"));
-  const crashed = await mkdtemp(join(tmpdir(), "adsumus-wal-crashed-"));
+  const dir = await mkdtemp(join(tmpdir(), "switchboard-wal-"));
+  const crashed = await mkdtemp(join(tmpdir(), "switchboard-wal-crashed-"));
   try {
     const { copyFile, stat } = await import("node:fs/promises");
     const db = openDb(join(dir, "hub.db"));
