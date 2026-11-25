@@ -19,7 +19,7 @@ test("presence goes online, stale, then offline", async () => {
 
 test("rejects non-http playground urls and caps logs", async () => {
   const reg = createRegistry();
-  const logs = Array.from({ length: 40 }, (_, i) => `line-${i}-${"x".repeat(300)}`);
+  const logs = Array.from({ length: 80 }, (_, i) => `line-${i}-${"x".repeat(300)}`);
   await reg.report({
     machine: "mellonbot",
     agents: [agent("filekeeper-bot", { playgroundUrl: "javascript:alert(1)", logs })],
@@ -27,9 +27,9 @@ test("rejects non-http playground urls and caps logs", async () => {
   });
   const row = (await reg.agents(1_000)).agents[0];
   assert.equal(row.playgroundUrl, null);
-  assert.equal(row.logs.length, 30);
+  assert.equal(row.logs.length, 60);
   assert.ok(row.logs[0].length <= 240);
-  assert.match(row.logs.at(-1), /^line-39-/);
+  assert.match(row.logs.at(-1), /^line-79-/);
 });
 
 test("a bad snapshot does not wipe a previous good one", async () => {

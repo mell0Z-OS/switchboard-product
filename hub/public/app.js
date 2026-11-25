@@ -1,7 +1,7 @@
 // Staff page. Plain DOM, no dependencies, no inline script or style (strict CSP).
 // staff.js decides what to show; this file draws it and talks to the hub.
 
-import { buildView, buildDirectory, buildLedger, buildProposals, initials, RISKS, span } from "/staff.js";
+import { buildView, buildDirectory, buildLedger, buildProposals, initials, liveRun, RISKS, span } from "/staff.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
@@ -20,6 +20,7 @@ let proposalsDrawn = "";
 const openProposals = new Set();
 let ledger = null; // { lines, more, staff, older } from /api/ledger; older is true once "Show older" was used
 let ledgerDrawn = "";
+let liveDrawn = "";
 
 const REVOKED = "Your provider has revoked this hub. It has stopped checking in. Enrol again with a new install code.";
 
@@ -141,6 +142,13 @@ function card(m) {
         h("div", { class: "ms-meta" }, [m.checkin, m.version ? `version ${m.version}` : null].filter(Boolean).join(" · "))),
       pill(m.pill, m.glyph, m.state)),
     h("p", { class: `card__task${m.out ? " is-out" : ""}` }, m.task),
+    m.live
+      ? h("div", { class: "ms-card__row card__live" },
+        m.live.running ? h("span", { class: "ms-glyph ms-glyph--ring ms-spin", "aria-hidden": "true" }) : null,
+        h("span", { class: "card__now" }, m.live.running ? (m.live.current || "Starting…") : `Last run: ${m.live.outcome.toLowerCase()} · ${m.live.end}`),
+        h("span", { class: "ms-spacer" }),
+        h("button", { type: "button", class: `ms-btn ms-btn--compact ${m.live.running ? "ms-btn--primary" : "ms-btn--quiet"}`, "data-watch": m.id }, m.live.running ? "Watch live" : "Watch last run"))
+      : null,
     m.proposals
       ? h("a", { class: "ms-btn ms-btn--secondary ms-btn--compact card__ask", href: "#proposals", "data-author": m.reportedAs },
         `${m.proposals} ${m.proposals === 1 ? "proposal waits" : "proposals wait"} for you`)
@@ -323,6 +331,7 @@ function draw() {
 
   drawDirectory(now);
   drawProposals(now);
+  drawLive(now);
 
   $("attention").hidden = view.attention.length === 0;
   $("attention-head").textContent = `Needs your attention · ${view.attention.length}`;
@@ -422,6 +431,67 @@ function drawProposals(now) {
   $("proposals-decided").replaceChildren(...view.closed.map((p) => proposalItem(p, now)));
   $("proposals-decided-head").parentElement.hidden = !view.closed.length;
 }
+
+// ---- watching a run live ----
+
+const STEP_LOOK = {
+  done: { glyph: "ms-glyph--check tone-ok", mark: "✓" },
+  active: { glyph: "ms-glyph--ring ms-spin tone-ink", mark: "" },
+  stopped: { glyph: "ms-glyph--x tone-fail", mark: "×" },
+};
+const LINE_LOOK = { cmd: "$", ok: "✓", fail: "✗", blocked: "⛔", look: "◇", write: "✎", say: "·", start: "▶" };
+
+function drawLive(now) {
+  if (!ui.watching || !data) return;
+  const agent = data.agents.find((a) => a.id === ui.watching);
+  const run = agent ? liveRun(agent.logs || [], now) : null;
+  const sig = JSON.stringify([ui.watching, agent?.logs, run?.elapsed, agent?.presence]);
+  if (sig === liveDrawn) return;
+  liveDrawn = sig;
+  const name = agent ? agent.displayName || agent.name : "They";
+  $("live-title").textContent = run?.running ? `${name} is working` : `${name}'s last run`;
+  $("live-pill").replaceChildren(run
+    ? pill(run.running ? "ms-pill--run" : run.outcome === "Stopped" ? "ms-pill--fail" : "ms-pill--ok",
+      run.running ? "ms-glyph--ring" : run.outcome === "Stopped" ? "ms-glyph--x" : "ms-glyph--check", run.outcome)
+    : "");
+  $("live-meta").textContent = run
+    ? [run.started ? `ordered ${new Date(run.started).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : null,
+      run.running ? `${run.elapsed} so far` : run.end,
+      `${run.commands} ${run.commands === 1 ? "command" : "commands"}`,
+      run.blocks ? `${run.blocks} blocked by the gate` : null,
+      agent?.presence !== "online" ? "floor not reporting" : null].filter(Boolean).join(" · ")
+    : "No narrated run in the work log yet. Runs started after the team's narrator was installed show up here.";
+  $("live-order").textContent = run?.order ? `“${run.order}”` : "";
+  const box = $("live-steps");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.replaceChildren(...(run?.steps || []).map((s) => h("li", { class: `live__step live__step--${s.state}` },
+    h("div", { class: "live__steptitle" }, h("span", { class: `ms-glyph ${STEP_LOOK[s.state].glyph}`, "aria-hidden": "true" }, STEP_LOOK[s.state].mark), h("b", {}, s.title)),
+    h("ul", { class: "live__lines" }, s.lines.map((l) => h("li", { class: `live__line live__line--${l.kind}` },
+      h("span", { class: "live__mark", "aria-hidden": "true" }, LINE_LOOK[l.kind] || "·"), h("span", { class: "live__text" }, l.text)))))));
+  if (atBottom || run?.running) box.scrollTop = box.scrollHeight;
+  $("live-summary").hidden = !run?.summary.length;
+  $("live-summary").replaceChildren(...(run?.summary || []).map((t) => h("p", {}, t)));
+  $("live-stop").hidden = !run?.running;
+  $("live-stop").dataset.name = name;
+}
+
+document.addEventListener("click", (event) => {
+  const id = event.target.closest?.("[data-watch]")?.dataset.watch;
+  if (!id) return;
+  ui.watching = id;
+  liveDrawn = "";
+  drawLive(data.now + (Date.now() - data.at));
+  $("live").showModal();
+  $("live-steps").scrollTop = $("live-steps").scrollHeight;
+});
+$("live-close").addEventListener("click", () => $("live").close());
+$("live").addEventListener("close", () => { ui.watching = null; });
+$("live-stop").addEventListener("click", () => {
+  const name = $("live-stop").dataset.name;
+  if (confirm(`Stop ${name} now? The run ends where it is; whatever already ran stays done.`)) {
+    sendOrder({ action: "stop", agentId: ui.watching }, `${name} is being stopped.`);
+  }
+});
 
 // ---- decisions (the ledger) ----
 

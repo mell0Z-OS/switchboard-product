@@ -65,7 +65,7 @@ export class Proposals {
     this.clock = clock;
     this.ledger = new Ledger(db);
     this.q = {
-      forMachine: db.prepare("SELECT file, sha, body_sha, title, author, decision, decision_note, decided_name, decided_by, decided_at FROM proposals WHERE machine = ?"),
+      forMachine: db.prepare("SELECT file, sha, body_sha, decided_sha, title, author, decision, decision_note, decided_name, decided_by, decided_at FROM proposals WHERE machine = ?"),
       drop: db.prepare("DELETE FROM proposals WHERE machine = ? AND file = ?"),
       put: db.prepare(
         "INSERT INTO proposals (machine, file, sha, body_sha, title, author, body, status, risk, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
@@ -98,7 +98,7 @@ export class Proposals {
       const want = [...listed].filter(([file, sha]) => have.get(file)?.sha !== sha).map(([file]) => file);
       const decisions = [...have.values()]
         .filter((r) => r.decision && listed.has(r.file))
-        .map((r) => ({ file: r.file, decision: r.decision, note: r.decision_note, by: r.decided_name || r.decided_by, at: r.decided_at }));
+        .map((r) => ({ file: r.file, decision: r.decision, note: r.decision_note, by: r.decided_name || r.decided_by, at: r.decided_at, sha: r.decided_sha }));
       return { want, decisions };
     });
   }

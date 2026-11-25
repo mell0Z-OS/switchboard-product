@@ -83,6 +83,10 @@ test("a proposal file reaches the Proposals tab, and the owner's decision comes 
     const decision = await readFile(join(dir, "sentinel-2026-11-25-ufw.DECISION.md"), "utf8");
     assert.match(decision, /^# Decision: sentinel-2026-11-25-ufw\.md\n\nApproved by Ethan on \d{4}-/);
     assert.match(decision, /Note: Go ahead tonight\./);
+    // The decision names the exact text it was about, so whatever acts on it can check the file is unchanged.
+    const { createHash } = await import("node:crypto");
+    const body = await readFile(join(dir, "sentinel-2026-11-25-ufw.md"), "utf8");
+    assert.match(decision, new RegExp(`Text sha256: ${createHash("sha256").update(body).digest("hex")}\n$`));
     // The decision file is not itself a proposal.
     list = await (await call("/api/proposals", { headers: { cookie: owner } })).json();
     assert.equal(list.proposals.length, 1);

@@ -69,7 +69,7 @@ function cleanLogs(v) {
     const s = line.replace(CONTROL, "").slice(0, 240);
     if (s) lines.push(s);
   }
-  return lines.slice(-30);
+  return lines.slice(-60);
 }
 
 const SOURCES = new Set(["config", "systemd", "claude-code", "claude-agent", "routine"]);

@@ -86,6 +86,12 @@ export function staffMember(agent, now) {
       task = agent.status === "stopped" ? "Stopped." : "The floor cannot tell whether they are working.";
     }
   }
+  // A narrated run still going is work, whatever the floor says about the unit.
+  const live = liveRun(agent.logs || [], now);
+  if (!offline && live?.running) {
+    state = "Busy";
+    task = live.order ? `Working on “${live.order.length > 140 ? `${live.order.slice(0, 139)}…` : live.order}”` : "Working on an order.";
+  }
   const age = span(now - agent.lastSeen);
   return {
     id: agent.id,
@@ -110,6 +116,7 @@ export function staffMember(agent, now) {
     workspaceUrl: agent.playgroundUrl,
     workspaceLabel: agent.source === "routine" ? "Open last run" : "Open workspace",
     logs: agent.logs || [],
+    live,
     ...STATES[state],
   };
 }
@@ -459,4 +466,57 @@ export function buildLedger(lines = [], now) {
     days.at(-1).items.push(item);
   }
   return days;
+}
+
+// ---- watching a run live ----
+//
+// Team roles narrate each run into their work log (switchboard-team/bin/narrate.py),
+// one line per step, each starting with a marker. The newest run starts at its
+// "=== <time> order ===" line. Lines are grouped under the "§ STEP …" headings.
+
+const MARKS = {
+  "▶": "start", "§": "step", "·": "say", $: "cmd", "◇": "look", "✎": "write",
+  "✓": "ok", "✗": "fail", "⛔": "blocked", "=": "summary", "■": "end",
+};
+
+export function liveRun(logs = [], now = Date.now()) {
+  const at = logs.findLastIndex((l) => /^=== .+ order ===$/.test(l));
+  if (at < 0) return null;
+  const started = Date.parse(logs[at].slice(4, -10));
+  const rest = logs.slice(at + 1);
+  const working = rest.indexOf("=== working ===");
+  const order = (working < 0 ? rest : rest.slice(0, working)).join(" ").trim();
+  const lines = (working < 0 ? [] : rest.slice(working + 1)).map((l) => {
+    const kind = MARKS[[...l][0]];
+    return kind ? { kind, text: l.slice([...l][0].length).trim() } : { kind: "say", text: l };
+  });
+  const end = lines.find((l) => l.kind === "end");
+  const steps = [];
+  const summary = [];
+  for (const l of lines) {
+    if (l.kind === "summary") summary.push(l.text);
+    else if (l.kind === "end") continue;
+    else if (l.kind === "step" || !steps.length) steps.push({ title: l.kind === "step" ? l.text : "Getting started", lines: l.kind === "step" ? [] : [l] });
+    else steps.at(-1).lines.push(l);
+  }
+  const stopped = (s) => s.lines.some((l) => l.kind === "blocked" || l.kind === "fail");
+  steps.forEach((s, i) => {
+    const last = i === steps.length - 1;
+    s.state = stopped(s) && (last || end) ? "stopped" : last && !end ? "active" : "done";
+  });
+  const failed = Boolean(end && /^failed/.test(end.text)) || steps.some((s) => s.lines.some((l) => l.kind === "blocked"));
+  return {
+    order,
+    started: Number.isFinite(started) ? started : null,
+    // While running, time since the order; the end line carries the total.
+    elapsed: !end && Number.isFinite(started) ? span(now - started) : "",
+    running: !end,
+    outcome: end ? (failed ? "Stopped" : "Finished") : "Working",
+    end: end?.text || "",
+    current: !end && steps.length ? steps.at(-1).title : "",
+    steps,
+    summary,
+    commands: lines.filter((l) => l.kind === "cmd").length,
+    blocks: lines.filter((l) => l.kind === "blocked").length,
+  };
 }

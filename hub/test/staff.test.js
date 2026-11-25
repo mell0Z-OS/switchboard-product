@@ -1,7 +1,7 @@
 // The Staff page's view logic (public/staff.js), which has no DOM in it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLedger, buildProposals, buildView, initials, proposalStage, span, staffMember, workOrder } from "../public/staff.js";
+import { buildLedger, buildProposals, buildView, initials, liveRun, proposalStage, span, staffMember, workOrder } from "../public/staff.js";
 
 const NOW = 10_000_000;
 const agent = (machine, name, extra = {}) => ({
@@ -272,4 +272,33 @@ test("ledger lines group by day and say who decided", () => {
   assert.match(approved.meta, /^fleet-steward · by Ethan · floor hq · /);
   assert.match(memo.meta, /^all staff · by Ethan · /);
   assert.deepEqual([days[1].items[0].state, days[1].items[0].meta.split(" · ")[1]], ["Not done", "from the floor"]);
+});
+
+test("a narrated run reads as steps: the newest order only, the step under way, and where the gate stopped it", () => {
+  const t0 = Date.parse("2026-11-25T10:00:00Z");
+  const logs = [
+    "=== 2026-11-25T09:00:00+00:00 order ===", "old order", "=== working ===", "■ done in 0m10s",
+    "=== 2026-11-25T10:00:00+00:00 order ===", "Apply sentinel-2026-11-25-x.md", "=== working ===",
+    "▶ started · model claude-opus-5-5",
+    "§ STEP 1: confirm the host", "$ hostname", "✓ HQ",
+    "§ STEP 2: restart melloneye", "$ sudo systemctl restart melloneye",
+  ];
+  let run = liveRun(logs, t0 + 125_000);
+  assert.deepEqual([run.order, run.running, run.outcome, run.elapsed, run.current, run.commands], ["Apply sentinel-2026-11-25-x.md", true, "Working", "2m", "STEP 2: restart melloneye", 2]);
+  assert.deepEqual(run.steps.map((s) => [s.title, s.state]), [["Getting started", "done"], ["STEP 1: confirm the host", "done"], ["STEP 2: restart melloneye", "active"]]);
+
+  run = liveRun([...logs, "⛔ Blocked: not quoted in the proposal", "= Partly applied: step 2 blocked.", "■ done in 2m30s · $0.12"], t0 + 200_000);
+  assert.deepEqual([run.running, run.outcome, run.elapsed, run.end, run.blocks, run.summary], [false, "Stopped", "", "done in 2m30s · $0.12", 1, ["Partly applied: step 2 blocked."]]);
+  assert.equal(run.steps.at(-1).state, "stopped");
+  assert.equal(liveRun(["plain log line"]), null);
+});
+
+test("a member in the middle of a narrated run is Busy, even if the floor says only that their unit runs", () => {
+  const logs = ["=== 2026-11-25T10:00:00+00:00 order ===", "Health check", "=== working ===", "§ STEP 1: HQ", "$ uptime"];
+  const busy = staffMember(agent("hq", "fleet-steward", { logs }), Date.parse("2026-11-25T10:01:00Z"));
+  assert.deepEqual([busy.state, busy.task, busy.live.current], ["Busy", "Working on “Health check”", "STEP 1: HQ"]);
+  const done = staffMember(agent("hq", "fleet-steward", { logs: [...logs, "■ done in 1m00s"] }), Date.parse("2026-11-25T10:02:00Z"));
+  assert.equal(done.state, "Available");
+  const away = staffMember(agent("hq", "fleet-steward", { logs, presence: "offline" }), Date.parse("2026-11-25T10:02:00Z"));
+  assert.equal(away.state, "Out");
 });

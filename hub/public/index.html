@@ -458,6 +458,25 @@
     </form>
   </dialog>
 
+  <dialog id="live" class="dialog dialog--wide live" aria-labelledby="live-title">
+    <div class="dialog__form">
+      <div class="live__head">
+        <h2 class="dialog__title" id="live-title">Watching</h2>
+        <span id="live-pill"></span>
+      </div>
+      <p class="ms-meta" id="live-meta"></p>
+      <p class="order__quote" id="live-order"></p>
+      <ol class="live__steps" id="live-steps" aria-live="polite" tabindex="0"></ol>
+      <div class="live__summary" id="live-summary" hidden></div>
+      <p class="ms-meta">Updates as the floor reports, every few seconds. Every command and its result is also kept on the floor in logs/&lt;role&gt;.jsonl.</p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--danger" id="live-stop" hidden>Stop now</button>
+        <span class="ms-spacer"></span>
+        <button type="button" class="ms-btn ms-btn--secondary" id="live-close">Close</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="diag" class="dialog dialog--wide" aria-labelledby="diag-title">
     <form id="diag-form" method="dialog" class="dialog__form">
       <h2 class="dialog__title" id="diag-title">Send diagnostics to your provider</h2>
