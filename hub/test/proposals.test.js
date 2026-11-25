@@ -119,3 +119,41 @@ test("signed-out visitors cannot read proposals", async () => {
   const { call } = await setup();
   assert.equal((await call("/api/proposals")).status, 403);
 });
+
+test("the decision ledger keeps a proposal's whole life, after the file is gone", async () => {
+  const { call, cookie, dir, run } = await setup();
+  try {
+    const file = join(dir, "fleet-steward-2026-11-25-psu.md");
+    await writeFile(file, "# Swap the shared PSU\n\n**Risk:** medium (a reboot of two Pis)\n");
+    await run();
+    const owner = await cookie("ethan");
+    const get = async (path) => (await call(path, { headers: { cookie: owner } })).json();
+    let [p] = (await get("/api/proposals")).proposals;
+    assert.deepEqual([p.risk, p.changedSinceDecided], ["medium", false]);
+
+    await call("/api/proposals/decide", { method: "POST", headers: { cookie: owner, ...JSON_TYPE }, body: JSON.stringify({ id: p.id, approve: true, note: "Weekend." }) });
+    await writeFile(join(dir, "fleet-steward-2026-11-25-psu.STATUS.md"), "Applied 2026-11-26.\n");
+    await run();
+    // Rewritten after approval: the page flags it and the ledger says so.
+    await writeFile(file, "# Swap the shared PSU\n\nRisk: high\n");
+    await run();
+    [p] = (await get("/api/proposals")).proposals;
+    assert.deepEqual([p.risk, p.changedSinceDecided], ["high", true]);
+
+    await unlink(file);
+    await run();
+    assert.equal((await get("/api/proposals")).proposals.length, 0);
+
+    const ledger = await get("/api/ledger?staff=fleet-steward");
+    assert.deepEqual(ledger.lines.map((l) => l.event), ["withdrawn", "changed", "status", "approved", "proposed"]);
+    const approved = ledger.lines.find((l) => l.event === "approved");
+    assert.deepEqual([approved.byName, approved.note, approved.title], ["Ethan", "Weekend.", "Swap the shared PSU"]);
+    assert.notEqual(approved.sha, ledger.lines.find((l) => l.event === "changed").sha);
+    assert.equal(ledger.lines.find((l) => l.event === "proposed").note, "Risk: medium");
+    assert.deepEqual(ledger.staff, [{ name: "fleet-steward", lines: 5 }]);
+    assert.equal((await get("/api/ledger?staff=sentinel")).lines.length, 0);
+    assert.equal((await call("/api/ledger")).status, 403);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

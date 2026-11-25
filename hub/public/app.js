@@ -1,13 +1,13 @@
 // Staff page. Plain DOM, no dependencies, no inline script or style (strict CSP).
 // staff.js decides what to show; this file draws it and talks to the hub.
 
-import { buildView, buildDirectory, initials, span } from "/staff.js";
+import { buildView, buildDirectory, buildLedger, buildProposals, initials, RISKS, span } from "/staff.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
-const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff" };
-const TABS = { staff: "Staff", proposals: "Proposals", org: "Org Chart + Directory", settings: "Settings" };
+const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff", proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
+const TABS = { staff: "Staff", proposals: "Proposals", decisions: "Decisions", org: "Org Chart + Directory", settings: "Settings" };
 let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
@@ -18,6 +18,8 @@ let timer = null;
 let proposals = null; // [proposal] from /api/proposals
 let proposalsDrawn = "";
 const openProposals = new Set();
+let ledger = null; // { lines, more, staff, older } from /api/ledger; older is true once "Show older" was used
+let ledgerDrawn = "";
 
 const REVOKED = "Your provider has revoked this hub. It has stopped checking in. Enrol again with a new install code.";
 
@@ -108,6 +110,7 @@ async function refresh() {
     providerLink = providerNow;
     data = { agents: agents.agents, floors: floors.floors, commands: commands.commands, pending: commands.pending || [], now: agents.now, at: Date.now() };
     $("stale").hidden = true;
+    if (ui.tab === "decisions" && !ledger?.older) await loadLedger();
   } catch (err) {
     if (err.status === 403) return showSignIn("You were signed out. Sign in again.");
     $("stale").hidden = false;
@@ -138,6 +141,10 @@ function card(m) {
         h("div", { class: "ms-meta" }, [m.checkin, m.version ? `version ${m.version}` : null].filter(Boolean).join(" · "))),
       pill(m.pill, m.glyph, m.state)),
     h("p", { class: `card__task${m.out ? " is-out" : ""}` }, m.task),
+    m.proposals
+      ? h("a", { class: "ms-btn ms-btn--secondary ms-btn--compact card__ask", href: "#proposals", "data-author": m.reportedAs },
+        `${m.proposals} ${m.proposals === 1 ? "proposal waits" : "proposals wait"} for you`)
+      : null,
     m.jobs.length
       ? h("div", { class: "jobs" },
         h("span", { class: "ms-meta" }, "Assignments"),
@@ -160,12 +167,11 @@ function card(m) {
         ? `${m.name} cannot take written instructions from this page.`
         : `${m.name}'s floor reports their work but cannot pass on instructions yet.`),
     m.canDirect && m.out ? h("p", { class: "ms-meta card__note" }, `${m.name} is out. Instructions wait until they check back in.`) : null,
-    m.workspaceUrl || owner()
-      ? h("div", { class: "ms-card__row" },
-        m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, m.workspaceLabel) : null,
-        h("span", { class: "ms-spacer" }),
-        owner() ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-edit": m.id, "aria-label": `Edit profile for ${m.name}` }, "Edit profile") : null)
-      : null);
+    h("div", { class: "ms-card__row" },
+      m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, m.workspaceLabel) : null,
+      h("span", { class: "ms-spacer" }),
+      h("a", { class: "ms-btn ms-btn--quiet ms-btn--compact", href: "#decisions", "data-history": m.reportedAs, "aria-label": `Decisions about ${m.name}` }, "Decisions"),
+      owner() ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-edit": m.id, "aria-label": `Edit profile for ${m.name}` }, "Edit profile") : null));
 }
 
 const owner = () => me?.role === "owner";
@@ -227,6 +233,14 @@ function order(o) {
 }
 
 function attentionItem(item) {
+  if (item.kind === "proposals") {
+    return h("div", { class: "ms-cmd ms-cmd--warn" },
+      pill("ms-pill--warn ms-pill--solid", "ms-glyph--bang", "Decide", "!"),
+      h("div", { class: "ms-cmd__body" },
+        h("span", { class: "ms-cmd__what" }, item.text),
+        h("span", { class: "ms-meta" }, `from ${item.meta}`)),
+      h("div", { class: "ms-cmd__actions" }, h("a", { class: "ms-btn ms-btn--primary ms-btn--compact", href: "#proposals", "data-author": "all" }, "Open proposals")));
+  }
   if (item.kind === "signoff") {
     const o = item.order;
     return h("div", { class: "ms-cmd ms-cmd--warn" },
@@ -273,7 +287,7 @@ function draw() {
   if (!data) return;
   // The hub's clock at fetch time, moved on by how long ago that was.
   const now = data.now + (Date.now() - data.at);
-  const view = buildView({ ...data, now, filter: ui.filter, query: ui.query });
+  const view = buildView({ ...data, proposals: proposals || [], now, filter: ui.filter, query: ui.query });
 
   $("summary").textContent = view.summary;
 
@@ -358,36 +372,32 @@ function draw() {
     : empty("No work orders yet", "Instructions given to staff are listed here with what came of them."));
 }
 
-const DECISIONS = {
-  approved: { state: "Approved", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
-  declined: { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
-  waiting: { state: "Decide", pill: "ms-pill--warn ms-pill--solid", glyph: "ms-glyph--bang", mark: "!" },
-};
-
 function proposalItem(p, now) {
-  const look = DECISIONS[p.decision || "waiting"];
   const read = h("details", { class: "proposal__read", "data-proposal": p.id, open: openProposals.has(p.id) },
     h("summary", { class: "ms-meta" }, "Read the proposal"),
     h("pre", { class: "ms-cmd__out" }, p.body));
+  const asking = p.stage === "waiting" || p.stage === "changed";
   let actions;
-  if (!owner()) actions = h("span", { class: "ms-meta" }, p.decision ? "" : "The owner decides");
-  else if (!p.decision) {
+  if (!owner()) actions = h("span", { class: "ms-meta" }, asking ? "The owner decides" : "");
+  else if (asking) {
     actions = [
       h("input", { class: "ms-input proposal__note", id: `note-${p.id}`, placeholder: "Note for the team (optional)", "aria-label": `Note on ${p.title}` }),
-      h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-decide": p.id, "data-approve": "yes" }, "Approve"),
+      h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-decide": p.id, "data-approve": "yes" }, p.stage === "changed" ? "Approve this version" : "Approve"),
       h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-decide": p.id, "data-approve": "no" }, "Decline"),
     ];
   } else {
     const flip = p.decision === "approved" ? "no" : "yes";
     actions = h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-decide": p.id, "data-approve": flip }, flip === "yes" ? "Approve instead" : "Decline instead");
   }
-  const who = [p.author || "unsigned", `floor ${p.machine}`, `${span(now - p.updatedAt)} ago`].join(" · ");
-  return h("div", { class: `ms-cmd${p.decision ? "" : " ms-cmd--warn"}` },
-    pill(look.pill, look.glyph, look.state, look.mark),
+  const who = [p.author || "unsigned", `floor ${p.machine}`, `written ${span(now - p.updatedAt)} ago`].join(" · ");
+  const verdict = p.decision === "approved" ? "Approved" : "Declined";
+  return h("div", { class: `ms-cmd${p.stage === "changed" ? " ms-cmd--fail" : asking ? " ms-cmd--warn" : ""}` },
+    pill(p.pill, p.glyph, p.state, p.mark),
     h("div", { class: "ms-cmd__body" },
-      h("span", { class: "ms-cmd__what" }, h("b", {}, p.title)),
+      h("span", { class: "ms-cmd__what" }, h("b", {}, p.title), p.risk ? h("span", { class: `ms-pill ${RISKS[p.risk]} proposal__risk` }, `${p.risk} risk`) : null),
       h("span", { class: "ms-meta" }, `${who} · ${p.file}`),
-      p.decision ? h("span", { class: "ms-meta" }, `${look.state} by ${p.decidedByName} ${span(now - p.decidedAt)} ago${p.decisionNote ? `: “${p.decisionNote}”` : ""}`) : null,
+      p.decision ? h("span", { class: "ms-meta" }, `${verdict} by ${p.decidedByName} ${span(now - p.decidedAt)} ago${p.decisionNote ? `: “${p.decisionNote}”` : ""}`) : null,
+      p.stage === "changed" ? h("span", { class: "proposal__changed" }, `Rewritten after it was ${p.decision}. The decision was about the earlier text: read this version and decide again.`) : null,
       p.status ? h("pre", { class: "ms-cmd__out" }, p.status) : null,
       read),
     h("div", { class: "ms-cmd__actions" }, actions));
@@ -396,19 +406,95 @@ function proposalItem(p, now) {
 // Redrawn only when a proposal changes, so a note being typed survives the poll.
 function drawProposals(now) {
   if (!proposals) return;
-  const waiting = proposals.filter((p) => !p.decision);
-  $("proposals-count").hidden = !waiting.length;
-  $("proposals-count").textContent = String(waiting.length);
-  const sig = JSON.stringify([owner(), proposals.map((p) => [p.id, p.updatedAt, p.decidedAt, p.decision])]);
+  const view = buildProposals(proposals, { author: ui.proposalAuthor });
+  $("proposals-count").hidden = !view.waiting;
+  $("proposals-count").textContent = String(view.waiting);
+  const sig = JSON.stringify([owner(), ui.proposalAuthor, proposals.map((p) => [p.id, p.updatedAt, p.decidedAt, p.decision, p.status, p.changedSinceDecided])]);
   if (sig === proposalsDrawn) return;
   proposalsDrawn = sig;
-  const decided = proposals.filter((p) => p.decision);
-  $("proposals-waiting").replaceChildren(...(waiting.length
-    ? waiting.map((p) => proposalItem(p, now))
+  $("proposals-chips").replaceChildren(...view.chips.map((c) =>
+    h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-author": c.id, "aria-pressed": String(c.pressed) }, c.label)));
+  $("proposals-waiting").replaceChildren(...(view.needs.length
+    ? view.needs.map((p) => proposalItem(p, now))
     : [empty("Nothing waiting", "When staff need something changed that they may not change themselves, their proposal shows up here.")]));
-  $("proposals-decided").replaceChildren(...decided.map((p) => proposalItem(p, now)));
-  $("proposals-decided-head").parentElement.hidden = !decided.length;
+  $("proposals-open").replaceChildren(...view.open.map((p) => proposalItem(p, now)));
+  $("proposals-open-head").parentElement.hidden = !view.open.length;
+  $("proposals-decided").replaceChildren(...view.closed.map((p) => proposalItem(p, now)));
+  $("proposals-decided-head").parentElement.hidden = !view.closed.length;
 }
+
+// ---- decisions (the ledger) ----
+
+async function loadLedger(older = false) {
+  const q = new URLSearchParams();
+  if (ui.ledgerStaff) q.set("staff", ui.ledgerStaff);
+  if (ui.ledgerKind) q.set("kind", ui.ledgerKind);
+  if (older && ledger?.lines.length) q.set("before", String(ledger.lines.at(-1).seq));
+  const page = await api(`/api/ledger?${q}`);
+  ledger = older ? { ...page, lines: [...ledger.lines, ...page.lines], older: true } : page;
+  drawLedger();
+}
+
+function drawLedger() {
+  if (!ledger || !data) return;
+  const now = data.now + (Date.now() - data.at);
+  const sig = JSON.stringify([ui.ledgerStaff, ui.ledgerKind, ledger.more, ledger.lines.map((l) => l.seq), Math.floor(now / 60_000)]);
+  if (sig === ledgerDrawn) return;
+  ledgerDrawn = sig;
+  const names = ledger.staff.map((s) => s.name);
+  if (ui.ledgerStaff && !names.includes(ui.ledgerStaff)) names.push(ui.ledgerStaff);
+  $("ledger-chips").replaceChildren(...[["", "Everyone"], ...names.map((n) => [n, n])].map(([id, label]) =>
+    h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-staff": id, "aria-pressed": String(ui.ledgerStaff === id) }, label)));
+  for (const b of $("ledger-kind").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.kind === ui.ledgerKind));
+  const days = buildLedger(ledger.lines, now);
+  $("ledger-list").replaceChildren(...(days.length
+    ? days.map((d) => h("section", { class: "stack-3" },
+      h("h2", { class: "ms-label section-head" }, d.name),
+      h("div", { class: "ms-cmds" }, d.items.map((l) => h("div", { class: "ms-cmd" },
+        pill(l.pill, l.glyph, l.state, l.mark),
+        h("div", { class: "ms-cmd__body" },
+          h("span", { class: "ms-cmd__what" }, h("span", { class: "ms-meta ledger__kind" }, l.kind), " ", h("b", {}, l.title)),
+          l.note ? h("span", { class: "order__quote" }, l.note) : null,
+          h("span", { class: "ms-meta" }, l.meta)))))))
+    : [empty("No decisions yet", ui.ledgerStaff || ui.ledgerKind
+      ? "Nothing recorded for this filter. Choose Everyone and All to see every line."
+      : "Proposals approved or declined and instructions given to staff are recorded here from now on.")]));
+  $("ledger-more").hidden = !ledger.more;
+}
+
+$("ledger-chips").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-staff]");
+  if (!b) return;
+  ui.ledgerStaff = b.dataset.staff;
+  loadLedger().catch(() => flash("The hub did not answer. Try again.", true));
+});
+
+$("ledger-kind").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-kind]");
+  if (!b) return;
+  ui.ledgerKind = b.dataset.kind;
+  loadLedger().catch(() => flash("The hub did not answer. Try again.", true));
+});
+
+$("ledger-more").addEventListener("click", () => loadLedger(true).catch(() => flash("The hub did not answer. Try again.", true)));
+
+// Links from staff cards and the attention list: open a tab already filtered.
+document.addEventListener("click", (event) => {
+  const author = event.target.closest?.("a[data-author]")?.dataset.author;
+  if (author) ui.proposalAuthor = author;
+  const staff = event.target.closest?.("a[data-history]")?.dataset.history;
+  if (staff !== undefined) {
+    ui.ledgerStaff = staff;
+    ledger = null;
+  }
+});
+
+$("proposals-chips").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-author]");
+  if (!b) return;
+  ui.proposalAuthor = b.dataset.author;
+  drawProposals(data.now + (Date.now() - data.at));
+});
 
 $("view-proposals").addEventListener("toggle", (event) => {
   const id = event.target.dataset?.proposal;
@@ -471,11 +557,14 @@ function showTab(tab) {
   $("view-staff").hidden = ui.tab !== "staff";
   $("view-org").hidden = ui.tab !== "org";
   $("view-proposals").hidden = ui.tab !== "proposals";
+  $("view-decisions").hidden = ui.tab !== "decisions";
   $("view-settings").hidden = ui.tab !== "settings";
   $("staff-actions").hidden = ui.tab !== "staff";
   $("page-title").textContent = TABS[ui.tab];
   document.title = `${TABS[ui.tab]} · ${siteName}`;
   if (ui.tab === "settings" && me) loadSettings();
+  if (ui.tab === "decisions" && me) loadLedger().catch(() => null);
+  if (ui.tab === "proposals" && data) drawProposals(data.now + (Date.now() - data.at));
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
