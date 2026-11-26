@@ -157,7 +157,7 @@ const FLOOR_STATES = {
 const ORDER_ACTIONS = {
   direct: { label: "Instructions", to: true, failed: "did not take the instructions" },
   restart: { label: "Start over", to: false, failed: "did not start over" },
-  stop: { label: "Pull off the job", to: false, failed: "was not pulled off the job" },
+  stop: { label: "Stop", to: false, failed: "did not stop" },
   broadcast: { label: "All-staff memo", to: true, failed: "did not get the all-staff memo" },
 };
 
@@ -174,7 +174,7 @@ const ORDER_STATES = {
 const WANTS = {
   direct: (name) => `give ${name} instructions`,
   restart: (name) => `start ${name} over`,
-  stop: (name) => `pull ${name} off the job`,
+  stop: (name) => `stop ${name}`,
   broadcast: (name, n) => `send an all-staff memo to ${n} staff`,
 };
 
@@ -235,6 +235,12 @@ export function buildView({ agents = [], floors = [], commands = [], pending = [
   // What each member has waiting on the owner, matched by the name they report as.
   const asking = proposals.filter((p) => NEEDS_OWNER.has(proposalStage(p)));
   for (const m of staff) m.proposals = asking.filter((p) => p.author === m.reportedAs).length;
+  // Each member's newest work order of the day, so its result shows where it was sent from.
+  const latest = [...pending, ...commands].filter((c) => now - c.createdAt < DAY_MS).sort((a, b) => b.createdAt - a.createdAt);
+  for (const m of staff) {
+    const c = latest.find((o) => o.agentId === m.id);
+    m.lastOrder = c ? workOrder(c, now) : null;
+  }
   const byName = (a, b) => a.name.localeCompare(b.name) || a.where.localeCompare(b.where);
   const equipment = agents.filter((a) => kindOf(a) === "equipment").map((a) => equipmentItem(a, now)).sort(byName);
   const review = agents.filter((a) => kindOf(a) === "review").map((a) => equipmentItem(a, now)).sort(byName);

@@ -21,6 +21,8 @@ function show(view) {
     if (button.dataset.view === view) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
+  // The section is in the address, so a reload or a shared link opens it again.
+  if (view !== "tenants") history.replaceState(null, "", `#${view}`);
   if (view === "records") loadRecords(true).catch(fail);
   if (view === "tenants") showTenantList().catch(fail);
   if (view === "health") loadHealth().catch(fail);
@@ -213,6 +215,7 @@ async function showTenant(id, install = null) {
       action = document.createElement("button");
       action.type = "button";
       action.textContent = "Revoke";
+      action.className = "danger";
       action.dataset.revoke = h.id;
     }
     return rowOf([h.id, when(h.enrolledAt), h.version || "", h.revokedAt ? `Revoked ${when(h.revokedAt)} by ${h.revokedBy}` : "Enrolled", action]);
@@ -555,6 +558,7 @@ async function start() {
   loadHealth().catch(() => {});
   if (location.hash === "#health") return show("health");
   if (location.hash === "#releases") return show("releases");
+  if (location.hash === "#records") return show("records");
   const linked = /^#tenant=([\w%-]+)$/.exec(location.hash);
   if (linked) await showTenant(decodeURIComponent(linked[1])).catch(() => showTenantList());
   else await showTenantList();

@@ -52,7 +52,7 @@ test("work orders use the product's words", () => {
   assert.match(waiting.meta, /starts at the next check-in/);
 
   const failed = workOrder(command({ action: "stop", state: "failed", ok: false, output: "failed" }), NOW);
-  assert.deepEqual([failed.state, failed.failed, failed.action, failed.output], ["Not done", true, "Pull off the job", ""]);
+  assert.deepEqual([failed.state, failed.failed, failed.action, failed.output], ["Not done", true, "Stop", ""]);
   assert.equal(workOrder(command({ action: "broadcast", state: "acked" }), NOW).action, "All-staff memo");
 });
 
