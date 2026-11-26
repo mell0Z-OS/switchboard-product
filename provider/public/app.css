@@ -54,6 +54,10 @@ main button {
 }
 main button:hover { border-color: var(--fg); background: var(--raised); }
 main button:disabled { opacity: 0.5; cursor: default; }
+/* Archive and revoke cannot be undone here: red, and set apart from Save. */
+main button.danger { color: var(--status-fail); border-color: var(--status-fail); }
+main button.danger:hover { background: var(--status-fail-soft); border-color: var(--status-fail); }
+.row .danger { margin-left: auto; }
 
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }

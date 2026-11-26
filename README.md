@@ -20,7 +20,7 @@ Every phase of both plans is built except plan 1's pilot, which is running. As o
 | 1 | 1. Hub | Built. The lab's registry tests pass against it unchanged. Verified live: the packaged hub on reinforce-bot. |
 | 1 | 2. Staff page | Built: owner and manager accounts, sign-in, and the Staff page on the design system, in the tenant's accent. Verified live. |
 | 1 | 3. Discovery | Built: Claude Code sessions appear as assignments and person-installed systemd services appear for review, with no agents written in the floor's config. Verified live on the laptop floor. |
-| 1 | 4. Direction | Built: instructions, start over, pull off the job, the all-staff memo, work orders that show their sender, and owner sign-offs for a manager's risky orders. Discovered Claude Code sessions cannot be given instructions yet: how a floor should pass them on is undecided. |
+| 1 | 4. Direction | Built: instructions, start over, stop, the all-staff memo, work orders that show their sender, and owner sign-offs for a manager's risky orders. Discovered Claude Code sessions cannot be given instructions yet: how a floor should pass them on is undecided. |
 | 1 | 5. Subcontractors | Built: the connector framework and the first connector, Claude routines. Tested against a stand-in for claude.ai's fire endpoint; the live check with a real routine needs a routine API token (see Subcontractors below). |
 | 1 | 6. Packaging | Built and verified live: a clean Debian 13 arm64 Pi became a hub from one command and one code; the laptop joined as a floor from the Staff page's line; updates (0.2.0 to 0.4.0) and a rollback (0.2.1 back to 0.2.0) went through the timers, with the floor following the hub by itself. |
 | 1 | 7. Pilot | Running since 20 November 2026 on Ethan's network, tenant one. Done after two weeks with no manual fixes on the hub (4 December 2026 at the earliest). An outside customer comes after. |
@@ -52,7 +52,7 @@ npm start                                                              # Staff p
 
 - People sign in on the Staff page with an account kept on the hub. There are two roles, owner and manager. Only the owner decides what is staff and what is equipment, and edits staff profiles.
 - Only staff take instructions. Equipment, and anything not yet reviewed, is refused.
-- Every work order records who sent it. The owner's orders go straight out. A manager's order waits for the owner's sign-off when it pulls staff off the job, starts them over, is an all-staff memo, or its wording suggests deleting, sending something out, spending money, touching passwords or keys, or shipping a change (`hub/src/signoff.js`). The wording check reads the words only and errs towards asking.
+- Every work order records who sent it. The owner's orders go straight out. A manager's order waits for the owner's sign-off when it stops staff, starts them over, is an all-staff memo, or its wording suggests deleting, sending something out, spending money, touching passwords or keys, or shipping a change (`hub/src/signoff.js`). The wording check reads the words only and errs towards asking.
 - A floor says what it can carry out for each member of staff, and the page offers only that. A floor never learns who sent an order.
 - An enrolled hub checks in to the provider once a minute with its version, floor count and staff count. Nothing else leaves the site.
 - A floor may call only `POST /api/report`, with its own bearer token.
@@ -76,7 +76,7 @@ What this gives and does not give:
 
 - The routine is listed under Subcontractors as **On a schedule**. The hub knows only about runs it started; claude.ai offers no public way to read a routine's other runs or whether it is busy.
 - An instruction starts one run carrying its text, and the work order links to that run. A manager's risky instruction still waits for sign-off first.
-- Start over and Pull off the job are not offered: claude.ai has no public way to do them.
+- Start over and Stop are not offered: claude.ai has no public way to do them.
 - The instruction text leaves the site to claude.ai, under the owner's own Claude account. That is the point of a subcontractor, but it is the one place business text leaves the hub.
 - claude.ai allows 30 starts an hour per routine and 100 per account. The endpoint is experimental on claude.ai's side and may change.
 - The token is stored in `hub.db`. Replace it with `switchboard-hub subcontractor token "<name>"`.

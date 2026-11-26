@@ -181,7 +181,7 @@ function deliver(row) {
 }
 
 // One ledger title per work order: what was asked, in the Staff page's words.
-const ORDER_TITLES = { stop: "Pull off the job", restart: "Start over", direct: "Instructions", broadcast: "All-staff memo" };
+const ORDER_TITLES = { stop: "Stop", restart: "Start over", direct: "Instructions", broadcast: "All-staff memo" };
 const orderTitle = (row) => [ORDER_TITLES[row.action] || row.action, row.message].filter(Boolean).join(": ");
 
 export class Registry {

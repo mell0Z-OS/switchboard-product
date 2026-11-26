@@ -43,28 +43,22 @@
 <div id="app" hidden>
   <header class="ms-bar">
     <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Switchboard</span></span>
-    <nav class="tabpair" aria-label="Pages">
-      <a href="#staff" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
-      <a href="#proposals" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
-      <a href="#decisions" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="decisions">Decisions</a>
-      <a href="#org" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="org">Org Chart + Directory</a>
-      <a href="#settings" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="settings">Settings</a>
+    <nav class="ms-bar__nav" aria-label="Pages">
+      <a href="#staff" data-tab="staff" aria-current="page">Staff</a>
+      <a href="#proposals" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
+      <a href="#decisions" data-tab="decisions">Decisions</a>
+      <a href="#org" data-tab="org">Directory</a>
+      <a href="#settings" data-tab="settings">Settings</a>
     </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
+    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="theme">Theme: auto</button>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
   </header>
 
   <div class="roster">
     <main class="page">
       <section class="page__head">
-        <div class="page__emblem">
-          <svg class="anim-mark page__mark" viewBox="0 0 48 48" role="img" aria-label="Switchboard" focusable="false"><title>Switchboard</title><defs><clipPath id="am-clip"><rect width="48" height="48" rx="10"/></clipPath></defs><rect width="48" height="48" rx="10" fill="#15191c"/><g clip-path="url(#am-clip)"><line x1="16" y1="16" x2="-10" y2="16" stroke="#12a5a5" stroke-width="1.8"/><line class="am-p am-0" x1="16" y1="16" x2="-10" y2="16" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-0" x1="16" y1="16" x2="-10" y2="16" stroke="#12a5a5" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="16" y1="24" x2="-10" y2="24" stroke="#d3227a" stroke-width="1.8"/><line class="am-p am-1" x1="16" y1="24" x2="-10" y2="24" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-1" x1="16" y1="24" x2="-10" y2="24" stroke="#d3227a" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="16" y1="32" x2="-10" y2="32" stroke="#bad411" stroke-width="1.8"/><line class="am-p am-2" x1="16" y1="32" x2="-10" y2="32" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-2" x1="16" y1="32" x2="-10" y2="32" stroke="#bad411" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="16" x2="58" y2="16" stroke="#b42dbe" stroke-width="1.8"/><line class="am-p am-3" x1="32" y1="16" x2="58" y2="16" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-3" x1="32" y1="16" x2="58" y2="16" stroke="#b42dbe" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="24" x2="58" y2="24" stroke="#2badee" stroke-width="1.8"/><line class="am-p am-4" x1="32" y1="24" x2="58" y2="24" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-4" x1="32" y1="24" x2="58" y2="24" stroke="#2badee" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="32" x2="58" y2="32" stroke="#8550e2" stroke-width="1.8"/><line class="am-p am-5" x1="32" y1="32" x2="58" y2="32" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-5" x1="32" y1="32" x2="58" y2="32" stroke="#8550e2" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><rect x="21" y="12" width="6" height="24" rx="1.5" fill="#e7eaec"/><rect class="am-s am-0" x="13.5" y="13.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-1" x="13.5" y="21.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-2" x="13.5" y="29.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-3" x="29.5" y="13.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-4" x="29.5" y="21.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-5" x="29.5" y="29.5" width="5" height="5" rx="1" fill="#e7eaec"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="#e7eaec" stroke-width="4" stroke-linecap="square"/></g></svg>
-          <div class="defn" lang="en">
-            <p class="defn__head"><span class="defn__word">SWITCHBOARD</span></p>
-            <p class="defn__body">See and direct every agent on your network.</p>
-          </div>
-        </div>
         <div class="page__side">
           <div class="page__heading">
             <h1 class="page__title" id="page-title">Staff</h1>
@@ -112,6 +106,11 @@
       </div>
 
       <div class="page__view" id="view-staff">
+      <section class="stack-3" id="attention" aria-label="Needs your attention" hidden>
+        <h2 class="ms-label section-head" id="attention-head">Needs your attention</h2>
+        <div class="ms-cmds" id="attention-list"></div>
+      </section>
+
       <section class="stats" aria-label="Summary">
         <div class="stats__group">
           <h2 class="ms-label stats__cap">Staff right now</h2>
@@ -121,11 +120,6 @@
           <h2 class="ms-label stats__cap">Work orders</h2>
           <div class="stats__cells" id="tiles-orders"></div>
         </div>
-      </section>
-
-      <section class="stack-3" id="attention" aria-label="Needs your attention" hidden>
-        <h2 class="ms-label section-head" id="attention-head">Needs your attention</h2>
-        <div class="ms-cmds" id="attention-list"></div>
       </section>
 
       <section class="stack-3" id="review" aria-label="To review" hidden>
@@ -290,7 +284,7 @@
             </div>
             <div class="ms-card org__benefit">
               <h3 class="org__h3">Direct them in plain words</h3>
-              <p>Give one member of staff instructions, start them over, pull them off the job, or send an all-staff memo. You do not need to know which machine they run on or how they were started.</p>
+              <p>Give one member of staff instructions, start them over, stop them, or send an all-staff memo. You do not need to know which machine they run on or how they were started.</p>
             </div>
             <div class="ms-card org__benefit">
               <h3 class="org__h3">Stay in charge</h3>
@@ -370,9 +364,9 @@
               <dl class="terms">
                 <dt>Assignment</dt><dd>One piece of work a staff member is doing now. It is shown under their card. <span class="terms__tech">a live session</span></dd>
                 <dt>Shift</dt><dd>A schedule that starts a staff member. <span class="terms__tech">a scheduled run or timer</span></dd>
-                <dt>Work order</dt><dd>Anything you ask of staff: instructions, start over, pull off the job, or an all-staff memo. Each is kept with what came of it. <span class="terms__tech">a command</span></dd>
+                <dt>Work order</dt><dd>Anything you ask of staff: instructions, start over, stop, or an all-staff memo. Each is kept with what came of it. <span class="terms__tech">a command</span></dd>
                 <dt>All-staff memo</dt><dd>One message to every member of staff who is checked in. <span class="terms__tech">a broadcast</span></dd>
-                <dt>Sign-off</dt><dd>The owner's yes or no on a manager's risky order. Risky means pulling staff off the job, starting them over, a memo, or wording that suggests deleting, sending, spending, keys or shipping. <span class="terms__tech">an approval</span></dd>
+                <dt>Sign-off</dt><dd>The owner's yes or no on a manager's risky order. Risky means stopping staff, starting them over, a memo, or wording that suggests deleting, sending, spending, keys or shipping. <span class="terms__tech">an approval</span></dd>
                 <dt>Work log</dt><dd>The last lines a staff member wrote while working. <span class="terms__tech">recent log output</span></dd>
               </dl>
             </div>
@@ -427,6 +421,17 @@
     </main>
   </div>
 
+  <dialog id="confirm" class="dialog" aria-labelledby="confirm-title">
+    <form method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="dialog__actions">
+        <button type="submit" class="ms-btn ms-btn--secondary" value="" autofocus>Cancel</button>
+        <button type="submit" class="ms-btn ms-btn--danger" id="confirm-yes" value="yes"></button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="support" class="dialog" aria-labelledby="support-title">
     <form id="support-form" method="dialog" class="dialog__form">
       <h2 class="dialog__title" id="support-title">Remote support</h2>
@@ -471,7 +476,7 @@
       <div class="live__summary" id="live-summary" hidden></div>
       <p class="ms-meta">Updates as the floor reports, every few seconds. Every command and its result is also kept on the floor in logs/&lt;role&gt;.jsonl.</p>
       <div class="dialog__actions">
-        <button type="button" class="ms-btn ms-btn--danger" id="live-stop" hidden>Stop now</button>
+        <button type="button" class="ms-btn ms-btn--danger" id="live-stop" hidden>Stop</button>
         <span class="ms-spacer"></span>
         <button type="button" class="ms-btn ms-btn--secondary" id="live-close">Close</button>
       </div>
