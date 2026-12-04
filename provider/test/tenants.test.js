@@ -339,6 +339,39 @@ test("enrol spends the code and creates the hub in one transaction", async () =>
   assert.equal((await db.query("SELECT count(*)::int AS n FROM hubs WHERE tenant_id = $1", [second.tenant.id])).rows[0].n, 1);
 });
 
+test("a prepared box can only spend an install code for its own tenant", async () => {
+  const tenants = createTenants({ db, publicUrl: "https://switchboard.example.com" });
+  const first = await tenants.create({ ...ACME, name: "First box" }, OPERATOR);
+  const second = await tenants.create({ ...ACME, name: "Second box" }, OPERATOR);
+  const ship = await tenants.issueShip(first.tenant.id, OPERATOR);
+  assert.equal((await tenants.enrol({ code: second.install.code, shipToken: ship.token })).status, 401);
+  assert.match((await tenants.enrol({ code: second.install.code })).hubId, /^hub_/);
+  assert.equal((await tenants.enrol({ code: first.install.code, shipToken: "x".repeat(32) })).status, 401);
+  assert.match((await tenants.enrol({ code: first.install.code, shipToken: ship.token })).hubId, /^hub_/);
+});
+
+test("a real prepared hub checks provider support and binds its box to the tenant", async () => {
+  const tenants = createTenants({ db, publicUrl: "https://switchboard.example.com" });
+  const first = await tenants.create({ ...ACME, name: "Prepared box" }, OPERATOR);
+  const second = await tenants.create({ ...ACME, name: "Other tenant" }, OPERATOR);
+  const ship = await tenants.issueShip(first.tenant.id, OPERATOR);
+  const { app } = backend();
+  const server = await serve(app, { host: "127.0.0.1", port: 0 });
+  const hubDb = openDb(":memory:");
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const link = new ProviderLink(hubDb, { shipToken: ship.token });
+    await assert.rejects(link.enrol({ backend: url, code: second.install.code }), /does not match this box/);
+    const result = await link.enrol({ backend: url, code: first.install.code });
+    assert.equal(result.tenant.id, first.tenant.id);
+    assert.match((await tenants.enrol({ code: second.install.code })).hubId, /^hub_/);
+  } finally {
+    hubDb.close();
+    await new Promise((resolve) => server.close(resolve));
+    server.closeAllConnections();
+  }
+});
+
 test("after the provider revokes a hub, the hub stops counting as enrolled and can enrol again with a new code", async () => {
   const { app, post } = backend();
   const server = await serve(app, { host: "127.0.0.1", port: 0 });

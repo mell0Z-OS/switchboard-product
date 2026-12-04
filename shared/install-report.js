@@ -8,17 +8,22 @@ export const DEVICE_TYPES = ["router", "computer", "printer", "phone", "tablet",
 
 // blocking: setup is not finished while this is true, so mail keeps going.
 export const ISSUES = {
-  no_link: { blocking: true, text: "The network cable has no address yet. Plug it into the router, then into the hub, and wait a minute." },
-  no_gateway: { blocking: true, text: "The hub has an address but no route off this network. Check the router." },
-  clock_off: { blocking: true, text: "The hub's clock is wrong, so secure connections fail until it corrects itself." },
-  disk_low: { blocking: true, text: "The hub is nearly out of disk space." },
-  provider_unreachable: { blocking: true, text: "The hub cannot reach Switchboard over the internet." },
+  no_link: { blocking: true, text: "The hub has no network address. Check the cable, switch port and DHCP service, then wait a minute." },
+  no_gateway: { blocking: true, text: "The hub has an address but no default gateway. Ask your network administrator to check DHCP and routing." },
+  network_check_failed: { blocking: true, text: "The hub could not check its network configuration. Contact support." },
+  clock_off: { blocking: true, text: "The hub's clock is wrong. Ask your network administrator to allow time synchronization." },
+  disk_low: { blocking: true, text: "The hub is nearly out of disk space. Contact support." },
+  provider_unreachable: { blocking: true, text: "The hub cannot reach the provider. Check outbound HTTPS, firewall rules and certificate trust with your network administrator." },
+  dns_error: { blocking: true, text: "The provider's hostname could not be resolved. Ask your network administrator to check DNS." },
+  temperature_high: { blocking: false, text: "The hub is hot. Check its fan and ventilation." },
+  power_low: { blocking: false, text: "The hub reports low voltage. Check the PoE source, its power budget and the cable." },
+  hardware_unknown: { blocking: false, text: "Some Pi hardware checks are unavailable. Contact support if power or cooling is uncertain." },
   second_hub: { blocking: true, text: "Another Switchboard hub is already on this network. Two hubs on one network are not supported." },
   setup_expired: { blocking: true, text: "The setup link on the card has expired. Ask for a new one." },
   setup_missing: { blocking: true, text: "This hub has no setup link. On the hub, run: sudo switchboard-hub setup-link" },
   scan_limited: { blocking: false, text: "The hub could not use its network tools, so the list of devices may be short." },
-  no_computer: { blocking: false, text: "No computer has shown up yet. Adding a floor needs a computer on this network." },
-  mdns_quiet: { blocking: false, text: "The name switchboard.local may not open. Use the address on the card if the name does not." },
+  no_computer: { blocking: false, text: "No computer was identified; the list can be incomplete. Adding a floor needs a computer that can reach the hub." },
+  mdns_quiet: { blocking: false, text: "Local network discovery was unavailable. The device list may be incomplete." },
 };
 
 const PHASE_TEXT = {

@@ -203,12 +203,13 @@ Updates may go down as well as up: that is how a pulled release rolls back. A fl
 Each customer gets a Raspberry Pi 5 as their hub, prepared before it ships. Flash 64-bit Raspberry Pi OS Lite with Raspberry Pi Imager (with your SSH key), boot it on your network, then:
 
 ```sh
-packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain>
+packaging/provision-pi.sh <user>@<pi address> https://hubs.<domain> \
+  --tls-host <customer-hub-hostname> --tls-cert <certificate-chain.pem> --tls-key <private-key.pem>
 ```
 
-It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Switchboard hub yet, names it `switchboard`, installs the hub without enrolling it, makes a setup link valid for 30 days, writes a card for the box to `packaging/cards/`, and then removes your SSH key and turns SSH off, so you keep no way into the customer's hub. Print the card, put it in the box, delete the file.
+It checks it is a Pi 5 on 64-bit Raspberry Pi OS with no Switchboard hub yet, installs the hub without enrolling it, configures the supplied TLS certificate and makes a setup link valid for 30 days. It stops the hub, clears observations from the preparation network, writes a card to `packaging/cards/`, and removes your SSH key and turns SSH off. The hub starts on its next boot. Print the card, put it in the box, delete the file. If `qrencode` is installed the card also includes a QR code. Treat the card and certificate key as secrets.
 
-The customer plugs it into their router and power, opens the link on the card, enters the install code from their welcome email (from New tenant in the console), and creates their account. On that first boot the hub looks at the network, runs the initial installation, and mail-bot emails the tenant's contact until setup is finished. The order of that boot is [docs/first-boot.md](docs/first-boot.md).
+The customer supplies a certificate trusted by their browsers and floor machines, and configures DNS for the hostname to reach the hub. They connect the Pi 5's compatible PoE HAT to a suitable powered switch or injector, open the link, enter the welcome email's install code, and create their account. Pass `--no-discovery` to skip the two device-discovery passes. The first-boot behavior and recovery steps are in [docs/first-boot.md](docs/first-boot.md).
 
 To email them from the moment the cable is in, before they type the code: on the tenant's page choose **Prepare a box**, then pass that token to `provision-pi.sh --ship`. Without it, the emails start once the hub has enrolled. Set `SMTP_URL` and `MAIL_FROM` on the backend or the letters are kept and not sent.
 

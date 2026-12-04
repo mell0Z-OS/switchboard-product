@@ -18,9 +18,10 @@ const KEYS = {
 
 export class ProviderLink {
   // allowHttp is for testing a backend on the local network only.
-  constructor(db, { fetchImpl = fetch, allowHttp = false, timeoutMs = 15_000, pollTimeoutMs } = {}) {
+  constructor(db, { fetchImpl = fetch, allowHttp = false, timeoutMs = 15_000, pollTimeoutMs, shipToken = null } = {}) {
     this.fetch = fetchImpl;
     this.allowHttp = allowHttp;
+    this.shipToken = shipToken;
     this.timeoutMs = timeoutMs;
     // The provider holds a support poll open for 20s. The poll must outlast that.
     this.pollTimeoutMs = pollTimeoutMs ?? Math.max(timeoutMs, 30_000);
@@ -87,18 +88,30 @@ export class ProviderLink {
     // Sent only when overwriting a credential the backend still accepts, so it
     // can retire that hub. A revoked hub has already forgotten the secret.
     const previous = replace === true ? this.#get(KEYS.credential) : null;
+    const shipToken = this.shipToken && !this.status().enrolled && !this.status().revoked ? this.shipToken : null;
+    if (shipToken) {
+      let capabilities;
+      try {
+        const res = await this.#fetch(new URL("/api/hub/enrol-capabilities", base), { method: "GET" });
+        if (res.ok) capabilities = await res.json();
+      } catch (err) {
+        throw new Error(`could not verify the provider's box binding: ${this.#offline(err)}`);
+      }
+      if (capabilities?.shipTokenBinding !== true) throw new Error("the provider must be upgraded before this box can enrol safely");
+    }
 
     let res;
     try {
       res = await this.#fetch(new URL("/api/hub/enrol", base), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code, hubVersion, ...(previous ? { replaceCredential: previous } : {}) }),
+        body: JSON.stringify({ code, hubVersion, ...(previous ? { replaceCredential: previous } : {}),
+          ...(shipToken ? { shipToken } : {}) }),
       });
     } catch (err) {
       throw new Error(`could not reach the backend: ${this.#offline(err)}`);
     }
-    if (res.status === 401) throw new Error("that install code is wrong, already used, or expired");
+    if (res.status === 401) throw new Error("that install code is wrong, already used, or expired, or it does not match this box; contact your provider");
     if (res.status === 429) throw new Error("too many wrong codes from this address; wait ten minutes");
     if (!res.ok) throw new Error(`the backend answered ${res.status}`);
     const out = await res.json();
@@ -253,8 +266,8 @@ export class ProviderLink {
       const date = Date.parse(res.headers.get("date") || "");
       if (Number.isFinite(date) && Math.abs(Date.now() - date) > 5 * 60_000) return "clock_off";
       return "ok";
-    } catch {
-      return "unreachable";
+    } catch (err) {
+      return ["ENOTFOUND", "EAI_AGAIN"].includes(err?.cause?.code || err?.code) ? "dns_error" : "unreachable";
     }
   }
 

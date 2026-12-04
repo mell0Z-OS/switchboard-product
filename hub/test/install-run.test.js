@@ -20,8 +20,8 @@ test("the first boot walks power, link, scan, reach, ready, then looks a second 
   const run = new InstallRun(openDb(), { clock: () => time.now });
   let looks = 0;
   const tick = (extra = {}) => run.tick({
-    observe: async () => {
-      looks += 1;
+    observe: async ({ discovery }) => {
+      if (discovery) looks += 1;
       return network;
     },
     reach: async () => "ok",
@@ -104,4 +104,49 @@ test("an owner with nothing blocking finishes, and a full disk reopens it", asyn
   const tight = await run.tick({ ...base, diskFree: async () => 1000 });
   assert.equal(tight.local.complete, false);
   assert.equal(tight.local.issues.some((i) => i.code === "disk_low"), true);
+});
+
+test("network loss is noticed after discovery and after setup completes", async () => {
+  const run = new InstallRun(openDb());
+  let online = true;
+  const opts = {
+    observe: async () => online ? network : { ...network, address: null, gateway: null },
+    reach: async () => "ok",
+    owner: () => true,
+    enrolled: () => true,
+  };
+  assert.equal((await run.tick(opts)).local.complete, true);
+  online = false;
+  const down = await run.tick(opts);
+  assert.equal(down.local.complete, false);
+  assert.ok(down.public.issues.includes("no_link"));
+  const failed = await run.tick({ ...opts, observe: async () => { throw new Error("ip failed"); } });
+  assert.ok(failed.public.issues.includes("network_check_failed"));
+  assert.ok(!failed.public.issues.includes("no_link"));
+});
+
+test("disabled discovery and hardware warnings do not prevent completion", async () => {
+  const time = { now: Date.now() };
+  const run = new InstallRun(openDb(), { clock: () => time.now });
+  const opts = {
+    observe: async () => ({ ...network, devices: [], discovery: false }),
+    reach: async () => "ok",
+    hardware: async () => ["power_low", "temperature_high"],
+    owner: () => true,
+    enrolled: () => true,
+  };
+  await run.tick(opts);
+  time.now += 60_000;
+  const result = await run.tick(opts);
+  assert.equal(result.local.complete, true);
+  assert.ok(result.public.issues.includes("power_low"));
+  assert.ok(!result.public.issues.includes("no_computer"));
+});
+
+test("DNS failures prevent readiness and completion", async () => {
+  const run = new InstallRun(openDb());
+  const result = await run.tick({ observe: async () => network, reach: async () => "dns_error", owner: () => true });
+  assert.equal(result.local.complete, false);
+  assert.ok(result.public.issues.includes("dns_error"));
+  assert.ok(!result.local.events.includes("ready"));
 });

@@ -55,6 +55,7 @@ import { Connectors } from "../src/connectors.js";
 import { createApp } from "../src/app.js";
 import { Setup } from "../src/setup.js";
 import { observeLan } from "../src/lan.js";
+import { piHealth } from "../src/hardware.js";
 import { backup, check, restore } from "../src/backup.js";
 import { startLogbook } from "../src/logbook.js";
 import { serve } from "../../shared/server.js";
@@ -89,6 +90,7 @@ function providerOptions() {
   const pollTimeoutMs = envMs("SWITCHBOARD_PROVIDER_POLL_TIMEOUT_MS");
   return {
     allowHttp: process.env.SWITCHBOARD_INSECURE_BACKEND === "1",
+    shipToken: process.env.SWITCHBOARD_SHIP_TOKEN || null,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(pollTimeoutMs === undefined ? {} : { pollTimeoutMs }),
   };
@@ -165,7 +167,11 @@ async function main(argv) {
     });
     const host = process.env.SWITCHBOARD_HOST || "0.0.0.0";
     const port = Number(process.env.SWITCHBOARD_PORT || 7420);
-    const server = await serve(app, { host, port });
+    const certFile = process.env.SWITCHBOARD_TLS_CERT;
+    const keyFile = process.env.SWITCHBOARD_TLS_KEY;
+    if (Boolean(certFile) !== Boolean(keyFile)) throw new Error("set both SWITCHBOARD_TLS_CERT and SWITCHBOARD_TLS_KEY");
+    const tls = certFile ? { cert: readFileSync(certFile), key: readFileSync(keyFile) } : null;
+    const server = await serve(app, { host, port, tls });
     console.log(JSON.stringify({ app: "switchboard-hub", version: pkg.version, listening: `${host}:${port}`, devNoAuth }));
     if (!devNoAuth && !auth.users().length) {
       console.log("Not set up yet. Get a link to the setup wizard: sudo switchboard-hub setup-link");
@@ -178,12 +184,13 @@ async function main(argv) {
     const installTick = async () => {
       try {
         const report = await app.install.tick({
-          observe: () => observeLan(),
+          observe: ({ discovery }) => observeLan({ discovery: discovery && process.env.SWITCHBOARD_DISCOVERY !== "0" }),
           reach: () => link.reach(backendUrl),
           diskFree: async () => {
             const s = await statfs(dataDir);
             return Number(s.bavail) * Number(s.bsize);
           },
+          hardware: piHealth,
           owner: () => auth.users().some((u) => u.role === "owner" && !u.disabledAt),
           enrolled: () => link.status().enrolled,
           setup: () => setupState.linkState(),
@@ -381,7 +388,17 @@ async function main(argv) {
     const host = flag([sub, ...rest], "--host") || "localhost";
     const port = process.env.SWITCHBOARD_PORT || 7420;
     const within = days === 1 ? "within 24 hours" : `within ${days} days`;
-    console.log(`Open this link in a browser on your network, ${within}:\n  http://${host}:${port}/setup#${token}`);
+    const scheme = process.env.SWITCHBOARD_TLS_CERT && process.env.SWITCHBOARD_TLS_KEY ? "https" : "http";
+    console.log(`Open this link in a browser on your network, ${within}:\n  ${scheme}://${host}:${port}/setup#${token}`);
+    return;
+  }
+
+  if (cmd === "prepare-shipment") {
+    const db = open();
+    if (!new Setup(db).needed() || new ProviderLink(db).status().enrolled) throw new Error("cannot prepare an enrolled or owned hub for shipment");
+    db.prepare("DELETE FROM meta WHERE key = ?").run("install_run");
+    db.close();
+    console.log("First-boot observations cleared. Leave the hub stopped until shipment.");
     return;
   }
 

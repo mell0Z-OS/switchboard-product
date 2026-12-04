@@ -18,16 +18,26 @@
   <div class="ms-card signin__card setup">
     <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span>Switchboard</span>
     <h1 class="signin__title">Set up this hub</h1>
+    <p id="insecure-warning" class="ms-field__error" hidden>This connection is not encrypted. Do not enter your setup code or password on an untrusted network. Ask your network administrator to configure trusted HTTPS.</p>
 
     <div class="ms-alert ms-alert--fail" id="setup-stop" role="alert" hidden>
       <div class="ms-alert__body"><p class="ms-alert__title" id="setup-stop-title"></p><p class="ms-alert__text" id="setup-stop-text"></p></div>
     </div>
 
     <section id="found" class="setup__found" hidden>
+      <p class="ms-meta">The hub may briefly inspect nearby network devices. Device names and addresses stay on the hub; only counts and issue codes are sent to the provider. The list can be incomplete.</p>
       <p class="ms-meta" id="found-phase"></p>
       <ul id="found-events"></ul>
       <ul id="found-issues"></ul>
       <ul id="found-devices"></ul>
+    </section>
+
+    <section id="finished" class="stack-4" hidden>
+      <h2>Owner account created</h2>
+      <p id="finished-session"></p>
+      <p>Open the Staff page and choose Add a floor on each Linux computer you want to connect.</p>
+      <p>The checks above may still show issues. Updates are handled separately and may still be pending.</p>
+      <a href="/" class="ms-btn ms-btn--primary">Open the Staff page</a>
     </section>
 
     <form id="enrol" class="stack-4" hidden>

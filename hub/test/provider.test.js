@@ -48,3 +48,25 @@ test("support poll waits longer than the short timeout", async () => {
     db.close();
   }
 });
+
+test("a shipped box refuses an older provider before spending its code", async () => {
+  const db = openDb(":memory:");
+  const requests = [];
+  const link = new ProviderLink(db, {
+    shipToken: "x".repeat(32),
+    fetchImpl: async (url) => {
+      requests.push(String(url));
+      return Response.json({ error: "not_found" }, { status: 404 });
+    },
+  });
+  await assert.rejects(link.enrol({ backend: "https://provider.example", code: "CODE" }), /provider must be upgraded/);
+  assert.deepEqual(requests, ["https://provider.example/api/hub/enrol-capabilities"]);
+  db.close();
+});
+
+test("DNS resolution failures are distinguishable from other provider failures", async () => {
+  const db = openDb(":memory:");
+  const link = new ProviderLink(db, { fetchImpl: async () => { throw Object.assign(new Error("fetch failed"), { cause: { code: "ENOTFOUND" } }); } });
+  assert.equal(await link.reach("https://provider.example"), "dns_error");
+  db.close();
+});
