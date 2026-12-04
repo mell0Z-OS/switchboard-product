@@ -22,9 +22,11 @@ const empty = () => ({
   scannedAt: 0,
   address: null,
   gateway: null,
+  networkError: false,
   devices: [],
   scanLimited: false,
   mdns: true,
+  discovery: true,
   enrolled: false,
   owner: false,
   issues: [],
@@ -84,23 +86,28 @@ export class InstallRun {
     this.#save(state);
   }
 
-  #issues({ address, gateway, provider, diskFree, setup, otherHub, state }) {
+  #issues({ address, gateway, provider, diskFree, setup, otherHub, state, hardware }) {
     const issues = [];
     const add = (code) => {
       if (ISSUES[code] && !issues.includes(code)) issues.push(code);
     };
-    if (!address) add("no_link");
+    if (state.networkError) add("network_check_failed");
+    else if (!address) add("no_link");
     else if (!gateway) add("no_gateway");
     if (this.clock() < CLOCK_FLOOR || provider === "clock_off") add("clock_off");
     if (typeof diskFree === "number" && diskFree < DISK_LOW) add("disk_low");
     if (provider === "unreachable") add("provider_unreachable");
+    if (provider === "dns_error") add("dns_error");
+    for (const code of hardware || []) {
+      if (["temperature_high", "power_low", "hardware_unknown"].includes(code)) add(code);
+    }
     if (otherHub || state.devices.some((d) => d.type === "other_hub")) add("second_hub");
     if (!state.owner && setup?.expired) add("setup_expired");
     if (!state.owner && setup?.missing) add("setup_missing");
     if (state.passes > 0 && state.scanLimited) add("scan_limited");
     if (state.passes > 0 && state.mdns === false) add("mdns_quiet");
     const hasComputer = state.devices.some((d) => d.type === "computer" || d.type === "tablet");
-    if (state.passes >= 2 && !hasComputer) add("no_computer");
+    if (state.passes >= 2 && state.discovery && !hasComputer) add("no_computer");
     return issues;
   }
 
@@ -152,7 +159,7 @@ export class InstallRun {
   // diskFree() -> bytes free, or null
   // owner() / enrolled() -> booleans
   // setup() -> { expired, missing }
-  async tick({ observe, reach, diskFree, owner, enrolled, setup } = {}) {
+  async tick({ observe, reach, diskFree, hardware, owner, enrolled, setup } = {}) {
     const state = this.#load();
     const at = this.clock();
     this.#see(state, "power", at);
@@ -161,40 +168,39 @@ export class InstallRun {
 
     let obs = null;
     const wantScan = state.passes < 2 && (state.passes === 0 || at - state.scannedAt >= RESCAN_MS);
-    if (wantScan && observe) {
+    if (observe) {
       try {
-        obs = await observe();
+        obs = await observe({ discovery: wantScan });
       } catch {
-        obs = null;
+        obs = { address: null, gateway: null, networkError: true };
       }
     }
     if (obs) {
       state.address = obs.address || null;
       state.gateway = obs.gateway || null;
+      state.networkError = Boolean(obs.networkError);
     }
     const address = state.address;
     const gateway = state.gateway;
     if (address) this.#see(state, "link", at);
-    if (obs?.address) {
+    if (wantScan && obs?.address) {
       state.devices = Array.isArray(obs.devices) ? obs.devices.slice(0, 64) : [];
       state.scanLimited = Boolean(obs.scanLimited);
       state.mdns = obs.mdns !== false;
+      state.discovery = obs.discovery !== false;
       state.passes += 1;
       state.scannedAt = at;
       this.#see(state, "scan", at);
     }
 
     let provider = "skipped";
-    const stillOpen = state.phase !== "complete";
-    if (reach && address && stillOpen) {
+    if (reach && address) {
       try {
         provider = await reach();
       } catch {
         provider = "unreachable";
       }
       if (provider === "ok" || provider === "clock_off") this.#see(state, "reach", at);
-    } else if (!stillOpen) {
-      provider = "ok";
     }
     let free = null;
     if (diskFree) {
@@ -202,6 +208,14 @@ export class InstallRun {
         free = await diskFree();
       } catch {
         free = null;
+      }
+    }
+    let health = [];
+    if (hardware) {
+      try {
+        health = await hardware();
+      } catch {
+        health = ["hardware_unknown"];
       }
     }
     const issues = this.#issues({
@@ -212,10 +226,11 @@ export class InstallRun {
       setup: setup?.() || {},
       otherHub: false,
       state,
+      hardware: health,
     });
     const scanned = state.events.some((e) => e.phase === "scan");
     const reached = state.events.some((e) => e.phase === "reach") || provider === "skipped";
-    if (scanned && reached && provider !== "unreachable" && provider !== "clock_off") this.#see(state, "ready", at);
+    if (scanned && reached && (provider === "ok" || provider === "skipped")) this.#see(state, "ready", at);
     if (state.enrolled) this.#see(state, "enrol", at);
     if (state.owner) this.#see(state, "owner", at);
     this.#apply(state, issues, at);

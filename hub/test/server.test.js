@@ -2,7 +2,9 @@
 // restart, the body limit, and the floor service checking in unchanged.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.js";
@@ -78,6 +80,7 @@ test("the socket refuses a body over the limit and still answers", async () => {
       headers: { authorization: `Bearer ${token}` },
       body: JSON.stringify({ agents: [{ name: "a", logs: ["x".repeat(200_000)] }] }),
     });
+
     assert.equal(res.status, 413);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");
     assert.equal((await fetch(hub.base + "/_health")).status, 200);
@@ -98,6 +101,37 @@ test("devNoAuth admits loopback sockets only when it is on", async () => {
   } finally {
     await closed.stop();
     await open.stop();
+  }
+});
+
+test("HTTPS uses the supplied certificate and marks the owner session secure", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "switchboard-tls-"));
+  let server;
+  const db = openDb(":memory:");
+  try {
+    const keyFile = join(dir, "key.pem");
+    const certFile = join(dir, "cert.pem");
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyFile, "-out", certFile,
+      "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], { stdio: "ignore" });
+    const [key, cert] = await Promise.all([readFile(keyFile), readFile(certFile)]);
+    const auth = new Auth(db);
+    await auth.addUser({ username: "ethan", role: "owner", password: PASSWORD });
+    const app = createApp({ registry: new Registry(db), auth, version: "test" });
+    server = await serve(app, { host: "127.0.0.1", port: 0, tls: { key, cert } });
+    const response = await new Promise((resolve, reject) => {
+      const req = httpsRequest({
+        host: "127.0.0.1", servername: "localhost", port: server.address().port,
+        path: "/api/login", method: "POST", ca: cert, headers: { "content-type": "application/json" },
+      }, (res) => { res.resume(); res.on("end", () => resolve(res)); });
+      req.on("error", reject);
+      req.end(JSON.stringify({ username: "ethan", password: PASSWORD }));
+    });
+    assert.equal(response.statusCode, 200);
+    assert.match(response.headers["set-cookie"][0], /;\s*Secure/i);
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    db.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

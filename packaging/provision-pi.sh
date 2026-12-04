@@ -2,7 +2,8 @@
 # Turn a fresh Raspberry Pi 5 into a Switchboard hub ready to box and ship.
 # Run on your own machine; it works on the Pi over SSH.
 #
-#   packaging/provision-pi.sh <user>@<pi address> https://<hubs hostname> [--keep-ssh] [--ship <token>]
+#   packaging/provision-pi.sh <user>@<pi address> https://<hubs hostname> \
+#     --tls-host <customer hostname> --tls-cert <certificate> --tls-key <key> [--ship <token>] [--no-discovery]
 #
 # The Pi must run 64-bit Raspberry Pi OS Lite (Debian 13), reachable by SSH
 # with a key and passwordless sudo, as Raspberry Pi Imager sets it up.
@@ -27,10 +28,20 @@ TARGET=""
 BACKEND=""
 KEEP_SSH=""
 SHIP=""
+TLS_HOST=""
+TLS_CERT=""
+TLS_KEY=""
+NO_DISCOVERY=""
+INSECURE_HTTP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep-ssh) KEEP_SSH=1; shift ;;
     --ship) SHIP="${2:?--ship needs the token from the tenant page}"; shift 2 ;;
+    --tls-host) TLS_HOST="${2:?--tls-host needs a hostname}"; shift 2 ;;
+    --tls-cert) TLS_CERT="${2:?--tls-cert needs a certificate file}"; shift 2 ;;
+    --tls-key) TLS_KEY="${2:?--tls-key needs a private key file}"; shift 2 ;;
+    --no-discovery) NO_DISCOVERY=1; shift ;;
+    --insecure-http) INSECURE_HTTP=1; shift ;;
     --) shift; break ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *)
@@ -41,7 +52,20 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-[ -n "$TARGET" ] && [ -n "$BACKEND" ] || { echo "usage: provision-pi.sh <user>@<pi address> https://<hubs hostname> [--keep-ssh] [--ship <token>]" >&2; exit 2; }
+[ -n "$TARGET" ] && [ -n "$BACKEND" ] || { echo "usage: provision-pi.sh <user>@<pi address> https://<hubs hostname> --tls-host <hostname> --tls-cert <file> --tls-key <file> [--ship <token>] [--no-discovery]" >&2; exit 2; }
+if [ -n "$INSECURE_HTTP" ]; then
+  [ -n "$KEEP_SSH" ] && [ -z "$TLS_HOST$TLS_CERT$TLS_KEY" ] || { echo "--insecure-http is only for --keep-ssh testing without TLS options" >&2; exit 2; }
+  TLS_HOST=switchboard.local
+else
+  [ -n "$TLS_HOST" ] && [ -n "$TLS_CERT" ] && [ -n "$TLS_KEY" ] || { echo "customer setup requires --tls-host, --tls-cert and --tls-key" >&2; exit 2; }
+  case "$TLS_HOST" in *[!A-Za-z0-9.-]*|.*|-*|*.) echo "invalid TLS hostname" >&2; exit 2 ;; esac
+  [ -r "$TLS_CERT" ] && [ -r "$TLS_KEY" ] || { echo "cannot read TLS certificate or key" >&2; exit 2; }
+  openssl x509 -in "$TLS_CERT" -noout -checkend 0 >/dev/null || { echo "TLS certificate is invalid or expired" >&2; exit 2; }
+  openssl x509 -in "$TLS_CERT" -noout -checkhost "$TLS_HOST" | grep -q 'does match certificate' || { echo "TLS certificate does not match hostname" >&2; exit 2; }
+  CERT_PUB=$(openssl x509 -in "$TLS_CERT" -pubkey -noout)
+  KEY_PUB=$(openssl pkey -in "$TLS_KEY" -pubout -passin pass: 2>/dev/null) || { echo "TLS key must be readable and unencrypted" >&2; exit 2; }
+  [ "$CERT_PUB" = "$KEY_PUB" ] || { echo "TLS certificate and key do not match" >&2; exit 2; }
+fi
 if [ -n "$SHIP" ]; then
   case "$SHIP" in
     *[!A-Za-z0-9_-]*|"") echo "--ship token is not a token from the tenant page" >&2; exit 2 ;;
@@ -83,15 +107,32 @@ pi 'set -e
 
 echo "== Installing the hub"
 pi "curl -fsSL '$BACKEND/install.sh' | sudo sh -s -- hub" | sed 's/^/   /' | grep -v "Open this link\|/setup#"
-pi 'echo http://switchboard.local:7420 | sudo tee /etc/switchboard/hub-url >/dev/null'
+if [ -z "$INSECURE_HTTP" ]; then
+  echo "== Installing customer TLS certificate and key"
+  pi 'sudo install -d -o switchboard -g switchboard -m 0700 /etc/switchboard/tls'
+  pi 'sudo sh -c "umask 077; cat > /etc/switchboard/tls/cert.pem; chown switchboard:switchboard /etc/switchboard/tls/cert.pem"' < "$TLS_CERT"
+  pi 'sudo sh -c "umask 077; cat > /etc/switchboard/tls/key.pem; chown switchboard:switchboard /etc/switchboard/tls/key.pem"' < "$TLS_KEY"
+  pi 'printf "%s\n" "SWITCHBOARD_TLS_CERT=/etc/switchboard/tls/cert.pem" "SWITCHBOARD_TLS_KEY=/etc/switchboard/tls/key.pem" | sudo tee -a /etc/switchboard/hub.env >/dev/null'
+  SCHEME=https
+else
+  SCHEME=http
+fi
+pi "echo '$SCHEME://$TLS_HOST:7420' | sudo tee /etc/switchboard/hub-url >/dev/null"
+if [ -n "$NO_DISCOVERY" ]; then
+  pi 'echo SWITCHBOARD_DISCOVERY=0 | sudo tee -a /etc/switchboard/hub.env >/dev/null'
+fi
 
 if [ -n "$SHIP" ]; then
   echo "== Box token, so the hub can email this tenant from first plug-in"
-  pi "printf '%s\n' 'SWITCHBOARD_SHIP_TOKEN=$SHIP' | sudo tee -a /etc/switchboard/hub.env >/dev/null && sudo systemctl restart switchboard-hub.service"
+  pi "printf '%s\n' 'SWITCHBOARD_SHIP_TOKEN=$SHIP' | sudo tee -a /etc/switchboard/hub.env >/dev/null"
 fi
+pi 'sudo chown root:switchboard /etc/switchboard/hub.env && sudo chmod 0640 /etc/switchboard/hub.env'
+
+echo "== Clearing preparation-network observations"
+pi 'sudo systemctl stop switchboard-hub.service && sudo switchboard-hub prepare-shipment'
 
 echo "== Setup link for the card (30 days)"
-LINK=$(pi 'sudo switchboard-hub setup-link --host switchboard.local --days 30' | sed -n 's/^ *\(http[^ ]*setup#[^ ]*\)$/\1/p')
+LINK=$(pi "sudo switchboard-hub setup-link --host '$TLS_HOST' --days 30" | sed -n 's/^ *\(http[^ ]*setup#[^ ]*\)$/\1/p')
 [ -n "$LINK" ] || { echo "no setup link came back" >&2; exit 1; }
 UNTIL=$(date -d '+30 days' +%Y-%m-%d)
 
@@ -102,8 +143,11 @@ SWITCHBOARD HUB                                   serial $SERIAL
 
 Setting it up
 
-1. Plug this box into your router with the network cable, then into power.
-2. Wait two minutes. It looks at the network on its own.
+1. Connect the box to a compatible powered PoE switch or injector. Use only
+   the power method allowed by the fitted PoE HAT's instructions.
+2. Wait two minutes. If there is no sign of power, check the switch or
+   injector, its PoE budget and the cable. The setup page opening means the
+   hub is ready for you.
 3. On a computer on the same network, open this link (it works once, until $UNTIL):
 
    $LINK
@@ -113,9 +157,22 @@ Setting it up
 Until that is done, Switchboard emails the address you gave us about what it found
 and anything still in the way. Those messages stop once setup is finished.
 
-If the link does not open, try http://switchboard.local:7420 and ask us for a new
-link. We cannot sign in to your hub: only you can, and only you can let us help.
+If the link does not open, check that this computer can reach $TLS_HOST:7420,
+your network resolves that hostname to this hub, and its certificate is trusted.
+Your network administrator can find the hub's address in DHCP and correct DNS
+for $TLS_HOST; do not replace the hostname with an IP that the certificate
+does not cover.
+Check with your network administrator if client isolation blocks access. If the
+link expires, attach a screen and keyboard and run sudo switchboard-hub setup-link
+--host $TLS_HOST, or contact support. Never share the link or bypass certificate
+warnings. We cannot sign in to your hub without your permission.
 EOF
+if command -v qrencode >/dev/null 2>&1; then
+  printf '\nSetup link QR code (keep private):\n\n' >> "$CARD"
+  printf '%s' "$LINK" | qrencode -t UTF8 >> "$CARD"
+else
+  echo "   qrencode is not installed; the card has the link but no QR code" >&2
+fi
 echo "   card written: $CARD (print it for the box, then delete the file)"
 
 if [ -z "$KEEP_SSH" ]; then
@@ -125,4 +182,4 @@ if [ -z "$KEEP_SSH" ]; then
 else
   echo "== Keeping SSH (--keep-ssh): do not ship it like this"
 fi
-echo "Done. Serial $SERIAL is ready to box."
+echo "Done. Serial $SERIAL is ready to box; the hub starts at its next boot."

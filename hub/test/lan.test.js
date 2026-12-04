@@ -45,6 +45,7 @@ test("observe reads the OS tools and probes 7420 only on neighbours", async () =
       return ip === "192.168.1.9";
     },
   });
+
   assert.equal(obs.address, null);
   assert.equal(obs.devices.length, 0);
 
@@ -79,4 +80,23 @@ test("observe reads the OS tools and probes 7420 only on neighbours", async () =
   assert.equal(full.devices.some((d) => d.ip === "192.168.1.77"), false);
   assert.equal(full.devices.some((d) => d.ip === "192.168.1.8"), false);
   assert.ok(commands.length >= 0);
+});
+
+test("discovery can be disabled without losing the hub's network checks", async () => {
+  const commands = [];
+  const obs = await observeLan({
+    discovery: false,
+    run: async (cmd, args) => {
+      commands.push([cmd, ...args]);
+      return { ok: true, output: args[1] === "addr"
+        ? JSON.stringify([{ addr_info: [{ family: "inet", local: "192.168.1.8", scope: "global" }] }])
+        : JSON.stringify([{ dst: "default", gateway: gw }]) };
+    },
+    probe: async () => { throw new Error("must not probe"); },
+  });
+  assert.deepEqual(commands.map((c) => c[2]), ["addr", "route"]);
+  assert.equal(obs.address, "192.168.1.8");
+  assert.equal(obs.gateway, gw);
+  assert.equal(obs.discovery, false);
+  assert.deepEqual(obs.devices, []);
 });

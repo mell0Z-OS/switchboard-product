@@ -156,13 +156,24 @@ function defaultProbe(ip, port, ms) {
 
 // { address, gateway, devices, scanLimited, mdns }.
 // run(cmd, args, timeoutMs) and probe(ip, port, ms) stand in for the OS in tests.
-export async function observeLan({ run = defaultRun, probe = defaultProbe, probeMs = 300, maxProbe = 32 } = {}) {
+export async function observeLan({ run = defaultRun, probe = defaultProbe, probeMs = 300, maxProbe = 32, discovery = true } = {}) {
   const [addr, route, neigh, browse] = await Promise.all([
     run("ip", ["-json", "addr"], 3000),
     run("ip", ["-json", "route"], 3000),
-    run("ip", ["-json", "neigh"], 3000),
-    run("avahi-browse", ["-artpk", "-t"], 5000),
+    discovery ? run("ip", ["-json", "neigh"], 3000) : null,
+    discovery ? run("avahi-browse", ["-artpk", "-t"], 5000) : null,
   ]);
+  if (!discovery) {
+    return {
+      address: addr.ok ? ownAddress(addr.output) : null,
+      gateway: route.ok ? gatewayOf(route.output) : null,
+      scanLimited: !addr.ok || !route.ok,
+      networkError: !addr.ok || !route.ok,
+      mdns: true,
+      devices: [],
+      discovery: false,
+    };
+  }
   const scanLimited = !addr.ok || !neigh.ok;
   const address = addr.ok ? ownAddress(addr.output) : null;
   const gateway = route.ok ? gatewayOf(route.output) : null;
@@ -187,6 +198,7 @@ export async function observeLan({ run = defaultRun, probe = defaultProbe, probe
     address,
     gateway,
     scanLimited,
+    networkError: !addr.ok || !route.ok,
     mdns,
     devices: devicesFrom({ self: address, gateway, neighbors, services, open7420: opened }),
   };

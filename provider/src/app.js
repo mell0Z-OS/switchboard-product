@@ -230,7 +230,9 @@ export function createApp({ db, auth, tenants = createTenants({ db }), health, r
 
     // ---- hubs ----
 
-    // Body: { code, hubVersion? }. Spends the code; returns the credential once.
+    "GET /api/hub/enrol-capabilities": () => json({ shipTokenBinding: true }),
+
+    // Body: { code, hubVersion?, shipToken? }. Spends the code; returns the credential once.
     "POST /api/hub/enrol": async (request, info) => {
       const key = caller(request, info);
       if (blocked(key)) return json({ error: "too_many_attempts" }, { status: 429 });

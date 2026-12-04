@@ -3,17 +3,19 @@
 // without the body ever reaching the app.
 
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 
 const DRAIN_LIMIT = 1024 * 1024;
 
-export function serve(app, { host = "0.0.0.0", port = 7420, maxBody = 64 * 1024 } = {}) {
-  const server = createServer((req, res) => {
+export function serve(app, { host = "0.0.0.0", port = 7420, maxBody = 64 * 1024, tls = null } = {}) {
+  const handler = (req, res) => {
     handle(app, req, res, maxBody).catch((err) => {
       console.error(JSON.stringify({ error: String(err?.stack || err) }));
       if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
       res.end('{"error":"internal"}');
     });
-  });
+  };
+  const server = tls ? createHttpsServer(tls, handler) : createServer(handler);
   server.requestTimeout = 30_000;
   server.headersTimeout = 10_000;
   return new Promise((resolve, reject) => {
@@ -25,7 +27,7 @@ export function serve(app, { host = "0.0.0.0", port = 7420, maxBody = 64 * 1024 
 async function handle(app, req, res, maxBody) {
   let url;
   try {
-    url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    url = new URL(req.url, `${req.socket.encrypted ? "https" : "http"}://${req.headers.host || "localhost"}`);
   } catch {
     res.writeHead(400, { "content-type": "application/json" });
     res.end('{"error":"bad_request"}');

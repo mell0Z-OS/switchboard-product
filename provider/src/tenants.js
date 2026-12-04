@@ -223,10 +223,12 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
     // Hub → backend. Spends the code and returns the hub's credential, once.
     // The spend and the hub row commit together. If the hub dies after that
     // and before it stores the credential, the operator issues a new code.
-    async enrol({ code, hubVersion, replaceCredential }) {
+    async enrol({ code, hubVersion, replaceCredential, shipToken }) {
       const clean = normaliseCode(code);
       if (!clean) return { error: "bad_code", status: 401 };
+      if (shipToken !== undefined && (typeof shipToken !== "string" || shipToken.length < 20 || shipToken.length > 200)) return { error: "bad_code", status: 401 };
       const codeHash = hash(clean);
+      const shipHash = shipToken === undefined ? null : hash(shipToken);
       return db.tx(async (query) => {
         const txDb = { query };
         // One statement, so two hubs racing with the same code cannot both win.
@@ -235,8 +237,9 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
         const spent = await query(
           "UPDATE install_codes AS c SET used_at = now() FROM tenants AS t " +
             "WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now() " +
-            "AND t.id = c.tenant_id AND t.archived_at IS NULL RETURNING c.tenant_id",
-          [codeHash],
+            "AND t.id = c.tenant_id AND t.archived_at IS NULL " +
+            "AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM ship_tokens s WHERE s.token_hash = $2 AND s.tenant_id = c.tenant_id)) RETURNING c.tenant_id",
+          [codeHash, shipHash],
         );
         if (!spent.rows.length) {
           const why = await query(
