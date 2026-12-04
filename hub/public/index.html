@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Staff · Adsumus</title>
+  <title>Staff · Switchboard</title>
   <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
   <script src="/theme.js"></script>
@@ -17,7 +17,7 @@
 
 <main id="signin" class="signin" hidden>
   <form id="signin-form" class="ms-card signin__card" autocomplete="on">
-    <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="signin-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="signin-site">Adsumus</span></span>
+    <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="signin-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="signin-site">Switchboard</span></span>
     <h1 class="signin__title">Sign in</h1>
     <label class="ms-field">
       <span class="ms-field__label">Username</span>
@@ -31,37 +31,34 @@
     <div class="ms-alert" id="signin-setup" hidden>
       <div class="ms-alert__body">
         <p class="ms-alert__title">This hub is not set up yet</p>
-        <p class="ms-alert__text">Open the setup link the installer printed. To get a new one, run on the hub: <code>sudo adsumus-hub setup-link</code></p>
+        <p class="ms-alert__text">Open the setup link the installer printed. To get a new one, run on the hub: <code>sudo switchboard-hub setup-link</code></p>
       </div>
     </div>
     <button type="submit" class="ms-btn ms-btn--primary" id="signin-submit">Sign in</button>
     <p class="ms-meta">Accounts are kept on this hub. The owner creates them.</p>
   </form>
-  <p class="ms-meta signin__foot"><span class="powered"><svg class="powered__mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg>Powered by Adsumus</span></p>
+  <p class="ms-meta signin__foot"><span class="powered"><svg class="powered__mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg>Powered by Switchboard</span></p>
 </main>
 
 <div id="app" hidden>
   <header class="ms-bar">
-    <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Adsumus</span></span>
-    <nav class="tabpair" aria-label="Pages">
-      <a href="#staff" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="staff" aria-current="page">Staff</a>
-      <a href="#org" class="ms-btn ms-btn--secondary ms-btn--compact tabpair__btn" data-tab="org">Org Chart + Directory</a>
+    <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Switchboard</span></span>
+    <nav class="ms-bar__nav" aria-label="Pages">
+      <a href="#staff" data-tab="staff" aria-current="page">Staff</a>
+      <a href="#proposals" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
+      <a href="#decisions" data-tab="decisions">Decisions</a>
+      <a href="#org" data-tab="org">Directory</a>
+      <a href="#settings" data-tab="settings">Settings</a>
     </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
+    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="theme">Theme: auto</button>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
   </header>
 
   <div class="roster">
     <main class="page">
       <section class="page__head">
-        <div class="page__emblem">
-          <svg class="anim-mark page__mark" viewBox="0 0 48 48" role="img" aria-label="Adsumus" focusable="false"><title>Adsumus</title><defs><clipPath id="am-clip"><rect width="48" height="48" rx="10"/></clipPath></defs><rect width="48" height="48" rx="10" fill="#15191c"/><g clip-path="url(#am-clip)"><line x1="16" y1="16" x2="-10" y2="16" stroke="#12a5a5" stroke-width="1.8"/><line class="am-p am-0" x1="16" y1="16" x2="-10" y2="16" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-0" x1="16" y1="16" x2="-10" y2="16" stroke="#12a5a5" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="16" y1="24" x2="-10" y2="24" stroke="#d3227a" stroke-width="1.8"/><line class="am-p am-1" x1="16" y1="24" x2="-10" y2="24" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-1" x1="16" y1="24" x2="-10" y2="24" stroke="#d3227a" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="16" y1="32" x2="-10" y2="32" stroke="#bad411" stroke-width="1.8"/><line class="am-p am-2" x1="16" y1="32" x2="-10" y2="32" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-2" x1="16" y1="32" x2="-10" y2="32" stroke="#bad411" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="16" x2="58" y2="16" stroke="#b42dbe" stroke-width="1.8"/><line class="am-p am-3" x1="32" y1="16" x2="58" y2="16" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-3" x1="32" y1="16" x2="58" y2="16" stroke="#b42dbe" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="24" x2="58" y2="24" stroke="#2badee" stroke-width="1.8"/><line class="am-p am-4" x1="32" y1="24" x2="58" y2="24" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-4" x1="32" y1="24" x2="58" y2="24" stroke="#2badee" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><line x1="32" y1="32" x2="58" y2="32" stroke="#8550e2" stroke-width="1.8"/><line class="am-p am-5" x1="32" y1="32" x2="58" y2="32" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="6 60"/><line class="am-p am-5" x1="32" y1="32" x2="58" y2="32" stroke="#8550e2" stroke-width="4.2" stroke-linecap="round" stroke-dasharray="6 60" stroke-opacity=".55"/><rect x="21" y="12" width="6" height="24" rx="1.5" fill="#e7eaec"/><rect class="am-s am-0" x="13.5" y="13.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-1" x="13.5" y="21.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-2" x="13.5" y="29.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-3" x="29.5" y="13.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-4" x="29.5" y="21.5" width="5" height="5" rx="1" fill="#e7eaec"/><rect class="am-s am-5" x="29.5" y="29.5" width="5" height="5" rx="1" fill="#e7eaec"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="#e7eaec" stroke-width="4" stroke-linecap="square"/></g></svg>
-          <div class="defn" lang="en">
-            <p class="defn__head"><span class="defn__word" lang="la">ADSUMUS</span> <span class="defn__gram">(verb - /ad-SOO-mus/)</span></p>
-            <p class="defn__body">The <span class="nobr">first-person plural,</span> <span class="nobr">present tense form</span> of the <span class="nobr">verb <span lang="la">adsum</span></span> <span class="nobr">(“I am present”)</span> – <span class="nobr">translates to</span> <span class="nobr">“we attend/we are present”.</span></p>
-          </div>
-        </div>
         <div class="page__side">
           <div class="page__heading">
             <h1 class="page__title" id="page-title">Staff</h1>
@@ -109,6 +106,11 @@
       </div>
 
       <div class="page__view" id="view-staff">
+      <section class="stack-3" id="attention" aria-label="Needs your attention" hidden>
+        <h2 class="ms-label section-head" id="attention-head">Needs your attention</h2>
+        <div class="ms-cmds" id="attention-list"></div>
+      </section>
+
       <section class="stats" aria-label="Summary">
         <div class="stats__group">
           <h2 class="ms-label stats__cap">Staff right now</h2>
@@ -118,11 +120,6 @@
           <h2 class="ms-label stats__cap">Work orders</h2>
           <div class="stats__cells" id="tiles-orders"></div>
         </div>
-      </section>
-
-      <section class="stack-3" id="attention" aria-label="Needs your attention" hidden>
-        <h2 class="ms-label section-head" id="attention-head">Needs your attention</h2>
-        <div class="ms-cmds" id="attention-list"></div>
       </section>
 
       <section class="stack-3" id="review" aria-label="To review" hidden>
@@ -139,9 +136,10 @@
             <label for="staff-search" class="ms-sr">Search staff</label>
             <input id="staff-search" type="search" class="ms-input toolbar__search" placeholder="Search staff, floors, work">
             <span class="ms-spacer"></span>
-            <div class="segmented" id="density" role="group" aria-label="Density">
-              <button type="button" class="ms-btn ms-btn--compact" data-density="comfortable" aria-pressed="true">Comfortable</button>
-              <button type="button" class="ms-btn ms-btn--compact" data-density="compact" aria-pressed="false">Compact</button>
+            <div class="segmented" id="density" role="group" aria-label="View">
+              <button type="button" class="ms-btn ms-btn--compact" data-density="live" aria-pressed="true">Live</button>
+              <button type="button" class="ms-btn ms-btn--compact" data-density="comfortable" aria-pressed="false">Cards</button>
+              <button type="button" class="ms-btn ms-btn--compact" data-density="compact" aria-pressed="false">Rows</button>
             </div>
           </div>
           <div class="stack-4" id="floors"></div>
@@ -170,8 +168,112 @@
       </div>
       </div>
 
+      <div class="page__view stack-3" id="view-proposals" hidden>
+        <p class="lede">Changes your staff want made but are not allowed to make themselves. Each one says what to change, how, the risk and how to undo it. Your decision goes back to the floor as a file next to the proposal, where staff can read it. Every decision is kept on the Decisions tab.</p>
+        <div class="toolbar">
+          <div class="chips" id="proposals-chips" role="group" aria-label="Show proposals from"></div>
+        </div>
+        <section class="stack-3" aria-labelledby="proposals-waiting-head">
+          <h2 class="ms-label section-head" id="proposals-waiting-head">Waiting for a decision</h2>
+          <div class="ms-cmds" id="proposals-waiting"></div>
+        </section>
+        <section class="stack-3" aria-labelledby="proposals-open-head" hidden>
+          <h2 class="ms-label section-head" id="proposals-open-head">Approved, not reported back</h2>
+          <p class="ms-meta">Approved but nobody has written how it went yet. Whoever carries one out writes a status note next to it (&lt;name&gt;.STATUS.md) and it moves to Closed.</p>
+          <div class="ms-cmds" id="proposals-open"></div>
+        </section>
+        <section class="stack-3" aria-labelledby="proposals-decided-head">
+          <h2 class="ms-label section-head" id="proposals-decided-head">Closed</h2>
+          <div class="ms-cmds" id="proposals-decided"></div>
+        </section>
+      </div>
+
+      <div class="page__view stack-3" id="view-decisions" hidden>
+        <p class="lede">Every decision about your staff's work, newest first: proposals approved or declined, instructions given, orders signed off, and how each ended. Lines are only ever added, and they stay after a proposal file is deleted or an order leaves the Staff tab.</p>
+        <div class="toolbar">
+          <div class="chips" id="ledger-chips" role="group" aria-label="Show decisions about"></div>
+          <span class="ms-spacer"></span>
+          <div class="segmented" id="ledger-kind" role="group" aria-label="Kind">
+            <button type="button" class="ms-btn ms-btn--compact" data-kind="" aria-pressed="true">All</button>
+            <button type="button" class="ms-btn ms-btn--compact" data-kind="proposal" aria-pressed="false">Proposals</button>
+            <button type="button" class="ms-btn ms-btn--compact" data-kind="order" aria-pressed="false">Work orders</button>
+          </div>
+        </div>
+        <div class="stack-4" id="ledger-list"></div>
+        <button type="button" class="ms-btn ms-btn--secondary ledger__more" id="ledger-more" hidden>Show older</button>
+      </div>
+
+      <div class="page__view stack-6 settings" id="view-settings" hidden>
+        <div class="stack-6" id="settings-owner" hidden>
+          <section class="stack-3" aria-labelledby="set-company">
+            <h2 class="ms-label section-head" id="set-company">Company</h2>
+            <form id="site-form" class="stack-4 settings__form">
+              <label class="ms-field"><span class="ms-field__label">Company name</span>
+                <input class="ms-input" name="name" maxlength="80" required></label>
+              <div class="setup__row">
+                <label class="ms-field"><span class="ms-field__label">Accent colour</span>
+                  <input class="setup__colour" name="accent" type="color" value="#2847c9"></label>
+                <label class="ms-field"><span class="ms-field__label">New logo</span>
+                  <span class="ms-field__help">PNG, JPEG or WebP, under 28 KB. Leave empty to keep the one you have.</span>
+                  <input name="logo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+              </div>
+              <label class="choice" id="site-logo-remove-row" hidden><input type="checkbox" name="removeLogo"> <span>Remove the logo</span></label>
+              <p class="ms-field__error" id="site-error" role="alert" hidden></p>
+              <div><button type="submit" class="ms-btn ms-btn--primary">Save</button></div>
+            </form>
+          </section>
+
+          <section class="stack-3" aria-labelledby="set-people">
+            <h2 class="ms-label section-head" id="set-people">People</h2>
+            <p class="ms-meta">Owners sign off risky instructions, add floors and change these settings. Managers direct staff; their risky instructions wait for an owner.</p>
+            <div class="ms-tablewrap"><table class="ms-table"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>State</th><th class="is-right"></th></tr></thead><tbody id="people"></tbody></table></div>
+            <form id="user-form" class="stack-4 settings__form">
+              <h3 class="org__h3">Add someone</h3>
+              <label class="ms-field"><span class="ms-field__label">Their name</span>
+                <input class="ms-input" name="displayName" maxlength="64" autocomplete="off" required></label>
+              <label class="ms-field"><span class="ms-field__label">Username</span>
+                <input class="ms-input" name="username" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+              <fieldset class="choices">
+                <legend class="ms-field__label">Role</legend>
+                <label class="choice"><input type="radio" name="role" value="manager" checked> <span><b>Manager.</b> Directs staff.</span></label>
+                <label class="choice"><input type="radio" name="role" value="owner"> <span><b>Owner.</b> Everything a manager does, plus sign-offs and settings.</span></label>
+              </fieldset>
+              <label class="ms-field"><span class="ms-field__label">First password</span>
+                <span class="ms-field__help">At least 10 characters. Give it to them in person; they can change it under Your password.</span>
+                <input class="ms-input" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+              <p class="ms-field__error" id="user-error" role="alert" hidden></p>
+              <div><button type="submit" class="ms-btn ms-btn--primary">Add</button></div>
+            </form>
+          </section>
+
+          <section class="stack-3" aria-labelledby="set-floors">
+            <h2 class="ms-label section-head" id="set-floors">Floors</h2>
+            <p class="ms-meta">Revoking a floor stops the hub accepting its reports at once. To bring it back, add it again with Add a floor on the Staff tab.</p>
+            <div class="ms-tablewrap"><table class="ms-table"><thead><tr><th>Floor</th><th>State</th><th>Last check-in</th><th class="is-right"></th></tr></thead><tbody id="settings-floors"></tbody></table></div>
+          </section>
+
+          <section class="stack-3" aria-labelledby="set-hub">
+            <h2 class="ms-label section-head" id="set-hub">This hub</h2>
+            <dl class="settings__facts" id="hub-facts"></dl>
+          </section>
+        </div>
+
+        <section class="stack-3" aria-labelledby="set-me">
+          <h2 class="ms-label section-head" id="set-me">Your password</h2>
+          <form id="mypass-form" class="stack-4 settings__form">
+            <label class="ms-field"><span class="ms-field__label">Current password</span>
+              <input class="ms-input" name="current" type="password" autocomplete="current-password" required></label>
+            <label class="ms-field"><span class="ms-field__label">New password</span>
+              <span class="ms-field__help">At least 10 characters. You will be signed out everywhere and sign in again with it.</span>
+              <input class="ms-input" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+            <p class="ms-field__error" id="mypass-error" role="alert" hidden></p>
+            <div><button type="submit" class="ms-btn ms-btn--primary">Change password</button></div>
+          </form>
+        </section>
+      </div>
+
       <div class="page__view org" id="view-org" hidden>
-        <p class="org__lede">Adsumus shows the AI agents working on your network as if they were the staff of a small business. Agents are people with a name, a title and a department. Machines are the floors they work on. What you ask of them is a work order. This page explains how those pieces fit together, then lists who is where.</p>
+        <p class="org__lede">Switchboard shows the AI agents working on your network as if they were the staff of a small business. Agents are people with a name, a title and a department. Machines are the floors they work on. What you ask of them is a work order. This page explains how those pieces fit together, then lists who is where.</p>
 
         <section class="stack-3" aria-labelledby="org-why">
           <h2 class="ms-label section-head" id="org-why">What it is for</h2>
@@ -182,7 +284,7 @@
             </div>
             <div class="ms-card org__benefit">
               <h3 class="org__h3">Direct them in plain words</h3>
-              <p>Give one member of staff instructions, start them over, pull them off the job, or send an all-staff memo. You do not need to know which machine they run on or how they were started.</p>
+              <p>Give one member of staff instructions, start them over, stop them, or send an all-staff memo. You do not need to know which machine they run on or how they were started.</p>
             </div>
             <div class="ms-card org__benefit">
               <h3 class="org__h3">Stay in charge</h3>
@@ -262,9 +364,9 @@
               <dl class="terms">
                 <dt>Assignment</dt><dd>One piece of work a staff member is doing now. It is shown under their card. <span class="terms__tech">a live session</span></dd>
                 <dt>Shift</dt><dd>A schedule that starts a staff member. <span class="terms__tech">a scheduled run or timer</span></dd>
-                <dt>Work order</dt><dd>Anything you ask of staff: instructions, start over, pull off the job, or an all-staff memo. Each is kept with what came of it. <span class="terms__tech">a command</span></dd>
+                <dt>Work order</dt><dd>Anything you ask of staff: instructions, start over, stop, or an all-staff memo. Each is kept with what came of it. <span class="terms__tech">a command</span></dd>
                 <dt>All-staff memo</dt><dd>One message to every member of staff who is checked in. <span class="terms__tech">a broadcast</span></dd>
-                <dt>Sign-off</dt><dd>The owner's yes or no on a manager's risky order. Risky means pulling staff off the job, starting them over, a memo, or wording that suggests deleting, sending, spending, keys or shipping. <span class="terms__tech">an approval</span></dd>
+                <dt>Sign-off</dt><dd>The owner's yes or no on a manager's risky order. Risky means stopping staff, starting them over, a memo, or wording that suggests deleting, sending, spending, keys or shipping. <span class="terms__tech">an approval</span></dd>
                 <dt>Work log</dt><dd>The last lines a staff member wrote while working. <span class="terms__tech">recent log output</span></dd>
               </dl>
             </div>
@@ -314,10 +416,21 @@
 
       <footer class="ms-meta page__foot">
         <span id="foot-site"></span>
-        <span class="powered"><svg class="powered__mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg>Powered by Adsumus</span>
+        <span class="powered"><svg class="powered__mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg>Powered by Switchboard</span>
       </footer>
     </main>
   </div>
+
+  <dialog id="confirm" class="dialog" aria-labelledby="confirm-title">
+    <form method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="dialog__actions">
+        <button type="submit" class="ms-btn ms-btn--secondary" value="" autofocus>Cancel</button>
+        <button type="submit" class="ms-btn ms-btn--danger" id="confirm-yes" value="yes"></button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="support" class="dialog" aria-labelledby="support-title">
     <form id="support-form" method="dialog" class="dialog__form">
@@ -349,6 +462,25 @@
         <button type="button" class="ms-btn ms-btn--danger" id="support-end" hidden>End now</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="live" class="dialog dialog--wide live" aria-labelledby="live-title">
+    <div class="dialog__form">
+      <div class="live__head">
+        <h2 class="dialog__title" id="live-title">Watching</h2>
+        <span id="live-pill"></span>
+      </div>
+      <p class="ms-meta" id="live-meta"></p>
+      <p class="order__quote" id="live-order"></p>
+      <ol class="live__steps" id="live-steps" aria-live="polite" tabindex="0"></ol>
+      <div class="live__summary" id="live-summary" hidden></div>
+      <p class="ms-meta">Updates as the floor reports, every few seconds. Every command and its result is also kept on the floor in logs/&lt;role&gt;.jsonl.</p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--danger" id="live-stop" hidden>Stop</button>
+        <span class="ms-spacer"></span>
+        <button type="button" class="ms-btn ms-btn--secondary" id="live-close">Close</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="diag" class="dialog dialog--wide" aria-labelledby="diag-title">
@@ -394,6 +526,20 @@
       <div class="dialog__actions">
         <button type="button" class="ms-btn ms-btn--secondary" id="memo-cancel">Cancel</button>
         <button type="submit" class="ms-btn ms-btn--primary">Send memo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reset" class="dialog" aria-labelledby="reset-title">
+    <form id="reset-form" method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="reset-title">Reset password</h2>
+      <p class="ms-meta">They are signed out everywhere and sign in with this one. Give it to them in person.</p>
+      <label class="ms-field"><span class="ms-field__label">New password</span>
+        <input class="ms-input" name="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required></label>
+      <p class="ms-field__error" id="reset-error" role="alert" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="ms-btn ms-btn--secondary" id="reset-cancel">Cancel</button>
+        <button type="submit" class="ms-btn ms-btn--primary">Reset</button>
       </div>
     </form>
   </dialog>

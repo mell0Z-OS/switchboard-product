@@ -1,4 +1,4 @@
-/* Provider console, on the Adsumus design system: colours, type and fonts
+/* Provider console, on the Switchboard design system: colours, type and fonts
    come from ds/tokens.css (copied as published from the design system; do
    not edit it here). The short names below are this file's aliases for those
    tokens. Mono for interface chrome, sans for content, colour for status only.
@@ -44,7 +44,7 @@ h1 { font-size: 1.35rem; margin: 0 0 16px; }
 .note { margin: 0 0 20px; }
 .note label { display: block; font: 12px/1.4 var(--mono); color: var(--muted); margin-bottom: 4px; }
 .row { display: flex; gap: 8px; }
-input {
+input, textarea {
   flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--panel);
   border: 1px solid var(--control); border-radius: 6px; padding: 7px 10px;
 }
@@ -54,6 +54,10 @@ main button {
 }
 main button:hover { border-color: var(--fg); background: var(--raised); }
 main button:disabled { opacity: 0.5; cursor: default; }
+/* Archive and revoke cannot be undone here: red, and set apart from Save. */
+main button.danger { color: var(--status-fail); border-color: var(--status-fail); }
+main button.danger:hover { background: var(--status-fail-soft); border-color: var(--status-fail); }
+.row .danger { margin-left: auto; }
 
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
@@ -75,7 +79,8 @@ h2 { font-size: 1.05rem; margin: 28px 0 10px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; margin: 0 0 14px; }
 .fields label { display: flex; flex-direction: column; gap: 4px; font: 12px/1.4 var(--mono); color: var(--muted); }
 .fields .wide { grid-column: 1 / -1; }
-.fields input { flex: none; font: 15px/1.4 var(--sans); }
+.fields input, .fields textarea { flex: none; font: 15px/1.4 var(--sans); }
+.fields textarea { min-height: 160px; resize: vertical; }
 .fields input[type="color"] { height: 36px; padding: 2px; }
 .hint { font-family: var(--sans); }
 .row { flex-wrap: wrap; }
@@ -105,7 +110,7 @@ select { font: 14px/1.4 var(--sans); color: var(--fg); background: var(--panel);
 
 #diag-view { max-height: 480px; overflow: auto; white-space: pre; overflow-wrap: normal; }
 
-/* Animated Adsumus mark, top left of the header. Each seat flashes its tracer
+/* Animated Switchboard mark, top left of the header. Each seat flashes its tracer
    colour and a pulse runs out along its tracer, staggered on a 3.2s cycle.
    Reduced motion shows the still mark. */
 .anim-mark { width: 28px; height: 28px; flex: none; display: block; }

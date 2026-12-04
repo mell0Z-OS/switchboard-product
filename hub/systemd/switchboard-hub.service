@@ -1,0 +1,24 @@
+[Unit]
+Description=Switchboard hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=switchboard
+Group=switchboard
+Environment=SWITCHBOARD_DATA=/var/lib/switchboard
+Environment=SWITCHBOARD_PORT=7420
+EnvironmentFile=-/etc/switchboard/hub.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/switchboard/hub/bin/switchboard-hub.mjs serve
+Restart=on-failure
+RestartSec=5
+StateDirectory=switchboard
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

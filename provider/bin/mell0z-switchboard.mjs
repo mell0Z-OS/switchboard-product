@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// mell0Z.adsumus backend command line.
+// mell0Z.switchboard backend command line.
 //
-//   mell0z-adsumus serve      apply pending migrations, then run the backend
-//   mell0z-adsumus migrate    apply pending migrations and exit
-//   mell0z-adsumus release key          create the repository signing key (once) and export it
-//   mell0z-adsumus release add <.deb>   add a build to the repository; it is on no channel until promoted
+//   mell0z-switchboard serve      apply pending migrations, then run the backend
+//   mell0z-switchboard migrate    apply pending migrations and exit
+//   mell0z-switchboard release key          create the repository signing key (once) and export it
+//   mell0z-switchboard release add <.deb>   add a build to the repository; it is on no channel until promoted
 //
 // Settings come from the environment:
 //   DATABASE_URL        postgres://… connection string            (production)
@@ -17,6 +17,7 @@
 //   REPO_DIR            folder holding the package repository     (served at /repo/)
 //   RELEASE_GNUPGHOME   folder holding the signing key; keep it off REPO_DIR
 //   QUIET_AFTER_MIN     minutes of silence before a hub is flagged quiet (default 10)
+//   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM   email to tenant contacts (off when unset)
 //   SMTP_URL            smtp://user:pass@host:587 for mail-bot (optional)
 //   MAIL_FROM           the From address mail-bot uses when SMTP_URL is set
 //   HOST                address to listen on                      (default 127.0.0.1)
@@ -32,7 +33,7 @@ import { createApp } from "../src/app.js";
 import { append } from "../src/records.js";
 import { createTenants } from "../src/tenants.js";
 import { createHealth } from "../src/health.js";
-import { createMailBot } from "../src/mail.js";
+import { createMail, createMailBot, smtpFromEnv } from "../src/mail.js";
 import { transportFromEnv } from "../src/smtp.js";
 import { createReleases } from "../src/releases.js";
 import { createDiagnostics } from "../src/diagnostics.js";
@@ -50,7 +51,7 @@ async function open() {
 }
 
 function usage(code) {
-  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 25);
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 26);
   console.log(lines.map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(code);
 }
@@ -73,7 +74,7 @@ async function main([cmd, sub, arg]) {
       const fpr = await ensureKey(gnupgHome, repoDir);
       await append(db, { actor: "backend", actorKind: "backend", action: "release.key", detail: { fingerprint: fpr } });
       await releases.republish();
-      console.log(`Signing key ${fpr}. Public key: ${repoDir}/adsumus.asc`);
+      console.log(`Signing key ${fpr}. Public key: ${repoDir}/switchboard.asc`);
     } else if (sub === "add" && arg) {
       const deb = await releases.add(arg, env.USER || "operator");
       console.log(`Added ${deb.package} ${deb.version} (${deb.architecture}). It is on no channel yet; send it to pilot from the console.`);
@@ -99,13 +100,14 @@ async function main([cmd, sub, arg]) {
   const publicUrl = (env.PUBLIC_URL || "").replace(/\/+$/, "");
   const tenants = createTenants({ db, codeDays: Number(env.INSTALL_CODE_DAYS || 7), publicUrl });
   const health = createHealth({ db, quietAfterMin: Number(env.QUIET_AFTER_MIN || 10) });
-  const mail = createMailBot({ db, transport: transportFromEnv(env) });
-  const app = createApp({ db, auth, tenants, health, releases, mail, publicUrl: publicUrl || null, version: pkg.version, publicDir: join(here, "../public") });
-  const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-adsumus", error: `sweep: ${err.message}` })));
+  const mail = createMail({ db, ...(await smtpFromEnv(env)) });
+  const mailbot = createMailBot({ db, transport: transportFromEnv(env) });
+  const app = createApp({ db, auth, tenants, health, releases, mail, mailbot, publicUrl: publicUrl || null, version: pkg.version, publicDir: join(here, "../public") });
+  const sweep = () => health.sweep().catch((err) => console.error(JSON.stringify({ app: "mell0z-switchboard", error: `sweep: ${err.message}` })));
   const sweeper = setInterval(sweep, 30_000);
   // Diagnostics bundles older than 30 days are deleted, checked hourly.
   const diag = createDiagnostics({ db });
-  const expire = () => diag.expire().catch((err) => console.error(JSON.stringify({ app: "mell0z-adsumus", error: `expire: ${err.message}` })));
+  const expire = () => diag.expire().catch((err) => console.error(JSON.stringify({ app: "mell0z-switchboard", error: `expire: ${err.message}` })));
   const expirer = setInterval(expire, 3600_000);
   expire();
   sweep();
@@ -113,7 +115,7 @@ async function main([cmd, sub, arg]) {
   const port = Number(env.PORT || 7430);
   const server = await serve(app, { host, port });
   await append(db, { actor: "backend", actorKind: "backend", action: "backend.start", detail: { version: pkg.version } });
-  console.log(JSON.stringify({ app: "mell0z-adsumus", version: pkg.version, listening: `${host}:${port}`, database: db.kind, devNoAuth }));
+  console.log(JSON.stringify({ app: "mell0z-switchboard", version: pkg.version, listening: `${host}:${port}`, database: db.kind, devNoAuth, mail: mail.enabled }));
 
   const stop = () => {
     clearInterval(sweeper);

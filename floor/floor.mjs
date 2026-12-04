@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Adsumus floor service. Runs on each machine at a site and checks in to the
+// Switchboard floor service. Runs on each machine at a site and checks in to the
 // hub. Started from the Sweat Shop lab reporter; the wire protocol is the same.
 // No dependencies. One long-running process, one systemd user service.
 //
@@ -12,8 +12,9 @@
 // hook, or a JSON POST to messageUrl. They are not interpolated into a shell.
 
 import { spawn } from "node:child_process";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { discoverClaudeAgents, discoverClaudeCode, discoverSystemd } from "./discover.mjs";
 
@@ -99,7 +100,8 @@ export function loadConfig(text, home = process.env.HOME || "") {
     intervalSec: Math.min(120, Math.max(5, interval)),
     token: typeof raw.token === "string" ? raw.token.trim() : null,
     tokenFile: raw.tokenFile ? expandHome(String(raw.tokenFile), home) : null,
-    stateFile: expandHome(raw.stateFile || "~/.local/state/adsumus/floor.json", home),
+    stateFile: expandHome(raw.stateFile || "~/.local/state/switchboard/floor.json", home),
+    proposalsDir: raw.proposalsDir ? expandHome(String(raw.proposalsDir), home) : null,
     agents,
   };
 }
@@ -217,20 +219,23 @@ async function reportedStatus(agent, deps) {
   return "unknown";
 }
 
+// Enough lines for the Staff page to follow a whole run live.
+const LOG_LINES = 60;
+
 async function recentLogs(agent, deps) {
   const spawnImpl = deps.spawnImpl || spawn;
   try {
     if (agent.logFile) {
       const text = await readFile(agent.logFile, "utf8");
-      return text.split(/\r?\n/).map((l) => l.slice(0, 240)).filter(Boolean).slice(-30);
+      return text.split(/\r?\n/).map((l) => l.slice(0, 240)).filter(Boolean).slice(-LOG_LINES);
     }
     if (agent.journal && UNIT_NAME.test(agent.journal)) {
       const r = await runCaptured(
-        ["journalctl", "--user", "-u", agent.journal, "-n", "30", "-o", "cat", "--no-pager"],
-        { timeoutMs: 5_000, maxBytes: 12_000, spawnImpl },
+        ["journalctl", "--user", "-u", agent.journal, "-n", String(LOG_LINES), "-o", "cat", "--no-pager"],
+        { timeoutMs: 5_000, maxBytes: 24_000, spawnImpl },
       );
       if (!r.output) return [];
-      return r.output.split("\n").map((l) => l.slice(0, 240)).filter(Boolean).slice(-30);
+      return r.output.split("\n").map((l) => l.slice(0, 240)).filter(Boolean).slice(-LOG_LINES);
     }
   } catch {
     return [];
@@ -317,6 +322,52 @@ export function findAgent(cfg, cmd) {
   return cfg.agents.find((a) => a.name === cmd.agent) || null;
 }
 
+// Action proposals: <name>.md files in proposalsDir. <name>.STATUS.md beside
+// one is a note on how it went; <name>.DECISION.md is the owner's decision,
+// written here from the hub. The hub takes 64 KB a request, so a long file is cut.
+const PROPOSAL_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}\.md$/;
+const SIDECAR = /\.(STATUS|DECISION)\.md$/;
+const MAX_PROPOSAL = 40 * 1024;
+
+export async function readProposals(dir) {
+  const names = (await readdir(dir)).filter((f) => PROPOSAL_FILE.test(f) && !SIDECAR.test(f)).sort();
+  const out = [];
+  for (const file of names.slice(0, 200)) {
+    let body = await readFile(join(dir, file), "utf8");
+    if (body.length > MAX_PROPOSAL) body = `${body.slice(0, MAX_PROPOSAL)}\n\n… (cut short here; the full file is ${join(dir, file)})`;
+    const status = await readFile(join(dir, file.replace(/\.md$/, ".STATUS.md")), "utf8").catch(() => "");
+    const sha = createHash("sha256").update(`${body}\0${status}`).digest("hex");
+    out.push({ file, sha, body, status });
+  }
+  return out;
+}
+
+export function decisionText(d) {
+  const verb = d.decision === "approved" ? "Approved" : "Declined";
+  const lines = [`# Decision: ${d.file}`, "", `${verb} by ${d.by} on ${new Date(d.at).toISOString()} (from the Staff page).`];
+  if (d.note) lines.push("", `Note: ${d.note}`);
+  // The SHA-256 of the proposal text the owner decided on. Anything acting on an
+  // approval checks the file still hashes to this; an edited proposal does not.
+  if (d.sha) lines.push("", `Text sha256: ${d.sha}`);
+  return `${lines.join("\n")}\n`;
+}
+
+// After a report: send the proposals the hub asked for, one per request, and
+// write each decision next to its proposal when it is new or changed.
+async function syncProposals(cfg, token, list, reply, fetchImpl) {
+  const byFile = new Map(list.map((p) => [p.file, p]));
+  for (const file of Array.isArray(reply?.want) ? reply.want : []) {
+    const p = byFile.get(file);
+    if (p) await postReport(cfg.endpoint, token, { proposalBodies: [p] }, fetchImpl);
+  }
+  for (const d of Array.isArray(reply?.decisions) ? reply.decisions : []) {
+    if (!byFile.has(d?.file)) continue;
+    const path = join(cfg.proposalsDir, d.file.replace(/\.md$/, ".DECISION.md"));
+    const want = decisionText(d);
+    if ((await readFile(path, "utf8").catch(() => null)) !== want) await writeFile(path, want);
+  }
+}
+
 export async function postReport(endpoint, token, body, fetchImpl = fetch) {
   const res = await fetchImpl(endpoint, {
     method: "POST",
@@ -400,12 +451,23 @@ export async function tick(cfg, token, state, deps = {}) {
     if (!inf.running && inf.command) await handle(cfg, token, state, inf.command, deps, true);
   }
   const sent = Object.keys(state.results);
+  let proposals = null;
+  if (cfg.proposalsDir) {
+    proposals = await readProposals(cfg.proposalsDir).catch((err) => {
+      console.error(`proposals folder unreadable: ${err.message}`);
+      return null;
+    });
+  }
   const data = await postReport(cfg.endpoint, token, {
     agents: await snapshot(cfg, deps),
     results: Object.values(state.results),
+    ...(proposals && { proposals: proposals.map(({ file, sha }) => ({ file, sha })) }),
   }, fetchImpl);
   for (const id of sent) delete state.results[id];
   await saveState(cfg, state);
+  if (proposals) {
+    await syncProposals(cfg, token, proposals, data.proposals, fetchImpl).catch((err) => console.error(`proposal sync failed: ${err.message}`));
+  }
   const commands = Array.isArray(data.commands) ? data.commands : [];
   for (const cmd of commands) {
     if (!cmd || typeof cmd.id !== "string") continue;
@@ -426,7 +488,7 @@ function parseArgs(argv) {
     else if (a === "--help" || a === "-h") out.help = true;
     else throw new Error(`unknown argument ${a}`);
   }
-  if (!out.config) out.config = expandHome("~/.config/adsumus/floor.json");
+  if (!out.config) out.config = expandHome("~/.config/switchboard/floor.json");
   return out;
 }
 

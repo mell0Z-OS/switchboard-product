@@ -2,7 +2,7 @@
 //
 // The owner's own orders never wait. A manager's order waits when it is risky:
 //
-//   - pulling staff off the job, starting them over, or an all-staff memo
+//   - stopping staff, starting them over, or an all-staff memo
 //   - instructions whose wording suggests something hard to undo or that
 //     leaves the company: deleting, sending, spending, credentials, shipping
 //
@@ -11,7 +11,7 @@
 // actually do. The reason is shown to the owner on the sign-off.
 
 const ACTION_REASONS = {
-  stop: "pulls staff off the job",
+  stop: "stops staff",
   restart: "starts staff over",
   broadcast: "goes to all staff",
 };

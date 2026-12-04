@@ -1,4 +1,4 @@
-/* Staff page layout. Colours, type and components come from the Adsumus
+/* Staff page layout. Colours, type and components come from the Switchboard
    design system in ds/ (copied as published; do not edit those files here).
    This file holds the fonts and the page layout the artboard set inline, which
    the hub's CSP does not allow. Tokens only; no colour literals. */
@@ -35,13 +35,16 @@ a:hover { color: var(--ink); }
   .ms-bar__who-name { display: inline; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #signout { flex: none; }
 }
-/* The bar is its own container, so its own wrapping is set by screen width. */
+/* The bar is its own container, so its own wrapping is set by screen width.
+   On a phone the page links get their own row and wrap, never hide. */
+.ms-bar nav.ms-bar__nav { display: flex; flex-wrap: wrap; }
 @media (max-width: 640px) {
   .ms-bar { gap: var(--space-2); padding-bottom: var(--space-2); }
   .ms-bar__brand { flex: none; white-space: nowrap; overflow-wrap: normal; }
-  .ms-bar .tabpair { order: 10; flex-basis: 100%; }
+  .ms-bar nav.ms-bar__nav { order: 10; flex-basis: 100%; min-width: 0; }
   .ms-bar .ms-spacer { display: none; }
   .ms-bar__who { flex: 1 1 0; justify-content: flex-end; }
+  .ms-bar .ms-bar__who-name, .theme__word { display: none; }
 }
 
 /* Page */
@@ -55,38 +58,16 @@ a:hover { color: var(--ink); }
 }
 .page { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-6); }
 .page__view { display: flex; flex-direction: column; gap: var(--space-8); }
-/* Page head: the Adsumus mark with its definition beneath, the page buttons
-   stacked beside it, then the page title. */
-.page__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); }
-/* The column is only as wide as the definition, so the buttons sit right beside it. */
-.page__emblem { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: min(100%, 255px); padding-left: var(--space-4); }
-.anim-mark.page__mark { width: 165px; height: 165px; }
-/* The four page buttons, two by two. Staff actions join the same grid. */
-.page__stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); width: min(100%, 400px); }
-#staff-actions { display: contents; }
-.page__stack .ms-btn { width: 100%; }
-/* Beside the mark: the page title and its summary, then the buttons. */
-.page__side { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; flex: 0 1 400px; }
-.page__heading { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+/* Page head: the title and its summary, with the page's actions beside it. */
+.page__head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); }
+.page__side { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); flex: 1; min-width: 0; }
+.page__heading { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; margin-right: auto; }
 .page__title { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; }
-
-/* The definition, set like a dictionary entry. */
-.defn { font-family: Georgia, "Times New Roman", Times, serif; color: var(--ink); text-align: center; }
-.defn p { margin: 0; }
-/* The word, then the pronunciation centred on the line beneath it. */
-.defn__head { display: flex; flex-direction: column; align-items: center; font-size: 13px; line-height: 1.3; }
-.defn__gram { font-size: 10px; white-space: nowrap; }
-.defn__word { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; letter-spacing: 0.02em; }
-.defn__gram { font-style: italic; }
-.defn__body { margin-top: var(--space-1); font-style: italic; font-size: 10.5px; line-height: 1.45; text-wrap: balance; }
-/* Phrases that read as one unit are kept on one line. */
-.nobr { white-space: nowrap; }
-
+.page__stack { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+#staff-actions { display: contents; }
 @media (max-width: 640px) {
-  .page__emblem { width: 100%; padding-left: 0; }
-  .anim-mark.page__mark { width: 105px; height: 105px; }
   .page__stack { width: 100%; }
-  .page__side { flex-basis: 100%; }
+  .page__stack .ms-btn { flex: 1 1 auto; }
 }
 .page__foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--line); }
 
@@ -151,9 +132,23 @@ a:hover { color: var(--ink); }
 .card__task { margin: 0; overflow-wrap: anywhere; }
 .is-out { color: var(--muted); }
 .log > summary { cursor: pointer; width: fit-content; }
+.more { position: relative; }
+.more > summary { list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::after { content: "▾"; font-size: 10px; }
+.more__menu { position: absolute; right: 0; bottom: calc(100% + var(--space-1)); z-index: 5; display: flex; flex-direction: column; align-items: stretch; min-width: 160px; padding: var(--space-1); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-overlay); }
+.more__menu .ms-btn { justify-content: flex-start; color: var(--ink); }
+.more__menu .more__danger { color: var(--status-fail); }
+.more__menu .more__danger:hover { background: var(--status-fail-soft); }
 .log__lines { margin: var(--space-2) 0 0; max-height: 220px; overflow: auto; }
 
 /* Work orders */
+/* The newest order sent to one member, on their card or panel. */
+.card__order { gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--raised); font-size: 13px; }
+.card__order.is-fail { background: var(--status-fail-soft); }
+.card__order-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Results of what you just did stay in view wherever you did it. */
+#flash { position: fixed; z-index: 20; left: 50%; bottom: var(--space-6); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); box-shadow: var(--shadow-overlay); }
 .order__quote { overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
@@ -193,13 +188,10 @@ a:hover { color: var(--ink); }
 .choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .choice input { margin: 4px 0 0; accent-color: var(--accent); }
 
-/* Direction */
-.tabpair { display: flex; }
-.tabpair__btn { text-decoration: none; }
-.tabpair__btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.tabpair__btn:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
-.tabpair__btn[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); position: relative; z-index: 1; }
-}
+/* Proposals */
+.proposal__read > summary { cursor: pointer; width: fit-content; }
+.proposal__read > .ms-cmd__out { margin-top: var(--space-2); max-height: 480px; overflow: auto; }
+.proposal__note { min-width: 14rem; }
 .tone-warn { color: var(--status-warn); }
 .card__note { margin: 0; }
 .memo__text { min-height: 96px; padding: var(--space-2) var(--space-3); resize: vertical; }
@@ -225,30 +217,12 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 /* Remote support */
 #support-banner .ms-alert__actions { flex-wrap: wrap; }
 
-/* Adsumus mark: the one-colour version, in ink in the bar before a site has a
-   name, and in muted beside "Powered by Adsumus". Tracers never appear here. */
+/* Switchboard mark: the one-colour version, in ink in the bar before a site has a
+   name, and in muted beside "Powered by Switchboard". Tracers never appear here. */
 .ms-bar__logo--mark { background: none; color: var(--ink); }
 .brand-mark { width: 24px; height: 24px; }
 .powered { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); }
 .powered__mark { width: 16px; height: 16px; flex: none; }
-
-/* Animated Adsumus mark, top left of the header. Each seat flashes its tracer
-   colour and a pulse runs out along its tracer, staggered on a 3.2s cycle.
-   Reduced motion shows the still mark. */
-.anim-mark { width: 28px; height: 28px; flex: none; display: block; }
-.anim-mark .am-p { opacity: 0; stroke-dashoffset: 6; }
-.anim-mark .am-0 { --c: var(--brand-trace-1); --d: 0s; }
-.anim-mark .am-1 { --c: var(--brand-trace-2); --d: -2.67s; }
-.anim-mark .am-2 { --c: var(--brand-trace-3); --d: -2.13s; }
-.anim-mark .am-3 { --c: var(--brand-trace-4); --d: -1.6s; }
-.anim-mark .am-4 { --c: var(--brand-trace-5); --d: -1.07s; }
-.anim-mark .am-5 { --c: var(--brand-trace-6); --d: -0.53s; }
-@keyframes am-pulse { 0% { stroke-dashoffset: 6; opacity: 1; } 28% { stroke-dashoffset: -32; opacity: 1; } 29%, 100% { stroke-dashoffset: -32; opacity: 0; } }
-@keyframes am-seat { 0%, 14% { fill: var(--c); } 22%, 100% { fill: #e7eaec; } }
-@media (prefers-reduced-motion: no-preference) {
-  .anim-mark .am-p { animation: am-pulse 3.2s linear infinite; animation-delay: var(--d); }
-  .anim-mark .am-s { animation: am-seat 3.2s ease-out infinite; animation-delay: var(--d); }
-}
 
 /* Org Chart + Directory */
 .org__lede { margin: 0; max-width: 52rem; font-size: 17px; line-height: 1.55; }
@@ -310,3 +284,66 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 .dir { display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: flex-start; }
 .dir__depts { flex: 999 1 560px; min-width: 0; }
 .dir__places { flex: 1 1 300px; min-width: 0; }
+
+.stack-6 { display: flex; flex-direction: column; gap: var(--space-6); }
+.settings__form { max-width: 480px; }
+.settings__facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); margin: 0; font-size: 13px; }
+.settings__facts dt { color: var(--muted); }
+.settings__facts dd { margin: 0; overflow-wrap: anywhere; }
+.proposal__risk { margin-left: var(--space-2); text-transform: capitalize; vertical-align: middle; }
+.proposal__changed { color: var(--status-fail); font-weight: 600; }
+.card__ask { width: fit-content; }
+.ledger__kind { text-transform: uppercase; letter-spacing: .04em; }
+.ledger__more { width: fit-content; }
+/* Watching a run live */
+.card__live { align-items: center; gap: var(--space-2); }
+.card__now { font-size: 13px; overflow-wrap: anywhere; }
+.live__head { display: flex; align-items: center; gap: var(--space-3); }
+.live__steps { list-style: none; margin: 0; padding: var(--space-3); max-height: min(56vh, 560px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); display: flex; flex-direction: column; gap: var(--space-3); }
+.live__steptitle { display: flex; align-items: center; gap: var(--space-2); }
+.live__step--active .live__steptitle b { color: var(--accent); }
+.live__step--stopped .live__steptitle b { color: var(--status-fail); }
+.live__lines { list-style: none; margin: var(--space-1) 0 0; padding: 0 0 0 var(--space-6); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+.live__line { display: flex; gap: var(--space-2); }
+.live__mark { flex: none; width: 1.2em; text-align: center; }
+.live__text { overflow-wrap: anywhere; min-width: 0; }
+.live__line--cmd .live__text { font-weight: 600; }
+.live__line--ok { color: var(--status-ok); }
+.live__line--fail, .live__line--blocked { color: var(--status-fail); font-weight: 600; }
+.live__line--say, .live__line--look, .live__line--start { color: var(--muted); }
+.live__summary { border-left: 3px solid var(--accent); padding-left: var(--space-3); }
+.live__summary p { margin: 0; }
+
+/* The live wall: every member of staff at once, one large panel each */
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: var(--space-4); padding: var(--space-4); background: var(--bg); align-items: stretch; }
+.wall__panel { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+/* Calm when things are normal, loud when a person is needed. */
+.wall__panel.is-busy { border-color: var(--accent); }
+.wall__panel.is-asking { border-color: var(--status-warn); box-shadow: 0 0 0 1px var(--status-warn); background: var(--status-warn-soft); }
+.wall__panel.is-stopped { border-color: var(--status-fail); box-shadow: 0 0 0 1px var(--status-fail); background: var(--status-fail-soft); }
+.wall__panel.is-out { background: var(--raised); }
+.wall__panel.is-out .wall__name, .wall__panel.is-out .wall__now { color: var(--muted); }
+.wall__head { display: flex; align-items: center; gap: var(--space-3); }
+.wall__avatar { width: 40px; height: 40px; font-size: 14px; flex: none; }
+.wall__who { flex: 1; min-width: 0; }
+.wall__name { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.wall__order { margin: 0; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wall__now { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-weight: 600; min-height: 1.5em; overflow-wrap: anywhere; }
+.wall__panel.is-busy .wall__now { color: var(--accent); }
+.wall__track { list-style: none; margin: 0; padding: 0; display: flex; gap: 3px; }
+.wall__seg { flex: 1; height: 6px; border-radius: 3px; background: var(--line-strong); }
+.wall__seg--done { background: var(--status-ok); }
+.wall__seg--active { background: var(--accent); }
+.wall__seg--stopped { background: var(--status-fail); }
+.wall__feed { list-style: none; margin: 0; padding: var(--space-2) var(--space-3); min-height: calc(8 * 1.5em + var(--space-4)); border-radius: var(--radius-md); background: var(--bg); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.wall__feed .live__text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live__line--summary { color: var(--ink); font-family: var(--font-sans, inherit); }
+.wall__quiet { color: var(--muted); margin: auto 0; }
+.wall__foot { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.wall__direct .ms-input { min-width: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .wall__feed .is-new { animation: wall-line .5s ease-out both; }
+}
+@keyframes wall-line { from { opacity: 0; transform: translateY(6px); background: var(--accent-soft); } to { opacity: 1; transform: none; background: transparent; } }
+.ms-cmd__actions:has(.proposal__note) { align-items: flex-end; }

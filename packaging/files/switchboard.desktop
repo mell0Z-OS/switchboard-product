@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=Adsumus
+Name=Switchboard
 GenericName=Staff page
 Comment=See and direct every agent on your network
-Exec=adsumus-open
-Icon=adsumus
+Exec=switchboard-open
+Icon=switchboard
 Terminal=false
 StartupNotify=true
-StartupWMClass=Adsumus
+StartupWMClass=Switchboard
 Categories=Office;
 Keywords=agents;staff;hub;

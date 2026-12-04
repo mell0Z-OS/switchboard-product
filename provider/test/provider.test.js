@@ -29,7 +29,7 @@ before(async () => {
   );
   jwk = { ...(await crypto.subtle.exportKey("jwk", keys.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
   db = await testDb();
-  assert.deepEqual(await migrate(db), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_mail.sql"]);
+  assert.deepEqual(await migrate(db), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_mail.sql", "008_messages.sql"]);
 });
 
 after(() => db.close());
@@ -60,7 +60,7 @@ const signed = async (claims, opts) => ({ "cf-access-jwt-assertion": await token
 test("a PGlite database folder is used by one process at a time", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
-  const dir = await mkdtemp(join(tmpdir(), "adsumus-pglite-"));
+  const dir = await mkdtemp(join(tmpdir(), "switchboard-pglite-"));
   const folder = join(dir, "pg");
   try {
     const first = await openPglite(folder);
@@ -95,7 +95,22 @@ test("a transaction rolls back when its function throws, and keeps the write whe
 test("migrations are recorded and run once", async () => {
   assert.deepEqual(await migrate(db), []);
   const rows = (await db.query("SELECT name FROM schema_migrations")).rows;
-  assert.deepEqual(rows.map((r) => r.name).sort(), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_mail.sql"]);
+  assert.deepEqual(rows.map((r) => r.name).sort(), ["001_records.sql", "002_tenants.sql", "003_health.sql", "004_releases.sql", "005_diagnostics.sql", "006_support.sql", "007_tenant_archive.sql", "008_mail.sql", "008_messages.sql"]);
+});
+
+test("either deployed mail migration can be upgraded without replaying it", async () => {
+  for (const [missing, tables] of [["008_mail.sql", "ship_tokens, letters"], ["008_messages.sql", "messages"]]) {
+    const upgrade = await testDb();
+    try {
+      await migrate(upgrade);
+      await upgrade.exec(`DROP TABLE ${tables}`);
+      await upgrade.query("DELETE FROM schema_migrations WHERE name = $1", [missing]);
+      assert.deepEqual(await migrate(upgrade), [missing]);
+      assert.deepEqual(await migrate(upgrade), []);
+    } finally {
+      await upgrade.close();
+    }
+  }
 });
 
 test("records cannot be changed, deleted or truncated", async () => {
@@ -206,9 +221,9 @@ test("security headers, health and the console page", async () => {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) assert.equal(res.headers.get(k), v, `${path} ${k}`);
   }
   const health = await (await call(app, "/_health")).json();
-  assert.deepEqual(health, { app: "mell0z-adsumus", version: "test", database: db.kind });
+  assert.deepEqual(health, { app: "mell0z-switchboard", version: "test", database: db.kind });
   const page = await call(app, "/");
-  assert.match(await page.text(), /mell0Z\.adsumus/);
+  assert.match(await page.text(), /mell0Z\.switchboard/);
   assert.equal((await call(app, "/../package.json")).status, 404);
   assert.equal((await call(app, "/api/nope")).status, 404);
 });

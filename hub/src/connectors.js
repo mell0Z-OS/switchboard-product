@@ -12,7 +12,7 @@
 //
 //   - is shown as On a schedule; the hub knows only about runs it started
 //   - takes instructions, each of which starts one run with the text
-//   - cannot be started over or pulled off the job
+//   - cannot be started over or stopped
 //
 // The text arrives in the run wrapped as untrusted data. The routine's own
 // saved prompt must say to act on it, or the run will ignore it.
@@ -131,7 +131,7 @@ export class Connectors {
     const c = this.q.get.get(String(cmd.agentId || "").split("/")[1] || "");
     if (!c) return { ok: false, output: `${cmd.agent} is no longer a subcontractor on this hub` };
     if (cmd.action !== "direct" && cmd.action !== "broadcast") {
-      return { ok: false, output: "A Claude routine can only be given instructions. It cannot be started over or pulled off the job from here." };
+      return { ok: false, output: "A Claude routine can only be given instructions. It cannot be started over or stopped from here." };
     }
     const text = String(cmd.message || "").slice(0, MAX_TEXT);
     const { routineId } = JSON.parse(c.config);

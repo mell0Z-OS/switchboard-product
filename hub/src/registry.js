@@ -15,6 +15,7 @@
 
 import { randomUUID } from "node:crypto";
 import { openDb, tx } from "./db.js";
+import { Ledger } from "./ledger.js";
 
 export const ONLINE_MS = 45_000;
 export const STALE_MS = 180_000;
@@ -68,7 +69,7 @@ function cleanLogs(v) {
     const s = line.replace(CONTROL, "").slice(0, 240);
     if (s) lines.push(s);
   }
-  return lines.slice(-30);
+  return lines.slice(-60);
 }
 
 const SOURCES = new Set(["config", "systemd", "claude-code", "claude-agent", "routine"]);
@@ -179,14 +180,20 @@ function deliver(row) {
   return { id: row.id, agentId: row.agent_id, agent: row.agent_name, action: row.action, message: row.message };
 }
 
+// One ledger title per work order: what was asked, in the Staff page's words.
+const ORDER_TITLES = { stop: "Stop", restart: "Start over", direct: "Instructions", broadcast: "All-staff memo" };
+const orderTitle = (row) => [ORDER_TITLES[row.action] || row.action, row.message].filter(Boolean).join(": ");
+
 export class Registry {
   constructor(db) {
     this.db = db;
+    this.ledger = new Ledger(db);
     this.q = {
       command: db.prepare("SELECT * FROM commands WHERE id = ?"),
       finish: db.prepare(
         "UPDATE commands SET state = ?, ok = ?, output = ?, finished_at = ?, acked_at = COALESCE(acked_at, ?) WHERE id = ?",
       ),
+      expiring: db.prepare("SELECT * FROM commands WHERE state = 'acked' AND acked_at IS NOT NULL AND ? - acked_at >= ?"),
       expire: db.prepare(
         "UPDATE commands SET state = 'failed', ok = 0, output = 'reporter acked but sent no result', finished_at = ? " +
           "WHERE state = 'acked' AND acked_at IS NOT NULL AND ? - acked_at >= ?",
@@ -264,7 +271,7 @@ export class Registry {
   // The latest work orders, plus every one still waiting for sign-off (those
   // must not scroll out of the latest 50 unseen).
   history(now) {
-    this.#expireAcks(Number(now) || Date.now());
+    tx(this.db, () => this.#expireAcks(Number(now) || Date.now()));
     return { commands: this.q.recent.all().map(publicCommand), pending: this.q.pending.all().map(publicCommand) };
   }
 
@@ -279,6 +286,11 @@ export class Registry {
       const n = approve
         ? this.q.approve.run(by.username, at, cmd.id, cmd.batch).changes
         : this.q.decline.run(`Declined by ${by.displayName || by.username}`, at, by.username, at, cmd.id, cmd.batch).changes;
+      this.ledger.record({
+        at, kind: "order", event: approve ? "signed-off" : "declined", subject: cmd.batch || cmd.id, title: orderTitle(cmd),
+        staff: cmd.batch ? null : cmd.agent_name, machine: cmd.batch ? null : cmd.machine, by,
+        note: [cmd.risk, cmd.sent_by_name ? `sent by ${cmd.sent_by_name}` : null].filter(Boolean).join(" · ") || null,
+      });
       return { ok: true, decided: n, state: approve ? "queued" : "declined" };
     });
   }
@@ -303,12 +315,14 @@ export class Registry {
         if (!targets.length) return { error: "no_online_agents", status: 409 };
         const batch = `memo_${randomUUID()}`;
         for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at, sender, hold, batch));
+        this.#sent(this.q.command.get(made[0]), at, sender, hold, `to ${targets.length} staff`);
       } else {
         const agent = this.q.agent.get(typeof agentId === "string" ? agentId : "");
         if (!agent) return { error: "unknown_agent", status: 404 };
         if (!takesOrders(agent)) return { error: "not_staff", status: 409 };
         if (!able(agent, action)) return { error: "cannot_do_that", status: 409 };
         made.push(this.#add(agent, action, action === "direct" ? text : null, null, at, sender, hold, null));
+        this.#sent(this.q.command.get(made[0]), at, sender, hold, null);
       }
       const over = this.q.finishedCount.get().n - MAX_FINISHED;
       if (over > 0) this.q.trim.run(over);
@@ -325,6 +339,22 @@ export class Registry {
     return id;
   }
 
+  // An order given, or held for sign-off: one ledger line, one per all-staff memo.
+  #sent(row, at, sender, hold, extra) {
+    this.ledger.record({
+      at, kind: "order", event: hold ? "held" : "sent", subject: row.batch || row.id, title: orderTitle(row),
+      staff: row.batch ? null : row.agent_name, machine: row.batch ? null : row.machine, by: sender,
+      note: [hold ? `Waits for sign-off: ${hold}` : null, extra].filter(Boolean).join(" · ") || null,
+    });
+  }
+
+  #finished(row, ok, output, at) {
+    this.ledger.record({
+      at, kind: "order", event: ok ? "done" : "failed", subject: row.id, title: orderTitle(row),
+      staff: row.agent_name, machine: row.machine, note: output === "ok" ? null : output,
+    });
+  }
+
   #applyResults(machine, results, now) {
     if (!Array.isArray(results)) return;
     for (const raw of results) {
@@ -334,7 +364,10 @@ export class Registry {
       // A floor is never sent an order that is waiting for sign-off or was declined.
       if (cmd.state === "pending" || cmd.state === "declined") continue;
       const ok = raw.ok === true;
-      this.q.finish.run(ok ? "done" : "failed", ok ? 1 : 0, clip(raw.output, 2000) || (ok ? "ok" : "failed"), now, now, raw.id);
+      const output = clip(raw.output, 2000) || (ok ? "ok" : "failed");
+      this.q.finish.run(ok ? "done" : "failed", ok ? 1 : 0, output, now, now, raw.id);
+      // A floor may resend a failure it already reported; the ledger needs it once.
+      if (ok || cmd.state !== "failed") this.#finished(cmd, ok, output, now);
     }
   }
 
@@ -346,7 +379,10 @@ export class Registry {
   }
 
   #expireAcks(now) {
+    const late = this.q.expiring.all(now, ACK_TIMEOUT_MS);
+    if (!late.length) return;
     this.q.expire.run(now, now, ACK_TIMEOUT_MS);
+    for (const row of late) this.#finished(row, false, "reporter acked but sent no result", now);
   }
 }
 

@@ -17,6 +17,8 @@ import { createHttpApp, json, readJson, reply } from "../../shared/http.js";
 import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
+import { Proposals } from "./proposals.js";
+import { Ledger } from "./ledger.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
@@ -24,7 +26,7 @@ import { Diagnostics } from "./diagnostics.js";
 import { Support } from "./support.js";
 import { finalizer } from "../../shared/http.js";
 
-export const APP = "adsumus-hub";
+export const APP = "switchboard-hub";
 
 // The lab's header set without HSTS: a hub is reached by LAN name or address,
 // often over plain HTTP until the local-certificate decision is made.
@@ -46,7 +48,7 @@ function sessionCookie(request, value, maxAgeSec) {
 }
 
 // link is the hub's ProviderLink; backendUrl is where its installer lives
-// (ADSUMUS_BACKEND), for enrolment from the wizard and floor join lines.
+// (SWITCHBOARD_BACKEND), for enrolment from the wizard and floor join lines.
 export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null }) {
   const setup = new Setup(registry.db, { clock });
   const installRun = install || new InstallRun(registry.db, { clock });
@@ -54,6 +56,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
+  const proposals = new Proposals(registry.db, { clock });
+  const ledger = new Ledger(registry.db);
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
@@ -66,6 +70,10 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     if (request.method === "POST" && !isJson(request)) return json({ error: "json_required" }, { status: 415 });
     return handler(who, request, url);
   };
+  const owner = (handler) => person((who, request, url) => {
+    if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
+    return handler(who, request, url);
+  });
 
   const routes = {
     "GET /api/ping": () => json({ ok: true, at: new Date(clock()).toISOString(), app: APP }),
@@ -278,14 +286,131 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return reply(registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() }));
     }),
 
-    // Body: { agents?, acks?, results? }.
+    // Action proposals from every floor, newest first, with any decision.
+    "GET /api/proposals": person(() => json(proposals.list())),
+
+    // Owner only. Body: { id, approve, note? }. The floor writes it back as a file.
+    "POST /api/proposals/decide": person(async (who, request) => {
+      if (who.role !== "owner" || who.support) return json({ error: "owner_only" }, { status: 403 });
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
+      return reply(proposals.decide({ id: read.body.id, approve: read.body.approve, note: read.body.note, by: who }));
+    }),
+
+    // The decision ledger, newest first. Query: before (seq), staff, kind.
+    "GET /api/ledger": person((who, request, url) => json(ledger.list({
+      before: url.searchParams.get("before"),
+      staff: url.searchParams.get("staff"),
+      kind: url.searchParams.get("kind"),
+    }))),
+
+    // ---- settings (owner, never remote support) ----
+
+    "GET /api/settings": owner(() => {
+      const st = link?.status();
+      const now = clock();
+      return json({
+        site: { name: site?.name() ?? "", accent: site?.accent() ?? "#2847c9", hasLogo: Boolean(site?.logo()) },
+        users: auth.users(),
+        floors: auth.floors().map((f) => ({ ...f, presence: f.revokedAt ? "revoked" : f.lastReport ? presence(f.lastReport, now) : "offline" })),
+        hub: { version, provider: st?.revoked ? "revoked" : st?.enrolled ? "connected" : "none", hubId: st?.hubId ?? null, url: st?.url ?? null },
+      });
+    }),
+
+    // Body: { name?, accent?, logo? }. logo null removes it. Checked before
+    // anything is saved, so a bad field changes nothing.
+    "POST /api/settings/site": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const b = read.body;
+      try {
+        if (b.name !== undefined && !String(b.name).replace(/[\u0000-\u001f]/g, "").trim()) throw new Error("company name is empty");
+        if (b.accent !== undefined && !/^#[0-9a-f]{6}$/i.test(String(b.accent).trim())) throw new Error("accent must be a colour like #0f6e6a");
+        if (b.logo !== undefined) site.setLogo(b.logo);
+        if (b.name !== undefined) site.setName(b.name);
+        if (b.accent !== undefined) site.setAccent(b.accent);
+      } catch (err) {
+        return json({ error: "invalid", message: err.message }, { status: 400 });
+      }
+      return json({ ok: true, name: site.name(), accent: site.accent(), hasLogo: Boolean(site.logo()) });
+    }),
+
+    // Body: { username, displayName, role, password }.
+    "POST /api/users": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const { username, displayName, role, password } = read.body;
+      try {
+        return json({ ok: true, user: await auth.addUser({ username, displayName, role, password }) });
+      } catch (err) {
+        return json({ error: "invalid", message: err.message }, { status: 400 });
+      }
+    }),
+
+    // Body: { username, disabled }. Nobody disables themselves, so the owner
+    // making the change is always left, and the hub is never without one.
+    "POST /api/users/disable": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const { username, disabled } = read.body;
+      if (typeof disabled !== "boolean") return json({ error: "disabled_required" }, { status: 400 });
+      const target = auth.users().find((u) => u.username === String(username || "").trim().toLowerCase());
+      if (!target) return json({ error: "unknown_user" }, { status: 404 });
+      if (disabled && target.username === who.username) return json({ error: "not_yourself" }, { status: 409 });
+      auth.setDisabled(target.username, disabled);
+      return json({ ok: true });
+    }),
+
+    // Body: { username, password }. Signs that person out everywhere.
+    "POST /api/users/password": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      try {
+        await auth.setPassword(read.body.username, read.body.password);
+      } catch (err) {
+        return json({ error: "invalid", message: err.message }, { status: 400 });
+      }
+      return json({ ok: true });
+    }),
+
+    // Body: { current, password }. Anyone signed in; signs them out everywhere.
+    "POST /api/me/password": person(async (who, request) => {
+      if (who.support) return forbidden();
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      if (!(await auth.passwordMatches(who.username, read.body.current))) return json({ error: "wrong_password" }, { status: 400 });
+      try {
+        await auth.setPassword(who.username, read.body.password);
+      } catch (err) {
+        return json({ error: "invalid", message: err.message }, { status: 400 });
+      }
+      return json({ ok: true }, { headers: { "set-cookie": sessionCookie(request, "", 0) } });
+    }),
+
+    // Body: { id }. The floor's token stops working at once.
+    "POST /api/floors/revoke": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      if (!auth.revokeFloor(String(read.body.id || ""))) return json({ error: "unknown_floor" }, { status: 404 });
+      return json({ ok: true });
+    }),
+
+    // Body: { agents?, acks?, results?, proposals?, proposalBodies? }.
     "POST /api/report": async (request) => {
       const machine = auth.floorFor(request);
       if (!machine) return json({ error: "unauthorized" }, { status: 401 });
       const read = await readJson(request);
       if (read.error) return read.error;
       const { agents, acks, results } = read.body;
-      return reply(registry.report({ machine, agents, acks, results, now: clock() }));
+      if (read.body.proposalBodies !== undefined) {
+        const stored = proposals.store(machine, read.body.proposalBodies);
+        if (stored.error) return reply(stored);
+      }
+      const out = registry.report({ machine, agents, acks, results, now: clock() });
+      if (out.error || read.body.proposals === undefined) return reply(out);
+      const synced = proposals.sync(machine, read.body.proposals);
+      return reply(synced.error ? synced : { ...out, proposals: synced });
     },
   };
 

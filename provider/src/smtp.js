@@ -5,6 +5,7 @@
 
 import net from "node:net";
 import tls from "node:tls";
+import addressparser from "nodemailer/lib/addressparser/index.js";
 
 export function parseSmtpUrl(raw) {
   let url;
@@ -77,6 +78,9 @@ function header(value) {
 // Sends one plain-text letter. Resolves when the server accepts it.
 export async function sendSmtp({ url, from, to, subject, body, timeoutMs = 15_000, upgrade }) {
   if (!from) throw new Error("MAIL_FROM is not set");
+  const addresses = addressparser(from);
+  if (addresses.length !== 1 || !addresses[0].address || /[<>\r\n]/.test(addresses[0].address)) throw new Error("MAIL_FROM must contain one address");
+  const fromAddress = addresses[0].address;
   const cfg = parseSmtpUrl(url);
   const connect = cfg.secure
     ? () => tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host })
@@ -105,7 +109,7 @@ export async function sendSmtp({ url, from, to, subject, body, timeoutMs = 15_00
   try {
     const greet = await io.read.reply();
     if (!greet.startsWith("220")) throw new Error("mail server did not greet");
-    let hello = await command(io, "EHLO adsumus");
+    let hello = await command(io, "EHLO switchboard");
     if (!cfg.secure) {
       if (!/^250[ -].*STARTTLS/im.test(hello)) throw new Error("mail server did not offer STARTTLS");
       await command(io, "STARTTLS");
@@ -116,7 +120,7 @@ export async function sendSmtp({ url, from, to, subject, body, timeoutMs = 15_00
         s.once("error", reject);
       })))(socket);
       io = { socket, read: reader(socket) };
-      hello = await command(io, "EHLO adsumus");
+      hello = await command(io, "EHLO switchboard");
     }
     if (cfg.user) {
       if (!/^250[ -].*AUTH/im.test(hello)) throw new Error("mail server did not offer AUTH");
@@ -124,7 +128,7 @@ export async function sendSmtp({ url, from, to, subject, body, timeoutMs = 15_00
       await command(io, Buffer.from(cfg.user).toString("base64"));
       await command(io, Buffer.from(cfg.pass).toString("base64"));
     }
-    await command(io, `MAIL FROM:<${header(from)}>`);
+    await command(io, `MAIL FROM:<${header(fromAddress)}>`);
     await command(io, `RCPT TO:<${header(to)}>`);
     await command(io, "DATA");
     const text = [

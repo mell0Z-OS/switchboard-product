@@ -21,6 +21,8 @@ function show(view) {
     if (button.dataset.view === view) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
+  // The section is in the address, so a reload or a shared link opens it again.
+  if (view !== "tenants") history.replaceState(null, "", `#${view}`);
   if (view === "records") loadRecords(true).catch(fail);
   if (view === "tenants") showTenantList().catch(fail);
   if (view === "health") loadHealth().catch(fail);
@@ -213,6 +215,7 @@ async function showTenant(id, install = null) {
       action = document.createElement("button");
       action.type = "button";
       action.textContent = "Revoke";
+      action.className = "danger";
       action.dataset.revoke = h.id;
     }
     return rowOf([h.id, when(h.enrolledAt), h.version || "", h.revokedAt ? `Revoked ${when(h.revokedAt)} by ${h.revokedBy}` : "Enrolled", action]);
@@ -220,6 +223,15 @@ async function showTenant(id, install = null) {
   $("hubs-table").hidden = data.hubs.length === 0;
   $("hubs-empty").hidden = data.hubs.length > 0;
   $("codes").replaceChildren(...data.codes.map((c) => rowOf([when(c.createdAt), c.createdBy, when(c.expiresAt), c.state])));
+  const mail = await api(`/api/messages?tenant=${encodeURIComponent(id)}`);
+  $("mail-form").hidden = !mail.enabled || archived;
+  $("mail-state").textContent = !mail.enabled
+    ? "Email is off: the backend has no SMTP settings."
+    : archived
+      ? "This tenant is archived, so no email can be sent."
+      : `Sent from ${mail.from} to ${data.tenant.contactName} <${data.tenant.contactEmail}>. Replies arrive in that mailbox.`;
+  $("mail-rows").replaceChildren(...mail.messages.map((m) => rowOf([when(m.at), m.sentBy, m.subject, m.state === "sent" ? "Sent" : `Failed: ${m.error}`])));
+  $("mail-table").hidden = mail.messages.length === 0;
   const sup = await api(`/api/support?tenant=${encodeURIComponent(id)}`);
   $("sup-view").hidden = true;
   $("sup-rows").replaceChildren(...sup.sessions.map((s) => {
@@ -400,6 +412,44 @@ $("tenant-edit").addEventListener("submit", async (event) => {
   }
 });
 
+const MAIL_ERRORS = {
+  subject_required: "Enter a subject.",
+  text_required: "Write the message.",
+  mail_not_configured: "Email is off: the backend has no SMTP settings.",
+  tenant_archived: "This tenant is archived.",
+  send_failed: "The mail server refused it. The reason is in the list below.",
+};
+
+function mailError(text) {
+  $("mail-error").textContent = text;
+  $("mail-error").hidden = !text;
+}
+
+$("mail-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: openTenant, subject: form.elements.subject.value, text: form.elements.text.value }),
+    });
+    const out = await res.json();
+    if (!res.ok) mailError(MAIL_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
+    else {
+      mailError("");
+      form.reset();
+    }
+    await showTenant(openTenant);
+  } catch (err) {
+    mailError(`Something went wrong: ${err.message}`);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("tenant-archive").addEventListener("click", async () => {
   const name = $("detail-name").textContent;
   if (!confirm(`Archive ${name}? Its hubs are revoked, unused install codes expire, and it cannot enrol again. This cannot be undone from here.`)) return;
@@ -508,6 +558,7 @@ async function start() {
   loadHealth().catch(() => {});
   if (location.hash === "#health") return show("health");
   if (location.hash === "#releases") return show("releases");
+  if (location.hash === "#records") return show("records");
   const linked = /^#tenant=([\w%-]+)$/.exec(location.hash);
   if (linked) await showTenant(decodeURIComponent(linked[1])).catch(() => showTenantList());
   else await showTenantList();

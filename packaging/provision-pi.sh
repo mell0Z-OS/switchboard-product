@@ -1,5 +1,5 @@
 #!/bin/sh
-# Turn a fresh Raspberry Pi 5 into a Adsumus hub ready to box and ship.
+# Turn a fresh Raspberry Pi 5 into a Switchboard hub ready to box and ship.
 # Run on your own machine; it works on the Pi over SSH.
 #
 #   packaging/provision-pi.sh <user>@<pi address> https://<hubs hostname> [--keep-ssh] [--ship <token>]
@@ -8,8 +8,8 @@
 # with a key and passwordless sudo, as Raspberry Pi Imager sets it up.
 #
 # What it does:
-#   1. checks it really is a Pi 5 on 64-bit Raspberry Pi OS, with no Adsumus yet
-#   2. names it 'adsumus', so the customer finds it at adsumus.local
+#   1. checks it really is a Pi 5 on 64-bit Raspberry Pi OS, with no Switchboard yet
+#   2. names it 'switchboard', so the customer finds it at switchboard.local
 #   3. installs the hub from the backend, without enrolling it
 #   4. with --ship, stores that tenant's box token so the hub can email them
 #      from the moment it is plugged in
@@ -62,43 +62,43 @@ CHECK=$(pi 'set -e
   echo "arch=$(dpkg --print-architecture)"
   . /etc/os-release; echo "os=$PRETTY_NAME"
   echo "serial=$(tr -d "\0" < /proc/device-tree/serial-number 2>/dev/null || hostname)"
-  if dpkg-query -W adsumus >/dev/null 2>&1; then echo "adsumus=installed"; else echo "adsumus=none"; fi
+  if dpkg-query -W switchboard >/dev/null 2>&1; then echo "switchboard=installed"; else echo "switchboard=none"; fi
   sudo -n true && echo "sudo=ok" || echo "sudo=no"')
 echo "$CHECK" | sed 's/^/   /'
 get() { echo "$CHECK" | sed -n "s/^$1=//p"; }
 case "$(get model)" in "Raspberry Pi 5"*) ;; *) echo "not a Raspberry Pi 5" >&2; exit 1 ;; esac
 [ "$(get arch)" = arm64 ] || { echo "needs 64-bit Raspberry Pi OS" >&2; exit 1; }
-[ "$(get adsumus)" = none ] || { echo "Adsumus is already on this Pi; start from a fresh card" >&2; exit 1; }
+[ "$(get switchboard)" = none ] || { echo "Switchboard is already on this Pi; start from a fresh card" >&2; exit 1; }
 [ "$(get sudo)" = ok ] || { echo "the SSH user needs passwordless sudo" >&2; exit 1; }
 SERIAL=$(get serial)
 
-echo "== Naming it adsumus"
+echo "== Naming it switchboard"
 pi 'set -e
   # /etc/hosts first, so sudo can still resolve the machine once it is renamed.
-  if grep -q "^127.0.1.1" /etc/hosts; then sudo sed -i "s/^127.0.1.1.*/127.0.1.1\tadsumus/" /etc/hosts; else echo "127.0.1.1	adsumus" | sudo tee -a /etc/hosts >/dev/null; fi
-  sudo hostnamectl set-hostname adsumus
+  if grep -q "^127.0.1.1" /etc/hosts; then sudo sed -i "s/^127.0.1.1.*/127.0.1.1\tswitchboard/" /etc/hosts; else echo "127.0.1.1	switchboard" | sudo tee -a /etc/hosts >/dev/null; fi
+  sudo hostnamectl set-hostname switchboard
   # Raspberry Pi OS resets the name from cloud-init at boot unless told too.
-  if [ -f /boot/firmware/user-data ] && grep -q "^hostname:" /boot/firmware/user-data; then sudo sed -i "s/^hostname:.*/hostname: adsumus/" /boot/firmware/user-data; fi
+  if [ -f /boot/firmware/user-data ] && grep -q "^hostname:" /boot/firmware/user-data; then sudo sed -i "s/^hostname:.*/hostname: switchboard/" /boot/firmware/user-data; fi
   sudo systemctl restart avahi-daemon 2>/dev/null || true'
 
 echo "== Installing the hub"
 pi "curl -fsSL '$BACKEND/install.sh' | sudo sh -s -- hub" | sed 's/^/   /' | grep -v "Open this link\|/setup#"
-pi 'echo http://adsumus.local:7420 | sudo tee /etc/adsumus/hub-url >/dev/null'
+pi 'echo http://switchboard.local:7420 | sudo tee /etc/switchboard/hub-url >/dev/null'
 
 if [ -n "$SHIP" ]; then
   echo "== Box token, so the hub can email this tenant from first plug-in"
-  pi "printf '%s\n' 'ADSUMUS_SHIP_TOKEN=$SHIP' | sudo tee -a /etc/adsumus/hub.env >/dev/null && sudo systemctl restart adsumus-hub.service"
+  pi "printf '%s\n' 'SWITCHBOARD_SHIP_TOKEN=$SHIP' | sudo tee -a /etc/switchboard/hub.env >/dev/null && sudo systemctl restart switchboard-hub.service"
 fi
 
 echo "== Setup link for the card (30 days)"
-LINK=$(pi 'sudo adsumus-hub setup-link --host adsumus.local --days 30' | sed -n 's/^ *\(http[^ ]*setup#[^ ]*\)$/\1/p')
+LINK=$(pi 'sudo switchboard-hub setup-link --host switchboard.local --days 30' | sed -n 's/^ *\(http[^ ]*setup#[^ ]*\)$/\1/p')
 [ -n "$LINK" ] || { echo "no setup link came back" >&2; exit 1; }
 UNTIL=$(date -d '+30 days' +%Y-%m-%d)
 
-CARD="$HERE/cards/adsumus-$SERIAL.txt"
+CARD="$HERE/cards/switchboard-$SERIAL.txt"
 umask 077
 cat > "$CARD" <<EOF
-ADSUMUS HUB                                   serial $SERIAL
+SWITCHBOARD HUB                                   serial $SERIAL
 
 Setting it up
 
@@ -110,10 +110,10 @@ Setting it up
 
 4. Enter the install code from your welcome email, then create your account.
 
-Until that is done, Adsumus emails the address you gave us about what it found
+Until that is done, Switchboard emails the address you gave us about what it found
 and anything still in the way. Those messages stop once setup is finished.
 
-If the link does not open, try http://adsumus.local:7420 and ask us for a new
+If the link does not open, try http://switchboard.local:7420 and ask us for a new
 link. We cannot sign in to your hub: only you can, and only you can let us help.
 EOF
 echo "   card written: $CARD (print it for the box, then delete the file)"

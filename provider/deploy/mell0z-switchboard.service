@@ -1,0 +1,21 @@
+[Unit]
+Description=mell0Z.switchboard backend and console
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=switchboard
+Group=switchboard
+EnvironmentFile=/etc/mell0z-switchboard/env
+ExecStart=/opt/mell0z-switchboard/node/bin/node /opt/mell0z-switchboard/app/provider/bin/mell0z-switchboard.mjs serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/mell0z-switchboard
+
+[Install]
+WantedBy=multi-user.target

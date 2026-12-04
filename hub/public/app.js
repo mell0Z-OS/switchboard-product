@@ -1,20 +1,26 @@
 // Staff page. Plain DOM, no dependencies, no inline script or style (strict CSP).
 // staff.js decides what to show; this file draws it and talks to the hub.
 
-import { buildView, buildDirectory, initials } from "/staff.js";
+import { buildView, buildDirectory, buildLedger, buildProposals, initials, livePanel, liveRun, RISKS, span } from "/staff.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
-const ui = { filter: "all", query: "", density: "comfortable", openLogs: new Set(), tab: "staff" };
-const TABS = { staff: "Staff", org: "Org Chart + Directory" };
-let siteName = "Adsumus";
+const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), openMenus: new Set(), tab: "staff", proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
+const TABS = { staff: "Staff", proposals: "Proposals", decisions: "Decisions", org: "Directory", settings: "Settings" };
+let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
 let setupNeeded = false;
 let support = null;
 let providerLink = null;
 let timer = null;
+let proposals = null; // [proposal] from /api/proposals
+let proposalsDrawn = "";
+const openProposals = new Set();
+let ledger = null; // { lines, more, staff, older } from /api/ledger; older is true once "Show older" was used
+let ledgerDrawn = "";
+let liveDrawn = "";
 
 const REVOKED = "Your provider has revoked this hub. It has stopped checking in. Enrol again with a new install code.";
 
@@ -27,6 +33,44 @@ function h(tag, attrs = {}, ...children) {
   }
   el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return el;
+}
+
+// Updates parent's children in place to match next, so focus, typed text, open
+// details, scroll and live regions survive the poll. Children with data-key are
+// matched by key; the rest by position and tag.
+function patch(parent, next) {
+  next = next.flat().filter((c) => c !== null && c !== undefined && c !== false)
+    .map((c) => (typeof c === "string" ? document.createTextNode(c) : c));
+  const keyed = new Map();
+  for (const c of parent.children) if (c.dataset.key) keyed.set(c.dataset.key, c);
+  next.forEach((n, i) => {
+    const cur = parent.childNodes[i] || null;
+    const key = n.dataset?.key;
+    const match = key ? keyed.get(key)
+      : cur && !cur.dataset?.key && cur.nodeName === n.nodeName ? cur : null;
+    if (!match) return parent.insertBefore(n, cur);
+    if (match !== cur) parent.insertBefore(match, cur);
+    if (n.nodeType === Node.TEXT_NODE) {
+      if (match.data !== n.data) match.data = n.data;
+      return;
+    }
+    for (const { name } of [...match.attributes]) if (!n.hasAttribute(name)) match.removeAttribute(name);
+    for (const { name, value } of n.attributes) if (match.getAttribute(name) !== value) match.setAttribute(name, value);
+    patch(match, [...n.childNodes]);
+  });
+  while (parent.childNodes.length > next.length) parent.lastChild.remove();
+}
+
+// Asks before anything that cannot be taken back. Resolves true on the confirm button.
+function ask(title, text, yes) {
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  $("confirm-yes").textContent = yes;
+  $("confirm").returnValue = "";
+  $("confirm").showModal();
+  return new Promise((resolve) => {
+    $("confirm").addEventListener("close", () => resolve($("confirm").returnValue === "yes"), { once: true });
+  });
 }
 
 const pill = (classes, glyph, text, mark = "") =>
@@ -64,6 +108,7 @@ function showApp(user) {
   $("floor-open").hidden = user.role !== "owner";
   $("diag-open").hidden = user.role !== "owner";
   $("support-open").hidden = user.role !== "owner";
+  if (ui.tab === "settings") loadSettings();
   refresh();
 }
 
@@ -90,6 +135,26 @@ $("signout").addEventListener("click", async () => {
   showSignIn();
 });
 
+// Theme: auto (follows the device), light or dark, remembered on this browser.
+const THEMES = ["auto", "light", "dark"];
+function showTheme() {
+  let chosen = "auto";
+  try { chosen = localStorage.getItem("theme") || "auto"; } catch { /* storage blocked */ }
+  $("theme").replaceChildren(h("span", { class: "theme__word" }, "Theme: "), chosen);
+  $("theme").setAttribute("aria-label", `Theme: ${chosen}`);
+  return chosen;
+}
+$("theme").addEventListener("click", () => {
+  const next = THEMES[(THEMES.indexOf(showTheme()) + 1) % THEMES.length];
+  try {
+    if (next === "auto") localStorage.removeItem("theme");
+    else localStorage.setItem("theme", next);
+  } catch { /* storage blocked */ }
+  window.applyTheme();
+  showTheme();
+});
+showTheme();
+
 // ---- data ----
 
 async function refresh() {
@@ -98,11 +163,13 @@ async function refresh() {
     const [agents, floors, commands, supportNow, providerNow] = await Promise.all([
       api("/api/agents"), api("/api/floors"), api("/api/commands"),
       api("/api/support").catch(() => null), api("/api/provider").catch(() => null),
+      api("/api/proposals").then((p) => { proposals = p.proposals; }).catch(() => null),
     ]);
     support = supportNow;
     providerLink = providerNow;
     data = { agents: agents.agents, floors: floors.floors, commands: commands.commands, pending: commands.pending || [], now: agents.now, at: Date.now() };
     $("stale").hidden = true;
+    if (ui.tab === "decisions" && !ledger?.older) await loadLedger();
   } catch (err) {
     if (err.status === 403) return showSignIn("You were signed out. Sign in again.");
     $("stale").hidden = false;
@@ -125,7 +192,7 @@ function card(m) {
       h("summary", { class: "ms-meta" }, `Work log · last ${m.logs.length} ${m.logs.length === 1 ? "line" : "lines"}`),
       h("pre", { class: "ms-cmd__out log__lines", tabindex: "0" }, m.logs.join("\n")))
     : null;
-  return h("article", { class: "ms-card" },
+  return h("article", { class: "ms-card", "data-key": m.id },
     h("div", { class: "ms-card__head" },
       h("div", {},
         h("h3", { class: "ms-card__title" }, m.name),
@@ -133,6 +200,17 @@ function card(m) {
         h("div", { class: "ms-meta" }, [m.checkin, m.version ? `version ${m.version}` : null].filter(Boolean).join(" · "))),
       pill(m.pill, m.glyph, m.state)),
     h("p", { class: `card__task${m.out ? " is-out" : ""}` }, m.task),
+    m.live
+      ? h("div", { class: "ms-card__row card__live" },
+        m.live.running ? h("span", { class: "ms-glyph ms-glyph--ring ms-spin", "aria-hidden": "true" }) : null,
+        h("span", { class: "card__now" }, m.live.running ? (m.live.current || "Starting…") : `Last run: ${m.live.outcome.toLowerCase()} · ${m.live.end}`),
+        h("span", { class: "ms-spacer" }),
+        h("button", { type: "button", class: `ms-btn ms-btn--compact ${m.live.running ? "ms-btn--primary" : "ms-btn--quiet"}`, "data-watch": m.id }, m.live.running ? "Watch live" : "Watch last run"))
+      : null,
+    m.proposals
+      ? h("a", { class: "ms-btn ms-btn--secondary ms-btn--compact card__ask", href: "#proposals", "data-author": m.reportedAs },
+        `${m.proposals} ${m.proposals === 1 ? "proposal waits" : "proposals wait"} for you`)
+      : null,
     m.jobs.length
       ? h("div", { class: "jobs" },
         h("span", { class: "ms-meta" }, "Assignments"),
@@ -141,12 +219,6 @@ function card(m) {
           h("div", { class: "job__body" }, h("span", { class: "job__title" }, j.title), h("span", { class: "ms-meta" }, j.meta)))))
       : null,
     log,
-    m.canRestart || m.canStop
-      ? h("div", { class: "ms-card__row" },
-        h("span", { class: "ms-spacer" }),
-        m.canRestart ? h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-act": "restart", "data-id": m.id, "data-name": m.name }, "Start over") : null,
-        m.canStop ? h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-act": "stop", "data-id": m.id, "data-name": m.name }, "Pull off the job") : null)
-      : null,
     m.canDirect
       ? h("form", { class: "ms-card__row", "data-direct": m.id },
         h("input", { class: "ms-input", name: "message", maxlength: "2000", autocomplete: "off", placeholder: `Give ${m.name} instructions`, "aria-label": `Give ${m.name} instructions`, "data-keep": `direct:${m.id}` }),
@@ -155,15 +227,28 @@ function card(m) {
         ? `${m.name} cannot take written instructions from this page.`
         : `${m.name}'s floor reports their work but cannot pass on instructions yet.`),
     m.canDirect && m.out ? h("p", { class: "ms-meta card__note" }, `${m.name} is out. Instructions wait until they check back in.`) : null,
-    m.workspaceUrl || owner()
-      ? h("div", { class: "ms-card__row" },
-        m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, m.workspaceLabel) : null,
-        h("span", { class: "ms-spacer" }),
-        owner() ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-edit": m.id, "aria-label": `Edit profile for ${m.name}` }, "Edit profile") : null)
-      : null);
+    lastOrder(m),
+    h("div", { class: "ms-card__row" },
+      m.workspaceUrl ? h("a", { class: "ms-btn ms-btn--quiet", href: m.workspaceUrl, target: "_blank", rel: "noopener noreferrer" }, m.workspaceLabel) : null,
+      h("span", { class: "ms-spacer" }),
+      h("details", { class: "more", "data-menu": m.id, open: ui.openMenus.has(m.id) },
+        h("summary", { class: "ms-btn ms-btn--quiet ms-btn--compact", "aria-label": `More for ${m.name}` }, "More"),
+        h("div", { class: "more__menu" },
+          m.canRestart ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-act": "restart", "data-id": m.id, "data-name": m.name }, "Start over") : null,
+          m.canStop ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact more__danger", "data-act": "stop", "data-id": m.id, "data-name": m.name }, "Stop") : null,
+          h("a", { class: "ms-btn ms-btn--quiet ms-btn--compact", href: "#decisions", "data-history": m.reportedAs }, "Decisions"),
+          owner() ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-edit": m.id }, "Edit profile") : null))));
 }
 
 const owner = () => me?.role === "owner";
+
+// The newest order sent to one member and how it went, shown on their card or panel.
+const lastOrder = (m) => m.lastOrder
+  ? h("div", { class: `ms-card__row card__order${m.lastOrder.failed ? " is-fail" : ""}` },
+    pill(m.lastOrder.pill, m.lastOrder.glyph, m.lastOrder.state, m.lastOrder.mark),
+    h("span", { class: "card__order-text" }, m.lastOrder.action, m.lastOrder.message ? `: “${m.lastOrder.message}”` : ""),
+    h("span", { class: "ms-meta" }, m.lastOrder.waiting, " ago"))
+  : null;
 
 // A row in the review and ignored lists.
 function found(item, action) {
@@ -196,13 +281,67 @@ function row(m) {
     h("td", { class: "ms-meta" }, m.checkin));
 }
 
+// ---- the live wall ----
+
+// How many lines of each run were already drawn, so only new ones animate in.
+const seenLines = new Map();
+const FEED_MARK = { cmd: "$", ok: "✓", fail: "✗", blocked: "⊘", look: "◇", write: "✎", say: "·", start: "▶", summary: "=" };
+// What each mark means, for screen readers: the marks themselves are hidden.
+const FEED_SAYS = { cmd: "Ran: ", ok: "Worked: ", fail: "Failed: ", blocked: "Blocked: ", look: "Looked at: ", write: "Wrote: ", start: "Started: ", summary: "Summary: " };
+const feedLine = (l, cls, key) => h("li", { class: `live__line live__line--${l.kind}${cls}`, "data-key": key, title: l.text },
+  h("span", { class: "live__mark", "aria-hidden": "true" }, FEED_MARK[l.kind] || "·"),
+  h("span", { class: "live__text" }, FEED_SAYS[l.kind] ? h("span", { class: "ms-sr" }, FEED_SAYS[l.kind]) : null, l.text));
+
+function panel(m) {
+  const p = livePanel(m);
+  const before = seenLines.get(p.key) ?? p.lines;
+  seenLines.set(p.key, p.lines);
+  const firstNew = p.feed.length - Math.max(0, Math.min(p.feed.length, p.lines - before));
+  const running = p.run?.running;
+  const stopped = (p.run && !running && p.run.outcome === "Stopped") || m.lastOrder?.failed;
+  const asking = m.proposals || m.lastOrder?.pending;
+  const look = stopped ? " is-stopped" : asking ? " is-asking" : m.out ? " is-out" : running ? " is-busy" : "";
+  return h("article", { class: `wall__panel${look}`, "data-key": m.id },
+    h("div", { class: "wall__head" },
+      h("span", { class: "ms-avatar wall__avatar", "aria-hidden": "true" }, initials(m.name)),
+      h("div", { class: "wall__who" },
+        h("h3", { class: "wall__name" }, m.name),
+        m.role ? h("div", { class: "ms-meta" }, m.role) : null),
+      pill(m.pill, m.glyph, m.state)),
+    p.run?.order ? h("p", { class: "wall__order", title: p.run.order }, `“${p.run.order}”`) : null,
+    h("p", { class: "wall__now" },
+      running ? h("span", { class: "ms-glyph ms-glyph--ring ms-spin", "aria-hidden": "true" }) : null,
+      h("span", {}, p.headline)),
+    p.steps.length
+      ? h("ol", { class: "wall__track", "aria-label": "Steps" }, p.steps.map((s) =>
+        h("li", { class: `wall__seg wall__seg--${s.state}`, title: `${s.title} (${s.state})` })))
+      : null,
+    h("ul", { class: "wall__feed", "aria-live": running ? "polite" : "off" }, p.feed.length
+      ? p.feed.map((l, i) => feedLine(l, i >= firstNew ? " is-new" : "", `${p.key}:${p.lines - p.feed.length + i}`))
+      : h("li", { class: "wall__quiet" }, "Nothing in the work log yet.")),
+    h("div", { class: "wall__foot" },
+      h("span", { class: "ms-meta" }, p.meta),
+      h("span", { class: "ms-spacer" }),
+      m.proposals ? h("a", { class: "ms-btn ms-btn--secondary ms-btn--compact", href: "#proposals", "data-author": m.reportedAs }, `${m.proposals} waiting`) : null,
+      running && m.canStop ? h("button", { type: "button", class: "ms-btn ms-btn--danger ms-btn--compact", "data-act": "stop", "data-id": m.id, "data-name": m.name }, "Stop") : null,
+      p.run ? h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-watch": m.id }, running ? "Watch live" : "Watch last run") : null),
+    lastOrder(m),
+    m.canDirect
+      ? h("form", { class: "ms-card__row wall__direct", "data-direct": m.id },
+        h("input", { class: "ms-input", name: "message", maxlength: "2000", autocomplete: "off", placeholder: `Instructions for ${m.name}`, "aria-label": `Give ${m.name} instructions`, "data-keep": `direct:${m.id}` }),
+        h("button", { type: "submit", class: "ms-btn ms-btn--primary ms-btn--compact" }, "Send"))
+      : null);
+}
+
 function floor(f) {
   const body = f.empty
     ? h("p", { class: "floor__empty" }, "Nobody on staff on this floor yet.")
-    : ui.density === "compact"
-      ? h("div", { class: "floor__scroll" }, h("table", { class: "rows" }, h("tbody", {}, f.staff.map(row))))
-      : h("div", { class: "floor__cards" }, f.staff.map(card));
-  return h("div", { class: "floor" },
+    : ui.density === "live"
+      ? h("div", { class: "wall" }, f.staff.map(panel))
+      : ui.density === "compact"
+        ? h("div", { class: "floor__scroll" }, h("table", { class: "rows" }, h("tbody", {}, f.staff.map(row))))
+        : h("div", { class: "floor__cards" }, f.staff.map(card));
+  return h("div", { class: "floor", "data-key": f.id },
     h("div", { class: "floor__head" },
       pill(f.pill, f.glyph, f.status),
       h("span", { class: "floor__name" }, f.id),
@@ -212,7 +351,7 @@ function floor(f) {
 }
 
 function order(o) {
-  return h("div", { class: `ms-cmd${o.failed ? " ms-cmd--fail" : o.pending ? " ms-cmd--warn" : ""}` },
+  return h("div", { class: `ms-cmd${o.failed ? " ms-cmd--fail" : o.pending ? " ms-cmd--warn" : ""}`, "data-key": o.id },
     pill(o.pill, o.glyph, o.state, o.mark),
     h("div", { class: "ms-cmd__body" },
       h("span", { class: "ms-cmd__what" }, h("b", {}, o.action), ` ${o.target}`),
@@ -222,6 +361,14 @@ function order(o) {
 }
 
 function attentionItem(item) {
+  if (item.kind === "proposals") {
+    return h("div", { class: "ms-cmd ms-cmd--warn" },
+      pill("ms-pill--warn ms-pill--solid", "ms-glyph--bang", "Decide", "!"),
+      h("div", { class: "ms-cmd__body" },
+        h("span", { class: "ms-cmd__what" }, item.text),
+        h("span", { class: "ms-meta" }, `from ${item.meta}`)),
+      h("div", { class: "ms-cmd__actions" }, h("a", { class: "ms-btn ms-btn--primary ms-btn--compact", href: "#proposals", "data-author": "all" }, "Open proposals")));
+  }
   if (item.kind === "signoff") {
     const o = item.order;
     return h("div", { class: "ms-cmd ms-cmd--warn" },
@@ -254,21 +401,22 @@ function attentionItem(item) {
       h("span", { class: "ms-meta" }, `floor ${m.floor}`)));
 }
 
-function empty(title, text) {
+function empty(title, text, action = null) {
   return h("div", { class: "ms-empty" },
     h("div", { class: "ms-empty__roll", "aria-hidden": "true" },
       h("span", { class: "ms-glyph ms-glyph--lg ms-glyph--hollow" }),
       h("span", { class: "ms-glyph ms-glyph--lg ms-glyph--hollow" }),
       h("span", { class: "ms-glyph ms-glyph--lg ms-glyph--hollow" })),
     h("p", { class: "ms-empty__title" }, title),
-    h("p", { class: "ms-empty__text" }, text));
+    h("p", { class: "ms-empty__text" }, text),
+    action);
 }
 
 function draw() {
   if (!data) return;
   // The hub's clock at fetch time, moved on by how long ago that was.
   const now = data.now + (Date.now() - data.at);
-  const view = buildView({ ...data, now, filter: ui.filter, query: ui.query });
+  const view = buildView({ ...data, proposals: proposals || [], now, filter: ui.filter, query: ui.query });
 
   $("summary").textContent = view.summary;
 
@@ -276,7 +424,7 @@ function draw() {
   $("provider-banner").hidden = !revoked;
   if (revoked) {
     const backend = providerLink.url || "https://…";
-    $("provider-banner-text").textContent = `${REVOKED} sudo adsumus-hub enrol --backend ${backend} --code …`;
+    $("provider-banner-text").textContent = `${REVOKED} sudo switchboard-hub enrol --backend ${backend} --code …`;
   }
 
   const open = support?.active;
@@ -299,65 +447,267 @@ function draw() {
       h("span", { class: "stat__value" }, t.value),
       h("span", { class: "ms-meta stat__sub", title: t.sub }, t.sub));
   };
-  $("tiles-now").replaceChildren(...view.tiles.filter((t) => t.group === "now").map(stat));
-  $("tiles-orders").replaceChildren(...view.tiles.filter((t) => t.group === "orders").map(stat));
+  patch($("tiles-now"), view.tiles.filter((t) => t.group === "now").map(stat));
+  patch($("tiles-orders"), view.tiles.filter((t) => t.group === "orders").map(stat));
 
   drawDirectory(now);
+  drawProposals(now);
+  drawLive(now);
 
   $("attention").hidden = view.attention.length === 0;
   $("attention-head").textContent = `Needs your attention · ${view.attention.length}`;
-  $("attention-list").replaceChildren(...view.attention.map(attentionItem));
+  patch($("attention-list"), view.attention.map(attentionItem));
 
   $("review").hidden = view.review.length === 0;
   $("review-head").textContent = `To review · ${view.review.length}`;
   $("review-who").textContent = owner() ? "Say which each one is." : "The owner decides which each one is.";
-  $("review-list").replaceChildren(...view.review.map((item) => found(item, "Decide")));
+  patch($("review-list"), view.review.map((item) => found(item, "Decide")));
 
   $("equipment").hidden = view.equipment.length === 0;
   $("equipment-head").textContent = `Equipment · ${view.equipment.length}`;
-  $("equipment-rows").replaceChildren(...view.equipment.map(equipmentRow));
+  patch($("equipment-rows"), view.equipment.map(equipmentRow));
 
   $("ignored").hidden = view.ignored.length === 0 || !owner();
   $("ignored-head").textContent = `Ignored · ${view.ignored.length}`;
-  $("ignored-list").replaceChildren(...view.ignored.map((item) => found(item, "Decide again")));
+  patch($("ignored-list"), view.ignored.map((item) => found(item, "Decide again")));
 
-  $("chips").replaceChildren(...view.chips.map((c) =>
+  patch($("chips"), view.chips.map((c) =>
     h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-filter": c.id, "aria-pressed": String(c.pressed) }, c.label)));
 
   const floors = $("floors");
-  // Redrawing replaces the cards; carry over anything being typed into them.
-  const typed = new Map([...floors.querySelectorAll("[data-keep]")].map((el) => [el.dataset.keep, el.value]));
-  const focus = document.activeElement?.dataset?.keep
-    ? { key: document.activeElement.dataset.keep, start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd }
-    : null;
-  queueMicrotask(() => {
-    for (const el of floors.querySelectorAll("[data-keep]")) {
-      if (typed.get(el.dataset.keep)) el.value = typed.get(el.dataset.keep);
-      if (focus?.key === el.dataset.keep) {
-        el.focus();
-        el.setSelectionRange(focus.start, focus.end);
-      }
-    }
-  });
   if (view.noFloors) {
-    floors.replaceChildren(empty("No floors yet", "A floor is a machine that checks in to this hub. Enrol one on the hub with: adsumus-hub floor add <name>, then start the floor service on that machine with the token it prints."));
+    patch(floors, [owner()
+      ? empty("No floors yet", "A floor is a machine that checks in to this hub. Add one and run the line it gives you on that machine.",
+        h("button", { type: "button", class: "ms-btn ms-btn--primary", "data-open": "floor-open" }, "Add a floor"))
+      : empty("No floors yet", "A floor is a machine that checks in to this hub. Ask the owner to add one.")]);
   } else if (view.noMatches) {
-    floors.replaceChildren(empty("Nobody matches", "No one on staff fits that filter and search. Clear the search or choose All."));
+    patch(floors, [empty("Nobody matches", "No one on staff fits that filter and search. Clear the search or choose All.")]);
   } else {
-    floors.replaceChildren(...view.floors.filter((f) => f.visible).map(floor));
+    patch(floors, view.floors.filter((f) => f.visible).map(floor));
   }
 
-  $("orders").replaceChildren(view.orders.length
+  patch($("orders"), [view.orders.length
     ? h("div", { class: "ms-cmds" }, view.orders.map(order))
-    : empty("No work orders yet", "Instructions given to staff are listed here with what came of them."));
+    : empty("No work orders yet", "Instructions given to staff are listed here with what came of them.")]);
 }
+
+function proposalItem(p, now) {
+  const read = h("details", { class: "proposal__read", "data-proposal": p.id, open: openProposals.has(p.id) },
+    h("summary", { class: "ms-meta" }, "Read the proposal"),
+    h("pre", { class: "ms-cmd__out" }, p.body));
+  const asking = p.stage === "waiting" || p.stage === "changed";
+  let actions;
+  if (!owner()) actions = h("span", { class: "ms-meta" }, asking ? "The owner decides" : "");
+  else if (asking) {
+    actions = [
+      h("label", { class: "ms-field proposal__note" },
+        h("span", { class: "ms-field__label" }, "Note for the team, optional"),
+        h("input", { class: "ms-input", id: `note-${p.id}` })),
+      h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-decide": p.id, "data-approve": "yes" }, p.stage === "changed" ? "Approve this version" : "Approve"),
+      h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-decide": p.id, "data-approve": "no" }, "Decline"),
+    ];
+  } else {
+    const flip = p.decision === "approved" ? "no" : "yes";
+    actions = h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-decide": p.id, "data-approve": flip, "data-flip": "yes" }, flip === "yes" ? "Approve instead" : "Decline instead");
+  }
+  const who = [p.author || "unsigned", `floor ${p.machine}`, `written ${span(now - p.updatedAt)} ago`].join(" · ");
+  const verdict = p.decision === "approved" ? "Approved" : "Declined";
+  return h("div", { class: `ms-cmd${p.stage === "changed" ? " ms-cmd--fail" : asking ? " ms-cmd--warn" : ""}` },
+    pill(p.pill, p.glyph, p.state, p.mark),
+    h("div", { class: "ms-cmd__body" },
+      h("span", { class: "ms-cmd__what" }, h("b", {}, p.title), p.risk ? h("span", { class: `ms-pill ${RISKS[p.risk]} proposal__risk` }, `${p.risk} risk`) : null),
+      h("span", { class: "ms-meta" }, `${who} · ${p.file}`),
+      p.decision ? h("span", { class: "ms-meta" }, `${verdict} by ${p.decidedByName} ${span(now - p.decidedAt)} ago${p.decisionNote ? `: “${p.decisionNote}”` : ""}`) : null,
+      p.stage === "changed" ? h("span", { class: "proposal__changed" }, `Rewritten after it was ${p.decision}. The decision was about the earlier text: read this version and decide again.`) : null,
+      p.status ? h("pre", { class: "ms-cmd__out" }, p.status) : null,
+      read),
+    h("div", { class: "ms-cmd__actions" }, actions));
+}
+
+// Redrawn only when a proposal changes, so a note being typed survives the poll.
+function drawProposals(now) {
+  if (!proposals) return;
+  const view = buildProposals(proposals, { author: ui.proposalAuthor });
+  $("proposals-count").hidden = !view.waiting;
+  $("proposals-count").textContent = String(view.waiting);
+  const sig = JSON.stringify([owner(), ui.proposalAuthor, proposals.map((p) => [p.id, p.updatedAt, p.decidedAt, p.decision, p.status, p.changedSinceDecided])]);
+  if (sig === proposalsDrawn) return;
+  proposalsDrawn = sig;
+  patch($("proposals-chips"), view.chips.map((c) =>
+    h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-author": c.id, "aria-pressed": String(c.pressed) }, c.label)));
+  patch($("proposals-waiting"), (view.needs.length
+    ? view.needs.map((p) => proposalItem(p, now))
+    : [empty("Nothing waiting", "When staff need something changed that they may not change themselves, their proposal shows up here.")]));
+  patch($("proposals-open"), view.open.map((p) => proposalItem(p, now)));
+  $("proposals-open-head").parentElement.hidden = !view.open.length;
+  patch($("proposals-decided"), view.closed.map((p) => proposalItem(p, now)));
+  $("proposals-decided-head").parentElement.hidden = !view.closed.length;
+}
+
+// ---- watching a run live ----
+
+const STEP_LOOK = {
+  done: { glyph: "ms-glyph--check tone-ok", mark: "✓" },
+  active: { glyph: "ms-glyph--ring ms-spin tone-ink", mark: "" },
+  stopped: { glyph: "ms-glyph--x tone-fail", mark: "×" },
+};
+
+function drawLive(now) {
+  if (!ui.watching || !data) return;
+  const agent = data.agents.find((a) => a.id === ui.watching);
+  const run = agent ? liveRun(agent.logs || [], now) : null;
+  const sig = JSON.stringify([ui.watching, agent?.logs, run?.elapsed, agent?.presence]);
+  if (sig === liveDrawn) return;
+  liveDrawn = sig;
+  const name = agent ? agent.displayName || agent.name : "They";
+  $("live-title").textContent = run?.running ? `${name} is working` : `${name}'s last run`;
+  $("live-pill").replaceChildren(run
+    ? pill(run.running ? "ms-pill--run" : run.outcome === "Stopped" ? "ms-pill--fail" : "ms-pill--ok",
+      run.running ? "ms-glyph--ring" : run.outcome === "Stopped" ? "ms-glyph--x" : "ms-glyph--check", run.outcome)
+    : "");
+  $("live-meta").textContent = run
+    ? [run.started ? `ordered ${new Date(run.started).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : null,
+      run.running ? `${run.elapsed} so far` : run.end,
+      `${run.commands} ${run.commands === 1 ? "command" : "commands"}`,
+      run.blocks ? `${run.blocks} blocked by the gate` : null,
+      agent?.presence !== "online" ? "floor not reporting" : null].filter(Boolean).join(" · ")
+    : "No narrated run in the work log yet. Runs started after the team's narrator was installed show up here.";
+  $("live-order").textContent = run?.order ? `“${run.order}”` : "";
+  const box = $("live-steps");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  patch(box, (run?.steps || []).map((s, si) => h("li", { class: `live__step live__step--${s.state}`, "data-key": `${run.started}:${si}` },
+    h("div", { class: "live__steptitle" }, h("span", { class: `ms-glyph ${STEP_LOOK[s.state].glyph}`, "aria-hidden": "true" }, STEP_LOOK[s.state].mark), h("b", {}, s.title)),
+    h("ul", { class: "live__lines" }, s.lines.map((l, li) => feedLine(l, "", String(li)))))));
+  if (atBottom || run?.running) box.scrollTop = box.scrollHeight;
+  $("live-summary").hidden = !run?.summary.length;
+  patch($("live-summary"), (run?.summary || []).map((t) => h("p", {}, t)));
+  $("live-stop").hidden = !run?.running;
+  $("live-stop").dataset.name = name;
+}
+
+document.addEventListener("click", (event) => {
+  const id = event.target.closest?.("[data-watch]")?.dataset.watch;
+  if (!id) return;
+  ui.watching = id;
+  liveDrawn = "";
+  drawLive(data.now + (Date.now() - data.at));
+  $("live").showModal();
+  $("live-steps").scrollTop = $("live-steps").scrollHeight;
+});
+$("live-close").addEventListener("click", () => $("live").close());
+$("live").addEventListener("close", () => { ui.watching = null; });
+$("live-stop").addEventListener("click", async () => {
+  const name = $("live-stop").dataset.name;
+  if (await ask(`Stop ${name}?`, "The run ends where it is. Whatever already ran stays done.", "Stop")) {
+    sendOrder({ action: "stop", agentId: ui.watching }, `${name} is being stopped.`);
+  }
+});
+
+// ---- decisions (the ledger) ----
+
+async function loadLedger(older = false) {
+  const q = new URLSearchParams();
+  if (ui.ledgerStaff) q.set("staff", ui.ledgerStaff);
+  if (ui.ledgerKind) q.set("kind", ui.ledgerKind);
+  if (older && ledger?.lines.length) q.set("before", String(ledger.lines.at(-1).seq));
+  const page = await api(`/api/ledger?${q}`);
+  ledger = older ? { ...page, lines: [...ledger.lines, ...page.lines], older: true } : page;
+  drawLedger();
+}
+
+function drawLedger() {
+  if (!ledger || !data) return;
+  const now = data.now + (Date.now() - data.at);
+  const sig = JSON.stringify([ui.ledgerStaff, ui.ledgerKind, ledger.more, ledger.lines.map((l) => l.seq), Math.floor(now / 60_000)]);
+  if (sig === ledgerDrawn) return;
+  ledgerDrawn = sig;
+  const names = ledger.staff.map((s) => s.name);
+  if (ui.ledgerStaff && !names.includes(ui.ledgerStaff)) names.push(ui.ledgerStaff);
+  patch($("ledger-chips"), [["", "Everyone"], ...names.map((n) => [n, n])].map(([id, label]) =>
+    h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-staff": id, "aria-pressed": String(ui.ledgerStaff === id) }, label)));
+  for (const b of $("ledger-kind").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.kind === ui.ledgerKind));
+  const days = buildLedger(ledger.lines, now);
+  patch($("ledger-list"), (days.length
+    ? days.map((d) => h("section", { class: "stack-3" },
+      h("h2", { class: "ms-label section-head" }, d.name),
+      h("div", { class: "ms-cmds" }, d.items.map((l) => h("div", { class: "ms-cmd" },
+        pill(l.pill, l.glyph, l.state, l.mark),
+        h("div", { class: "ms-cmd__body" },
+          h("span", { class: "ms-cmd__what" }, h("span", { class: "ms-meta ledger__kind" }, l.kind), " ", h("b", {}, l.title)),
+          l.note ? h("span", { class: "order__quote" }, l.note) : null,
+          h("span", { class: "ms-meta" }, l.meta)))))))
+    : [empty("No decisions yet", ui.ledgerStaff || ui.ledgerKind
+      ? "Nothing recorded for this filter. Choose Everyone and All to see every line."
+      : "Proposals approved or declined and instructions given to staff are recorded here from now on.")]));
+  $("ledger-more").hidden = !ledger.more;
+}
+
+$("ledger-chips").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-staff]");
+  if (!b) return;
+  ui.ledgerStaff = b.dataset.staff;
+  loadLedger().catch(() => flash("The hub did not answer. Try again.", true));
+});
+
+$("ledger-kind").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-kind]");
+  if (!b) return;
+  ui.ledgerKind = b.dataset.kind;
+  loadLedger().catch(() => flash("The hub did not answer. Try again.", true));
+});
+
+$("ledger-more").addEventListener("click", () => loadLedger(true).catch(() => flash("The hub did not answer. Try again.", true)));
+
+// Links from staff cards and the attention list: open a tab already filtered.
+document.addEventListener("click", (event) => {
+  const author = event.target.closest?.("a[data-author]")?.dataset.author;
+  if (author) ui.proposalAuthor = author;
+  const staff = event.target.closest?.("a[data-history]")?.dataset.history;
+  if (staff !== undefined) {
+    ui.ledgerStaff = staff;
+    ledger = null;
+  }
+});
+
+$("proposals-chips").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-author]");
+  if (!b) return;
+  ui.proposalAuthor = b.dataset.author;
+  drawProposals(data.now + (Date.now() - data.at));
+});
+
+$("view-proposals").addEventListener("toggle", (event) => {
+  const id = event.target.dataset?.proposal;
+  if (!id) return;
+  if (event.target.open) openProposals.add(id);
+  else openProposals.delete(id);
+}, true);
+
+$("view-proposals").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-decide]");
+  if (!button) return;
+  const id = button.dataset.decide;
+  const approve = button.dataset.approve === "yes";
+  // Reversing a decision already sent to the floor is asked about first.
+  if (button.dataset.flip && !await ask(approve ? "Approve instead?" : "Decline instead?",
+    "This replaces the decision already written back to the floor. Staff may have acted on it.", approve ? "Approve" : "Decline")) return;
+  button.disabled = true;
+  try {
+    await api("/api/proposals/decide", { id, approve, note: document.getElementById(`note-${id}`)?.value || "" });
+    flash(approve ? "Approved. The floor will write the decision next to the proposal." : "Declined. The floor will write the decision next to the proposal.");
+  } catch {
+    button.disabled = false;
+    return flash("The hub did not take that. Try again.", true);
+  }
+  refresh();
+});
 
 function drawDirectory(now) {
   const dir = buildDirectory({ agents: data.agents, floors: data.floors, now });
   $("dir-summary").textContent = dir.staffCount
     ? `${dir.staffCount} on staff · ${dir.deptCount} ${dir.deptCount === 1 ? "department" : "departments"} · ${dir.places.length} ${dir.places.length === 1 ? "place" : "places"}`
     : "";
-  $("dir-depts").replaceChildren(...(dir.departments.length
+  patch($("dir-depts"), (dir.departments.length
     ? dir.departments.map((d) => h("div", { class: "stack-3" },
       h("h3", { class: `org__h3${d.unset ? " is-out" : ""}` }, d.name, h("span", { class: "ms-meta" }, ` · ${d.members.length}`)),
       d.unset && owner() ? h("p", { class: "ms-meta" }, "Give them a department with Edit profile on the Staff tab.") : null,
@@ -370,7 +720,7 @@ function drawDirectory(now) {
           h("td", {}, pill(m.pill, m.glyph, m.state)),
           owner() ? h("td", { class: "equip__act" }, h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--row", "data-edit": m.id, "aria-label": `Edit profile for ${m.name}` }, "Edit")) : null)))))))
     : [empty("Nobody on staff yet", "When the owner marks something found on a floor as staff, it is listed here by department.")]));
-  $("dir-places").replaceChildren(...(dir.places.length
+  patch($("dir-places"), (dir.places.length
     ? dir.places.map((p) => h("div", { class: "ms-cmd" },
       pill(p.pill, p.glyph, p.status),
       h("div", { class: "ms-cmd__body" },
@@ -389,9 +739,15 @@ function showTab(tab) {
   }
   $("view-staff").hidden = ui.tab !== "staff";
   $("view-org").hidden = ui.tab !== "org";
+  $("view-proposals").hidden = ui.tab !== "proposals";
+  $("view-decisions").hidden = ui.tab !== "decisions";
+  $("view-settings").hidden = ui.tab !== "settings";
   $("staff-actions").hidden = ui.tab !== "staff";
   $("page-title").textContent = TABS[ui.tab];
   document.title = `${TABS[ui.tab]} · ${siteName}`;
+  if (ui.tab === "settings" && me) loadSettings();
+  if (ui.tab === "decisions" && me) loadLedger().catch(() => null);
+  if (ui.tab === "proposals" && data) drawProposals(data.now + (Date.now() - data.at));
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
@@ -414,17 +770,35 @@ $("density").addEventListener("click", (event) => {
   if (!choice) return;
   ui.density = choice;
   for (const b of $("density").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.density === choice));
-  try { localStorage.setItem("density", choice); } catch { /* storage blocked */ }
+  try { localStorage.setItem("staffView", choice); } catch { /* storage blocked */ }
   draw();
 });
 
 // Remember which work logs are open across redraws.
 $("floors").addEventListener("toggle", (event) => {
-  const id = event.target.dataset?.log;
-  if (!id) return;
-  if (event.target.open) ui.openLogs.add(id);
-  else ui.openLogs.delete(id);
+  const { log, menu } = event.target.dataset || {};
+  const set = log ? ui.openLogs : menu ? ui.openMenus : null;
+  if (!set) return;
+  if (event.target.open) set.add(log || menu);
+  else set.delete(log || menu);
 }, true);
+
+// A card's More menu closes on a choice, a click elsewhere or Escape.
+const closeMenus = (except = null) => {
+  for (const d of document.querySelectorAll("details.more[open]")) if (d !== except) d.open = false;
+};
+document.addEventListener("click", (event) => {
+  const menu = event.target.closest?.("details.more");
+  closeMenus(menu && !event.target.closest(".more__menu") ? menu : null);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const menu = document.activeElement?.closest?.("details.more[open]");
+  if (menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  }
+});
 
 // ---- direction ----
 
@@ -476,14 +850,14 @@ $("floors").addEventListener("submit", async (event) => {
   }
 });
 
-$("floors").addEventListener("click", (event) => {
+$("floors").addEventListener("click", async (event) => {
   const button = event.target.closest("[data-act]");
   if (!button) return;
   const { act, id, name } = button.dataset;
-  const ask = act === "stop"
-    ? `Pull ${name} off the job? They stop what they are doing.`
-    : `Start ${name} over? They stop and begin again from the start.`;
-  if (confirm(ask)) sendOrder({ action: act, agentId: id }, act === "stop" ? `${name} is being pulled off the job.` : `${name} is starting over.`);
+  const sure = act === "stop"
+    ? await ask(`Stop ${name}?`, "They stop what they are doing. Whatever already ran stays done.", "Stop")
+    : await ask(`Start ${name} over?`, "They stop and begin again from the start.", "Start over");
+  if (sure) sendOrder({ action: act, agentId: id }, act === "stop" ? `${name} is being stopped.` : `${name} is starting over.`);
 });
 
 $("attention-list").addEventListener("click", async (event) => {
@@ -620,6 +994,11 @@ $("diag-form").addEventListener("submit", async (event) => {
 
 // ---- adding a floor (owner) ----
 
+document.addEventListener("click", (event) => {
+  const id = event.target.closest?.("[data-open]")?.dataset.open;
+  if (id) $(id).click();
+});
+
 $("floor-open").addEventListener("click", async () => {
   $("addfloor-cmd").textContent = "…";
   $("addfloor-expires").textContent = "";
@@ -704,19 +1083,183 @@ $("profile-form").addEventListener("submit", async (event) => {
   }
 });
 
+// ---- settings ----
+
+const SETTINGS_ERRORS = {
+  owner_only: "Only an owner can change this.",
+  not_yourself: "You cannot disable your own account. Ask another owner.",
+  wrong_password: "That is not your current password.",
+  unknown_user: "That account no longer exists.",
+  unknown_floor: "That floor is already revoked.",
+};
+
+function settingsError(id, err) {
+  const el = $(id);
+  el.textContent = err.message || "The hub did not save that. Try again.";
+  el.hidden = false;
+}
+
+// Like api(), but carries the hub's own explanation of a refusal.
+async function post(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(SETTINGS_ERRORS[out.error] || out.message || "The hub did not save that. Try again."), { status: res.status });
+  return out;
+}
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error("That file could not be read."));
+    r.readAsDataURL(file);
+  });
+}
+
+const resetFor = { username: null };
+
+async function loadSettings() {
+  $("settings-owner").hidden = !owner();
+  if (!owner()) return;
+  let s;
+  try {
+    s = await api("/api/settings");
+  } catch {
+    return flash("The hub did not send its settings. Try again.", true);
+  }
+  const f = $("site-form").elements;
+  f.name.value = s.site.name;
+  f.accent.value = s.site.accent;
+  f.logo.value = "";
+  f.removeLogo.checked = false;
+  $("site-logo-remove-row").hidden = !s.site.hasLogo;
+
+  $("people").replaceChildren(...s.users.map((u) => h("tr", {},
+    h("td", {}, u.displayName),
+    h("td", {}, u.username),
+    h("td", {}, u.role),
+    h("td", {}, u.disabledAt ? "Disabled" : "Active"),
+    h("td", { class: "is-right" },
+      h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-reset": u.username }, "Reset password"),
+      u.username === me.username ? null
+        : h("button", { type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact", "data-disable": u.username, "data-to": String(!u.disabledAt) }, u.disabledAt ? "Enable" : "Disable")))));
+
+  const now = Date.now();
+  $("settings-floors").replaceChildren(...(s.floors.length ? s.floors.map((fl) => h("tr", {},
+    h("td", {}, fl.id),
+    h("td", {}, fl.revokedAt ? "Revoked" : fl.presence),
+    h("td", {}, fl.lastReport ? `${span(now - fl.lastReport)} ago` : "never"),
+    h("td", { class: "is-right" }, fl.revokedAt ? null
+      : h("button", { type: "button", class: "ms-btn ms-btn--danger ms-btn--compact", "data-revoke": fl.id }, "Revoke"))))
+    : [h("tr", {}, h("td", { colspan: "4" }, "No floors yet."))]));
+
+  const PROVIDER = { connected: "Connected", revoked: "Revoked by your provider", none: "Not connected" };
+  $("hub-facts").replaceChildren(
+    h("dt", {}, "Version"), h("dd", {}, s.hub.version),
+    h("dt", {}, "Provider"), h("dd", {}, PROVIDER[s.hub.provider] + (s.hub.url ? ` · ${s.hub.url}` : "")),
+    ...(s.hub.hubId ? [h("dt", {}, "Hub id"), h("dd", {}, s.hub.hubId)] : []),
+  );
+}
+
+$("site-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  $("site-error").hidden = true;
+  const body = { name: f.name.value, accent: f.accent.value };
+  try {
+    const file = f.logo.files[0];
+    if (file) {
+      if (file.size > 28_000) throw new Error("The logo must be under 28 KB.");
+      body.logo = await readFile(file);
+    } else if (f.removeLogo.checked) body.logo = null;
+    await post("/api/settings/site", body);
+    location.reload(); // the name, accent and logo appear on every part of the page
+  } catch (err) {
+    settingsError("site-error", err);
+  }
+});
+
+$("user-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  $("user-error").hidden = true;
+  try {
+    const out = await post("/api/users", { displayName: f.displayName.value, username: f.username.value, role: f.role.value, password: f.password.value });
+    event.target.reset();
+    flash(`${out.user.displayName} can now sign in as ${out.user.username}.`);
+    loadSettings();
+  } catch (err) {
+    settingsError("user-error", err);
+  }
+});
+
+$("view-settings").addEventListener("click", async (event) => {
+  const b = event.target.closest("button");
+  if (!b) return;
+  try {
+    if (b.dataset.disable) {
+      if (b.dataset.to === "true" && !await ask(`Disable ${b.dataset.disable}?`, "They are signed out at once and cannot sign in until an owner enables them again.", "Disable")) return;
+      await post("/api/users/disable", { username: b.dataset.disable, disabled: b.dataset.to === "true" });
+      flash(b.dataset.to === "true" ? `${b.dataset.disable} is disabled and signed out.` : `${b.dataset.disable} can sign in again.`);
+      loadSettings();
+    } else if (b.dataset.revoke) {
+      if (!await ask(`Revoke floor ${b.dataset.revoke}?`, "The hub stops accepting its reports at once. To bring it back, add it again.", "Revoke")) return;
+      await post("/api/floors/revoke", { id: b.dataset.revoke });
+      flash(`Floor ${b.dataset.revoke} is revoked.`);
+      loadSettings();
+      refresh();
+    } else if (b.dataset.reset) {
+      resetFor.username = b.dataset.reset;
+      $("reset-title").textContent = `Reset password for ${b.dataset.reset}`;
+      $("reset-form").reset();
+      $("reset-error").hidden = true;
+      $("reset").showModal();
+    }
+  } catch (err) {
+    flash(err.message, true);
+  }
+});
+
+$("reset-cancel").addEventListener("click", () => $("reset").close());
+$("reset-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await post("/api/users/password", { username: resetFor.username, password: event.target.elements.password.value });
+    $("reset").close();
+    if (resetFor.username === me.username) return showSignIn("Your password was changed. Sign in with the new one.");
+    flash(`${resetFor.username} is signed out and can sign in with the new password.`);
+  } catch (err) {
+    settingsError("reset-error", err);
+  }
+});
+
+$("mypass-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  $("mypass-error").hidden = true;
+  try {
+    await post("/api/me/password", { current: f.current.value, password: f.password.value });
+    event.target.reset();
+    showSignIn("Your password was changed. Sign in with the new one.");
+  } catch (err) {
+    settingsError("mypass-error", err);
+  }
+});
+
 // ---- start ----
 
 async function start() {
   try {
-    const saved = localStorage.getItem("density");
-    if (saved === "compact") $("density").querySelector('[data-density="compact"]').click();
+    // The view chosen last; the live wall when there is none.
+    const saved = localStorage.getItem("staffView") || "live";
+    $("density").querySelector(`[data-density="${saved}"]`)?.click();
   } catch { /* storage blocked */ }
 
   const site = await api("/api/site").catch(() => ({ name: null }));
   setupNeeded = site.setupNeeded === true;
-  const name = site.name || "Adsumus";
+  const name = site.name || "Switchboard";
   for (const id of ["site-name", "signin-site"]) $(id).textContent = name;
-  // A site with no name yet keeps the Adsumus mark the page ships with.
+  // A site with no name yet keeps the Switchboard mark the page ships with.
   for (const id of ["site-logo", "signin-logo"]) {
     if (site.hasLogo) $(id).replaceChildren(h("img", { class: "logo-img", src: "/logo", alt: "" }));
     else if (site.name) $(id).textContent = initials(name);

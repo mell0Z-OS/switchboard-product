@@ -193,6 +193,13 @@ export class Auth {
     this.q.dropUserSessions.run(row.id);
   }
 
+  // True when this is the person's current password (for changing your own).
+  async passwordMatches(username, password) {
+    const row = this.q.user.get(String(username || "").trim().toLowerCase());
+    if (!row || typeof password !== "string") return false;
+    return verifyPassword(password.slice(0, MAX_PASSWORD), row.password_hash).catch(() => false);
+  }
+
   setDisabled(username, disabled) {
     const row = this.q.user.get(String(username || "").trim().toLowerCase());
     if (!row) throw new Error(`no account named ${username}`);

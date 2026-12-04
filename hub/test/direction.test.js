@@ -38,7 +38,7 @@ async function hub() {
 
 test("which orders wait for the owner", () => {
   const manager = (action, message) => holdReason({ role: "manager", action, message });
-  assert.equal(manager("stop"), "pulls staff off the job");
+  assert.equal(manager("stop"), "stops staff");
   assert.equal(manager("restart"), "starts staff over");
   assert.equal(manager("broadcast", "lunch at noon"), "goes to all staff");
   assert.equal(manager("direct", "Send the weekly summary to the whole family list."), "may send something outside the company");
@@ -113,7 +113,7 @@ test("a declined order is never delivered and says who declined it", async () =>
   assert.equal((await h.post("/api/signoff", { id, approve: false }, h.owner)).status, 200);
   assert.deepEqual(await h.delivered(), []);
   const row = (await h.orders(h.manager)).commands[0];
-  assert.deepEqual([row.state, row.ok, row.output, row.decidedBy, row.risk], ["declined", false, "Declined by Ethan", "ethan", "pulls staff off the job"]);
+  assert.deepEqual([row.state, row.ok, row.output, row.decidedBy, row.risk], ["declined", false, "Declined by Ethan", "ethan", "stops staff"]);
   // A floor cannot revive it, or jump a waiting order, by reporting a result or an ack.
   await h.report({ acks: [id], results: [{ id, ok: true, output: "did it anyway" }] });
   assert.deepEqual([(await h.orders(h.manager)).commands[0].state, (await h.orders(h.manager)).commands[0].output], ["declined", "Declined by Ethan"]);

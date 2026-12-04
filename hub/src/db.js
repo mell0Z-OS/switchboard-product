@@ -178,6 +178,54 @@ const MIGRATIONS = [
   -- When a timer starts an agent: its next and last run, as JSON.
   ALTER TABLE agents ADD COLUMN schedule TEXT;
   `,
+  `
+  -- Action proposals: changes staff want made but may not make themselves,
+  -- written as files on a floor. The floor keeps this table in step with its
+  -- proposals folder; the owner's decision goes back to the floor as a file.
+  CREATE TABLE proposals (
+    machine       TEXT NOT NULL,
+    file          TEXT NOT NULL,
+    sha           TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    author        TEXT,
+    body          TEXT NOT NULL,
+    status        TEXT,
+    updated_at    INTEGER NOT NULL,
+    decision      TEXT CHECK (decision IN ('approved', 'declined')),
+    decision_note TEXT,
+    decided_by    TEXT,
+    decided_name  TEXT,
+    decided_at    INTEGER,
+    PRIMARY KEY (machine, file)
+  ) STRICT;
+  `,
+  `
+  -- The decision ledger: every decision about staff work, append only. A
+  -- proposal or work order can leave its own table (the file is deleted, the
+  -- order is trimmed); its ledger lines stay. sha is the SHA-256 of the
+  -- proposal text the line was about. On proposals, body_sha is that hash for
+  -- the current text (the floor's sha also covers the status note) and
+  -- decided_sha for the text the owner decided on, so a proposal rewritten
+  -- after its decision shows up.
+  CREATE TABLE ledger (
+    seq      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       INTEGER NOT NULL,
+    kind     TEXT NOT NULL CHECK (kind IN ('proposal', 'order')),
+    event    TEXT NOT NULL,
+    subject  TEXT NOT NULL,
+    title    TEXT NOT NULL,
+    staff    TEXT,
+    machine  TEXT,
+    by       TEXT,
+    by_name  TEXT,
+    note     TEXT,
+    sha      TEXT
+  ) STRICT;
+  CREATE INDEX ledger_staff ON ledger (staff, seq);
+  ALTER TABLE proposals ADD COLUMN body_sha TEXT;
+  ALTER TABLE proposals ADD COLUMN decided_sha TEXT;
+  ALTER TABLE proposals ADD COLUMN risk TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

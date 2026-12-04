@@ -1,7 +1,7 @@
 // The Staff page's view logic (public/staff.js), which has no DOM in it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildView, initials, span, staffMember, workOrder } from "../public/staff.js";
+import { buildLedger, buildProposals, buildView, initials, livePanel, liveRun, proposalStage, span, staffMember, workOrder } from "../public/staff.js";
 
 const NOW = 10_000_000;
 const agent = (machine, name, extra = {}) => ({
@@ -52,7 +52,7 @@ test("work orders use the product's words", () => {
   assert.match(waiting.meta, /starts at the next check-in/);
 
   const failed = workOrder(command({ action: "stop", state: "failed", ok: false, output: "failed" }), NOW);
-  assert.deepEqual([failed.state, failed.failed, failed.action, failed.output], ["Not done", true, "Pull off the job", ""]);
+  assert.deepEqual([failed.state, failed.failed, failed.action, failed.output], ["Not done", true, "Stop", ""]);
   assert.equal(workOrder(command({ action: "broadcast", state: "acked" }), NOW).action, "All-staff memo");
 });
 
@@ -75,7 +75,7 @@ test("floors show enrolled machines, grouped staff, and honest empty states", ()
   assert.equal(view.floors[0].empty, true);
   assert.deepEqual(view.floors[1].staff.map((m) => m.name), ["archivist", "copilot"]);
   assert.equal(view.summary, "4 on staff · 4 floors, 1 open");
-  assert.deepEqual(view.tiles.map((t) => [t.label, t.value]), [["Busy", "1"], ["Available", "1"], ["Out", "2"], ["Sign-offs", "0"], ["Not done 24h", "1"], ["Instructions 24h", "1"]]);
+  assert.deepEqual(view.tiles.map((t) => [t.label, t.value]), [["Busy", "1"], ["Available", "1"], ["Out", "2"], ["Proposals", "0"], ["Sign-offs", "0"], ["Not done 24h", "1"], ["Instructions 24h", "1"]]);
   assert.deepEqual(view.chips.map((c) => c.label), ["All 4", "Busy 1", "Available 1", "Out 2"]);
   assert.deepEqual(view.attention.map((a) => a.kind), ["failed", "out", "out"]);
 
@@ -204,7 +204,7 @@ test("a timer-started agent is On a schedule between runs and Busy during one", 
 test("old work orders leave the 24h tiles but stay in the list", () => {
   const old = command({ id: "cmd_old", createdAt: NOW - 25 * 3600_000, state: "failed", ok: false });
   const view = buildView({ commands: [command(), old], now: NOW });
-  assert.deepEqual(view.tiles.slice(4).map((t) => t.value), ["0", "1"]);
+  assert.deepEqual(view.tiles.slice(5).map((t) => t.value), ["0", "1"]);
   assert.equal(view.orders.length, 2);
   assert.equal(view.attention.length, 0);
 });
@@ -218,4 +218,111 @@ test("a Claude Code subagent is on call while its floor checks in, and Out when 
   assert.equal(staffMember(sub({ detail: null }), NOW).task, "On call through Claude Code.");
   const gone = staffMember(sub({ presence: "offline", lastSeen: NOW - 3600_000 }), NOW);
   assert.equal(gone.state, "Out");
+});
+
+const proposal = (file, extra = {}) => ({
+  id: `hq/${file}`, machine: "hq", file, title: file, author: file.split("-2026")[0], body: "", status: null, risk: null,
+  changedSinceDecided: false, updatedAt: NOW - 3600_000, decision: null, decidedAt: null, ...extra,
+});
+
+test("proposals: what needs the owner comes riskiest then oldest, approved work stays open until reported back", () => {
+  const list = [
+    proposal("registrar-2026-11-25-a.md", { risk: "low", updatedAt: NOW - 9_000_000 }),
+    proposal("sentinel-2026-11-25-b.md", { risk: "high" }),
+    proposal("sentinel-2026-11-25-c.md", { decision: "approved", decidedAt: NOW - 1000 }),
+    proposal("sentinel-2026-11-25-d.md", { decision: "approved", decidedAt: NOW - 2000, status: "Applied.\n" }),
+    proposal("fleet-steward-2026-11-25-e.md", { decision: "approved", changedSinceDecided: true }),
+    proposal("fleet-steward-2026-11-25-f.md", { decision: "declined" }),
+  ];
+  assert.deepEqual(list.map(proposalStage), ["waiting", "waiting", "approved", "reported", "changed", "declined"]);
+  const all = buildProposals(list);
+  assert.deepEqual(all.needs.map((p) => p.file[0]), ["s", "f", "r"]);
+  assert.deepEqual(all.open.map((p) => p.file), ["sentinel-2026-11-25-c.md"]);
+  assert.equal(all.closed.length, 2);
+  assert.equal(all.waiting, 3);
+  assert.deepEqual(all.chips.map((c) => c.label), ["All 6", "fleet-steward · 1 waiting", "registrar · 1 waiting", "sentinel · 1 waiting"]);
+  const one = buildProposals(list, { author: "sentinel" });
+  assert.deepEqual([one.needs.length, one.open.length, one.closed.length], [1, 1, 1]);
+  assert.equal(one.chips.find((c) => c.pressed).id, "sentinel");
+});
+
+test("waiting proposals reach the Staff tab: a tile, one attention line, and a count on the author's card", () => {
+  const view = buildView({
+    agents: [agent("hq", "sentinel"), agent("hq", "registrar")],
+    floors: [{ id: "hq", presence: "online", lastReport: NOW }],
+    proposals: [proposal("sentinel-2026-11-25-b.md"), proposal("sentinel-2026-11-25-c.md", { decision: "approved" })],
+    now: NOW,
+  });
+  assert.deepEqual(view.tiles.find((t) => t.label === "Proposals").value, "1");
+  assert.deepEqual(view.attention[0], { kind: "proposals", text: "1 proposal waits for your decision", meta: "sentinel" });
+  const staff = view.floors[0].staff;
+  assert.deepEqual(staff.map((m) => [m.reportedAs, m.proposals]), [["registrar", 0], ["sentinel", 1]]);
+});
+
+test("ledger lines group by day and say who decided", () => {
+  const days = buildLedger([
+    { seq: 3, at: NOW - 1000, kind: "proposal", event: "approved", title: "Swap PSU", staff: "fleet-steward", machine: "hq", byName: "Ethan", note: "Weekend." },
+    { seq: 2, at: NOW - 2000, kind: "order", event: "sent", title: "All-staff memo: hi", staff: null, machine: null, byName: "Ethan", note: null },
+    { seq: 1, at: NOW - 3 * 86_400_000, kind: "order", event: "failed", title: "Instructions: x", staff: "sentinel", machine: "hq", byName: null, note: "boom" },
+  ], NOW);
+  assert.deepEqual(days.map((d) => [d.name, d.items.length]).slice(0, 1), [["Today", 2]]);
+  assert.equal(days.length, 2);
+  const [approved, memo] = days[0].items;
+  assert.deepEqual([approved.state, approved.note], ["Approved", "Weekend."]);
+  assert.match(approved.meta, /^fleet-steward · by Ethan · floor hq · /);
+  assert.match(memo.meta, /^all staff · by Ethan · /);
+  assert.deepEqual([days[1].items[0].state, days[1].items[0].meta.split(" · ")[1]], ["Not done", "from the floor"]);
+});
+
+test("a narrated run reads as steps: the newest order only, the step under way, and where the gate stopped it", () => {
+  const t0 = Date.parse("2026-11-25T10:00:00Z");
+  const logs = [
+    "=== 2026-11-25T09:00:00+00:00 order ===", "old order", "=== working ===", "■ done in 0m10s",
+    "=== 2026-11-25T10:00:00+00:00 order ===", "Apply sentinel-2026-11-25-x.md", "=== working ===",
+    "▶ started · model claude-opus-5-5",
+    "§ STEP 1: confirm the host", "$ hostname", "✓ HQ",
+    "§ STEP 2: restart melloneye", "$ sudo systemctl restart melloneye",
+  ];
+  let run = liveRun(logs, t0 + 125_000);
+  assert.deepEqual([run.order, run.running, run.outcome, run.elapsed, run.current, run.commands], ["Apply sentinel-2026-11-25-x.md", true, "Working", "2m", "STEP 2: restart melloneye", 2]);
+  assert.deepEqual(run.steps.map((s) => [s.title, s.state]), [["Getting started", "done"], ["STEP 1: confirm the host", "done"], ["STEP 2: restart melloneye", "active"]]);
+
+  run = liveRun([...logs, "⛔ Blocked: not quoted in the proposal", "= Partly applied: step 2 blocked.", "■ done in 2m30s · $0.12"], t0 + 200_000);
+  assert.deepEqual([run.running, run.outcome, run.elapsed, run.end, run.blocks, run.summary], [false, "Stopped", "", "done in 2m30s · $0.12", 1, ["Partly applied: step 2 blocked."]]);
+  assert.equal(run.steps.at(-1).state, "stopped");
+  assert.equal(liveRun(["plain log line"]), null);
+});
+
+test("a member in the middle of a narrated run is Busy, even if the floor says only that their unit runs", () => {
+  const logs = ["=== 2026-11-25T10:00:00+00:00 order ===", "Health check", "=== working ===", "§ STEP 1: HQ", "$ uptime"];
+  const busy = staffMember(agent("hq", "fleet-steward", { logs }), Date.parse("2026-11-25T10:01:00Z"));
+  assert.deepEqual([busy.state, busy.task, busy.live.current], ["Busy", "Working on “Health check”", "STEP 1: HQ"]);
+  const done = staffMember(agent("hq", "fleet-steward", { logs: [...logs, "■ done in 1m00s"] }), Date.parse("2026-11-25T10:02:00Z"));
+  assert.equal(done.state, "Available");
+  const away = staffMember(agent("hq", "fleet-steward", { logs, presence: "offline" }), Date.parse("2026-11-25T10:02:00Z"));
+  assert.equal(away.state, "Out");
+});
+
+test("live wall panels: the step under way, a step track, and the newest lines of the run", () => {
+  const logs = [
+    "=== 2026-11-25T10:00:00+00:00 order ===", "brief", "=== working ===", "▶ started",
+    "§ STEP 1: read reports", ...Array.from({ length: 10 }, (_, i) => `◇ read r${i}.md`),
+    "§ STEP 2: write the brief", "✎ reports/chief-of-staff/brief.md",
+  ];
+  const m = staffMember(agent("hq", "chief-of-staff", { logs }), Date.parse("2026-11-25T10:03:00Z"));
+  const p = livePanel(m);
+  assert.equal(p.headline, "STEP 2: write the brief");
+  assert.deepEqual(p.steps.map((s) => s.state), ["done", "active"]);
+  assert.equal(p.feed.length, 8);
+  assert.deepEqual(p.feed.at(-1), { kind: "write", text: "reports/chief-of-staff/brief.md" });
+  assert.equal(p.lines, 12);
+  assert.match(p.meta, /^3m so far · 11 actions · checked in/);
+  const idle = livePanel(staffMember(agent("hq", "registrar", { logs: ["plain line"] }), Date.parse("2026-11-25T10:03:00Z")));
+  assert.deepEqual([idle.run, idle.feed], [null, [{ kind: "say", text: "plain line" }]]);
+});
+
+test("a member started per order is on call between orders, not out", () => {
+  const idle = staffMember(agent("hq", "registrar", { status: "stopped", can: ["direct", "stop"] }), NOW);
+  assert.deepEqual([idle.state, idle.task], ["Available", "On call. Starts when given instructions."]);
+  assert.equal(staffMember(agent("hq", "backup", { status: "stopped", can: ["stop"] }), NOW).state, "Out");
 });
