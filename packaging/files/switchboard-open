@@ -5,7 +5,22 @@
 #   Firefox: a profile kept only for Switchboard, with tabs and toolbars hidden,
 #            in its own window class so the panel shows it as its own app.
 #   Anything else: the default browser.
-URL="$(cat /etc/switchboard/hub-url 2>/dev/null || echo http://localhost:7420)/"
+#
+# The hub's address comes from /etc/switchboard/hub-url, which the installer writes. A hub
+# set up by hand may not have one, so fall back to the address the hub listens on (hub.env):
+# a hub told to listen on its LAN address only does not answer on localhost.
+ETC="${SWITCHBOARD_ETC:-/etc/switchboard}"
+hub_url() {
+  if [ -s "$ETC/hub-url" ]; then cat "$ETC/hub-url"; return; fi
+  host=$(sed -n 's/^SWITCHBOARD_HOST=//p' "$ETC/hub.env" 2>/dev/null | tail -n 1)
+  port=$(sed -n 's/^SWITCHBOARD_PORT=//p' "$ETC/hub.env" 2>/dev/null | tail -n 1)
+  case "$host" in
+    "" | 0.0.0.0 | ::) host=localhost ;;
+    *:*) host="[$host]" ;;
+  esac
+  echo "http://$host:${port:-7420}"
+}
+URL="$(hub_url | sed 's#/*$##')/"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/switchboard"
 
 for b in chromium chromium-browser google-chrome google-chrome-stable brave-browser microsoft-edge vivaldi; do

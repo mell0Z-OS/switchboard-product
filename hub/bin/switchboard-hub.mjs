@@ -55,6 +55,7 @@ import { Connectors } from "../src/connectors.js";
 import { createApp } from "../src/app.js";
 import { Setup } from "../src/setup.js";
 import { observeLan } from "../src/lan.js";
+import { hubAddress } from "../src/hub-address.js";
 import { backup, check, restore } from "../src/backup.js";
 import { startLogbook } from "../src/logbook.js";
 import { serve } from "../../shared/server.js";
@@ -273,14 +274,7 @@ async function main(argv) {
     const link = new ProviderLink(db);
     const backend = link.status().url || process.env.SWITCHBOARD_BACKEND;
     if (!backend) throw new Error("this hub is not connected to a provider, so there is no installer to point at");
-    let hub = flag(rest, "--hub");
-    if (!hub) {
-      try {
-        hub = readFileSync("/etc/switchboard/hub-url", "utf8").trim();
-      } catch {
-        hub = `http://localhost:${process.env.SWITCHBOARD_PORT || 7420}`;
-      }
-    }
+    const hub = flag(rest, "--hub") || hubAddress();
     const { code, expiresAt } = new Setup(db).issueJoinCode("hub command line");
     console.log(`Run this on the new machine, as the person whose agents it reports (works once, until ${new Date(expiresAt).toLocaleTimeString()}):`);
     console.log(`  curl -fsSL ${backend}/install.sh | sudo sh -s -- floor --hub ${hub.replace(/\/+$/, "")} --code ${code}`);
