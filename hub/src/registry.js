@@ -150,6 +150,7 @@ function publicAgent(row, now) {
     assignments: JSON.parse(row.assignments),
     can: row.can === null ? null : JSON.parse(row.can),
     schedule: row.schedule ? JSON.parse(row.schedule) : null,
+    answers: row.answers === 1,
   };
 }
 

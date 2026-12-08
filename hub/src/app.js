@@ -23,6 +23,7 @@ import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
 import { Diagnostics } from "./diagnostics.js";
 import { Support } from "./support.js";
+import { Lead } from "./lead.js";
 import { finalizer } from "../../shared/http.js";
 
 export const APP = "switchboard-hub";
@@ -48,7 +49,7 @@ function sessionCookie(request, value, maxAgeSec) {
 
 // link is the hub's ProviderLink; backendUrl is where its installer lives
 // (SWITCHBOARD_BACKEND), for enrolment from the wizard and floor join lines.
-export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null }) {
+export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null, conversation = null }) {
   const setup = new Setup(registry.db, { clock });
   const installRun = install || new InstallRun(registry.db, { clock });
   const joinFailures = new Map();
@@ -56,6 +57,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
   const proposals = new Proposals(registry.db, { clock });
+  const lead = new Lead(registry.db);
+  const agentById = (id) => decided.decorate(registry.agents(clock()).agents).find((a) => a.id === id);
   const ledger = registry.ledger;
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
@@ -304,6 +307,17 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       kind: url.searchParams.get("kind"),
     }))),
 
+    // The hub's lead (who the Conversation tab talks to) and the staff who
+    // apply changes. lead is null when none is set or it is not being reported.
+    "GET /api/lead": person(() => {
+      const set = lead.get();
+      const agent = set && agentById(set.agentId);
+      return json({
+        lead: agent ? { agentId: agent.id, name: agent.displayName, machine: agent.machine, answers: agent.answers } : null,
+        appliesChanges: lead.appliesChanges(),
+      });
+    }),
+
     // ---- settings (owner, never remote support) ----
 
     "GET /api/settings": owner(() => {
@@ -333,6 +347,36 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
         return json({ error: "invalid", message: err.message }, { status: 400 });
       }
       return json({ ok: true, name: site.name(), accent: site.accent(), hasLogo: Boolean(site.logo()) });
+    }),
+
+    // Body: { agentId }. null clears the lead. Only staff whose floor reports
+    // answers can lead, since the Conversation tab needs their replies back.
+    "POST /api/settings/lead": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const { agentId } = read.body;
+      if (agentId !== null) {
+        if (typeof agentId !== "string" || !agentId) return json({ error: "agent_required" }, { status: 400 });
+        const agent = agentById(agentId);
+        if (!agent) return json({ error: "unknown_agent" }, { status: 404 });
+        if (!isStaff(agent)) return json({ error: "not_staff" }, { status: 409 });
+        if (!agent.answers) return json({ error: "no_answers" }, { status: 409 });
+      }
+      const changed = (lead.get()?.agentId ?? null) !== agentId;
+      lead.set(agentId);
+      if (changed) conversation?.leadChanged(clock());
+      return json({ ok: true });
+    }),
+
+    // Body: { agentIds }. Ids the hub has not heard of are dropped.
+    "POST /api/settings/applies-changes": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      if (!Array.isArray(read.body.agentIds)) return json({ error: "agent_ids_required" }, { status: 400 });
+      const known = new Set(registry.agents(clock()).agents.map((a) => a.id));
+      const appliesChanges = [...new Set(read.body.agentIds.filter((id) => known.has(id)))];
+      lead.setAppliesChanges(appliesChanges);
+      return json({ ok: true, appliesChanges });
     }),
 
     // Body: { username, displayName, role, password }.
