@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createApp } from "../src/app.js";
 import { DisplayFeed } from "../src/display.js";
 import { Auth } from "../src/auth.js";
 import { openDb } from "../src/db.js";
 import { InstallRun } from "../src/install-run.js";
 import { Registry } from "../src/registry.js";
+import { Setup } from "../src/setup.js";
 import { Site } from "../src/site.js";
 import { ISSUES } from "../../shared/install-report.js";
 
@@ -598,4 +600,147 @@ test("over the real hub parts: a task, a failed order, an install issue and a qu
   body = feed.view(body.next, clock.now);
   assert.deepEqual(body.notices, [{ sub: "floor_quiet", machine: "laptop", since: lastReport }]);
   assert.equal(body.counts.floorsQuiet, 1);
+});
+
+// ---- GET /api/display ----
+// The endpoint over the real app, built the way api.test.js builds the hub.
+// The screen service reads it from the hub's own machine; nobody signs in.
+const TOKEN = "mellonbot-dev-token-000000000000";
+const PASSWORD = "correct horse battery";
+const LOCAL = { remoteAddress: "127.0.0.1" };
+const LAN = { remoteAddress: "192.168.1.50" };
+const JSON_TYPE = { "content-type": "application/json" };
+const BODY_KEYS = ["active", "counts", "events", "install", "next", "notices", "site", "version"];
+
+// owner: false leaves the hub un-set-up, for the test that walks the wizard.
+async function hub({ owner = true } = {}) {
+  const db = openDb(":memory:");
+  const time = { now: Date.parse("2026-12-07T12:00:00Z") };
+  const clock = () => time.now;
+  const auth = new Auth(db, { clock });
+  auth.importFloor("mellonbot", TOKEN);
+  if (owner) await auth.addUser({ username: "ethan", displayName: "Ethan", role: "owner", password: PASSWORD });
+  const site = new Site(db);
+  site.setName("Mellon Household");
+  const app = createApp({ registry: new Registry(db), auth, site, backendUrl: "https://switchboard.example.com", version: "v-123", clock });
+  return { app, db, time, setup: new Setup(db, { clock }) };
+}
+
+const call = (app, path, init, info = LAN) => app.fetch(new Request(`http://hub.lan:7420${path}`, init), info);
+
+const floorReport = (app, body) =>
+  call(app, "/api/report", { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, ...JSON_TYPE }, body: JSON.stringify(body) });
+
+const working = (id, title) => ({ agents: [{ name: "Researcher", status: "running", assignments: [{ id, title, status: "busy" }] }] });
+
+test("display answers on loopback, with no sign-in", async () => {
+  const { app } = await hub();
+  for (const remoteAddress of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+    const res = await call(app, "/api/display", {}, { remoteAddress });
+    assert.equal(res.status, 200, remoteAddress);
+    assert.match(res.headers.get("content-type"), /application\/json/);
+    const body = await res.json();
+    assert.deepEqual(Object.keys(body).sort(), BODY_KEYS, remoteAddress);
+    assert.equal(body.site, "Mellon Household");
+    assert.equal(body.version, "v-123");
+  }
+});
+
+test("display refuses the LAN, and no header can make a LAN caller loopback or the reverse", async () => {
+  const { app } = await hub();
+  const refused = await call(app, "/api/display", {}, LAN);
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: "forbidden" });
+
+  // The socket address is all that counts; forwarding headers are ignored.
+  const loopbackSaysLan = await call(app, "/api/display", { headers: { "x-forwarded-for": "192.168.1.50" } }, LOCAL);
+  assert.equal(loopbackSaysLan.status, 200);
+  const lanSaysLoopback = await call(app, "/api/display", { headers: { "x-forwarded-for": "127.0.0.1" } }, LAN);
+  assert.equal(lanSaysLoopback.status, 403);
+
+  const spoofed = { "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1", forwarded: "for=127.0.0.1", "x-forwarded-host": "localhost" };
+  assert.equal((await call(app, "/api/display", { headers: spoofed }, LAN)).status, 403);
+  // Asking for localhost by name changes nothing either.
+  assert.equal((await app.fetch(new Request("http://localhost:7420/api/display"), LAN)).status, 403);
+
+  // Other addresses, and no address at all (nothing says where it came from).
+  for (const remoteAddress of ["10.0.0.2", "fe80::1", "::ffff:192.168.1.50", ""]) {
+    assert.equal((await call(app, "/api/display", {}, { remoteAddress })).status, 403, remoteAddress);
+  }
+  assert.equal((await app.fetch(new Request("http://hub.lan:7420/api/display"))).status, 403);
+});
+
+test("display leaks no secrets: not the setup link, a join code, a floor token, a password or a device address", async () => {
+  const h = await hub({ owner: false });
+  const setupToken = h.setup.newToken();
+  assert.ok(setupToken.length >= 20);
+
+  // First-run wizard, as the installer's link would drive it.
+  const owner = { username: "ethan", displayName: "Ethan", password: PASSWORD, siteName: "Mellon Household", accent: "#0F6E6A" };
+  const done = await call(h.app, "/api/setup/finish", { method: "POST", headers: { ...JSON_TYPE, "x-setup-token": setupToken }, body: JSON.stringify(owner) });
+  assert.equal(done.status, 200);
+  const cookie = done.headers.get("set-cookie").split(";")[0];
+
+  // An issued floor join code.
+  const issued = await call(h.app, "/api/floors/code", { method: "POST", headers: { ...JSON_TYPE, cookie }, body: "{}" });
+  assert.equal(issued.status, 200);
+  const { code } = await issued.json();
+  assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+  // A device on the LAN, which the install view carries by name and address.
+  await h.app.install.tick({
+    observe: async () => ({ address: "192.168.1.5", gateway: "192.168.1.1", devices: [{ ip: "192.168.1.77", name: "study-laptop", type: "computer" }], scanLimited: false, mdns: true }),
+    owner: () => true,
+    enrolled: () => false,
+  });
+
+  // A floor reporting with its token, with work in progress.
+  assert.equal((await floorReport(h.app, working("s1", "drafting Q4 summary"))).status, 200);
+
+  const res = await call(h.app, "/api/display", {}, LOCAL);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.install.devices, 1, "the device is counted");
+  assert.equal(body.counts.busy, 1, "the report reached the feed");
+
+  const text = JSON.stringify(body);
+  for (const secret of [setupToken, code, code.replace("-", ""), TOKEN, PASSWORD, '"ip"', "192.168.", "study-laptop"]) {
+    assert.ok(!text.includes(secret), `the body must not contain ${secret}`);
+  }
+});
+
+test("since is a cursor over the real app: events from that seq on, and next is one past the last", async () => {
+  const { app, time } = await hub();
+  await call(app, "/api/display", {}, LOCAL); // the first look only records the state
+  for (const title of ["first task", "second task", "third task"]) {
+    time.now += 2_000;
+    assert.equal((await floorReport(app, working(title, title))).status, 200);
+    await call(app, "/api/display", {}, LOCAL); // every look turns what changed into events
+  }
+  const seen = async (query) => {
+    const res = await call(app, `/api/display${query}`, {}, LOCAL);
+    assert.equal(res.status, 200, query);
+    const body = await res.json();
+    return { seqs: body.events.map((e) => e.seq), next: body.next };
+  };
+
+  assert.deepEqual(await seen(""), { seqs: [1, 2, 3], next: 4 });
+  assert.deepEqual(await seen("?since=2"), { seqs: [2, 3], next: 4 });
+  assert.deepEqual(await seen("?since=4"), { seqs: [], next: 4 });
+  // Anything that is not a cursor reads as from the start.
+  for (const bad of ["abc", "-5", "", "NaN"]) {
+    assert.deepEqual(await seen(`?since=${bad}`), { seqs: [1, 2, 3], next: 4 }, `since=${bad}`);
+  }
+  const first = (await (await call(app, "/api/display?since=1", {}, LOCAL)).json()).events[0];
+  assert.deepEqual(first, { seq: 1, at: first.at, kind: "task_started", agent: "Researcher", machine: "mellonbot", task: "first task" });
+});
+
+test("the app carries the feed it serves", async () => {
+  const { app } = await hub();
+  assert.ok(app.display instanceof DisplayFeed);
+  await call(app, "/api/display", {}, LOCAL);
+  await floorReport(app, working("s1", "drafting Q4 summary"));
+  const served = await (await call(app, "/api/display", {}, LOCAL)).json();
+  assert.equal(served.events.length, 1);
+  assert.deepEqual(app.display.view(0), served);
 });

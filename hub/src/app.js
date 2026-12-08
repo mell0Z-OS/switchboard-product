@@ -22,6 +22,7 @@ import { Ledger } from "./ledger.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
+import { DisplayFeed } from "./display.js";
 import { Diagnostics } from "./diagnostics.js";
 import { Support } from "./support.js";
 import { finalizer } from "../../shared/http.js";
@@ -40,6 +41,9 @@ export const SECURITY_HEADERS = {
     "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
+// Where the screen service's requests come from: this machine, by socket.
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
 const isJson = (request) => /^application\/json\b/i.test(request.headers.get("content-type") || "");
 
 function sessionCookie(request, value, maxAgeSec) {
@@ -52,6 +56,7 @@ function sessionCookie(request, value, maxAgeSec) {
 export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null }) {
   const setup = new Setup(registry.db, { clock });
   const installRun = install || new InstallRun(registry.db, { clock });
+  const display = new DisplayFeed({ registry, auth, install: installRun, site, version, clock });
   const joinFailures = new Map();
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const decided = profiles || new Profiles(registry.db, { clock });
@@ -80,6 +85,16 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
 
     // The company name, for the sign-in page. Nothing else is public.
     "GET /api/site": () => json({ name: site?.name() ?? null, hasLogo: Boolean(site?.logo()), setupNeeded: setup.needed() }),
+
+    // What the three OLED screens show, for the screen service on this
+    // machine, which polls it every couple of seconds. Only the socket peer
+    // counts: the hub listens on the LAN, so every forwarding header is
+    // ignored (a LAN caller could set any of them). No sign-in, no secrets.
+    // Query: since (the `next` of the last answer; see DisplayFeed.view).
+    "GET /api/display": (request, info, url) => {
+      if (!LOOPBACK.has(info.remoteAddress)) return forbidden();
+      return json(display.view(url.searchParams.get("since")));
+    },
 
     // ---- first-run setup (needs the setup token from the installer's link) ----
 
@@ -442,6 +457,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const finalize = finalizer(SECURITY_HEADERS);
   return {
     install: installRun,
+    display,
     support,
     tooLarge: inner.tooLarge,
     async fetch(request, info = {}) {
