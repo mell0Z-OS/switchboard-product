@@ -5,9 +5,10 @@
 //
 // Every interval it POSTs the hub's /api/report (config "endpoint") with the
 // machine bearer token. The response is the command queue for this machine.
-// Acks and results go back on the same path; a floor calls nothing else.
+// Acks and results go back on the same path.
 //
-// Commands are executed from local config (systemd, pm2, or an argv hook).
+// Commands are executed from local config (systemd, pm2, an argv hook, or a
+// stateless model endpoint).
 // The hub never chooses the shell command. Direct messages are stdin to a
 // hook, or a JSON POST to messageUrl. They are not interpolated into a shell.
 
@@ -17,6 +18,7 @@ import { lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/prom
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { discoverClaudeAgents, discoverClaudeCode, discoverSystemd } from "./discover.mjs";
+import { executeModel, modelConfig } from "./model.mjs";
 
 const UNIT_NAME = /^[a-zA-Z0-9][a-zA-Z0-9@:._-]{0,63}$/;
 
@@ -74,8 +76,13 @@ export function loadConfig(text, home = process.env.HOME || "") {
     if (unit && !UNIT_NAME.test(unit)) throw new Error(`agents[${i}].unit has unexpected characters`);
     if (pm2 && !UNIT_NAME.test(pm2)) throw new Error(`agents[${i}].pm2 has unexpected characters`);
     if (journal && !UNIT_NAME.test(journal)) throw new Error(`agents[${i}].journal has unexpected characters`);
+    const model = a.model == null ? null : modelConfig(a.model, `agents[${i}].model`, (p) => expandHome(p, home));
+    if (model && (a.messageUrl || a.hooks?.direct || unit || pm2 || a.hooks?.stop || a.hooks?.restart)) {
+      throw new Error(`agents[${i}].model cannot be combined with command hooks, messageUrl, unit, or pm2`);
+    }
     return {
       name: a.name.trim(),
+      model,
       playgroundUrl: typeof a.playgroundUrl === "string" ? a.playgroundUrl : null,
       messageUrl: typeof a.messageUrl === "string" ? a.messageUrl : null,
       version: typeof a.version === "string" ? a.version : null,
@@ -180,6 +187,10 @@ export async function executeCommand(cmd, agent, deps = {}) {
   const spawnImpl = deps.spawnImpl || spawn;
   const fetchImpl = deps.fetchImpl || fetch;
   if (action === "direct") {
+    if (agent.model) {
+      if (cmd.conversation) return { ok: false, output: "Stateless model staff cannot participate in conversations." };
+      return executeModel(agent.model, cmd.message || "", fetchImpl);
+    }
     if (agent.hooks?.direct) {
       // The hook names its answer file after the command id; a conversation
       // message is "1", the first one after Start fresh is "fresh".
@@ -269,7 +280,7 @@ async function readVersion(agent) {
 // Which actions this floor can carry out for an agent. Mirrors executeCommand.
 export function capabilities(agent) {
   const can = [];
-  if (agent.hooks?.direct || agent.messageUrl) can.push("direct");
+  if (agent.model || agent.hooks?.direct || agent.messageUrl) can.push("direct");
   for (const action of ["stop", "restart"]) {
     if (agent.hooks?.[action] || agent.unit || agent.pm2) can.push(action);
   }
@@ -281,11 +292,12 @@ export async function snapshot(cfg, deps = {}) {
   for (const agent of cfg.agents) {
     agents.push({
       name: agent.name,
-      status: await reportedStatus(agent, deps),
+      status: agent.model ? "running" : await reportedStatus(agent, deps),
       version: await readVersion(agent),
       playgroundUrl: agent.playgroundUrl,
       logs: await recentLogs(agent, deps),
       can: capabilities(agent),
+      ...(agent.model && { detail: "Stateless text responses only; no tools, conversation history, or delegation." }),
       // A run of this agent ends with an answer file in answersDir.
       ...(cfg.answersDir && agent.hooks?.direct && { answers: true }),
     });

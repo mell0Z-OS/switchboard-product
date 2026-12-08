@@ -98,6 +98,20 @@ Turn any of them off with `"discover": { "claudeCode": false, "claudeAgents": fa
 
 The wire protocol is the lab reporter's, with three optional fields added (`source`, `detail`, `assignments`).
 
+#### Stateless model staff
+
+A Floor can send a work order to OpenAI, xAI Grok, or a local OpenAI-compatible chat-completions endpoint. Add an entry to the Floor's `agents` array:
+
+```json
+{ "name": "OpenAI text", "model": { "provider": "openai", "model": "YOUR-MODEL", "apiKeyFile": "~/.config/switchboard/openai-key" } }
+```
+
+For Grok, use `"provider": "xai"` and its model and key file. For a local server, use `"provider": "local"`, set `"model"`, and set `"endpoint"` to the full chat-completions URL, for example `http://127.0.0.1:11434/v1/chat/completions`. A local `apiKeyFile` is optional. OpenAI and xAI use their fixed HTTPS API endpoints; a key cannot be sent over HTTP to a non-loopback host. Local HTTP without a key is unencrypted: use HTTPS if the network is not trusted. Keep key files readable only by the Floor service user. Keys remain on the Floor and are not reported to the Hub.
+
+These staff return **stateless text only** in the work order's output (up to 2,000 characters, including the label). They have no tools, memory, conversation history, or ability to execute actions or delegate. They cannot be selected as the Conversation lead; each order is independent. A Floor waits up to 25 seconds for a response, and reports errors rather than provider error bodies. Instructions and responses leave the Floor for the configured model endpoint; OpenAI and xAI receive them externally. Model staff cannot combine this configuration with command hooks, `messageUrl`, `unit`, or `pm2`.
+
+Like other Floor commands, an interrupted request may be retried after the Floor restarts; a provider may charge for both requests.
+
 #### Folders for the Conversation tab
 
 Three optional folders, set in the floor config beside `proposalsDir` (`~` is expanded). A floor without them behaves as before. See `floor/examples/floor-lead.json` for the lead's floor.
