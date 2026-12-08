@@ -1,7 +1,6 @@
 [Unit]
 Description=Switchboard hub screens
 After=switchboard-hub.service
-Wants=switchboard-hub.service
 
 [Service]
 Type=simple

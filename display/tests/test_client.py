@@ -21,6 +21,15 @@ from sbdisplay.client import Client
 logging.getLogger("sbdisplay").addHandler(logging.NullHandler())
 
 
+def make_certificate(directory):
+    """A self-signed certificate and key for a name that is not 127.0.0.1, as a customer's hub has."""
+    cert, key = os.path.join(directory, "cert.pem"), os.path.join(directory, "key.pem")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                    "-nodes", "-days", "1", "-subj", "/CN=hub.customer.example", "-keyout", key, "-out", cert],
+                   check=True, capture_output=True)
+    return cert, key
+
+
 def poll_http(client):
     """One poll over http. A failed poll makes the next one try https; the tests that script a plain http hub
     through a run of failures are about the answers, not the scheme."""
@@ -31,8 +40,8 @@ def poll_http(client):
 class FakeHub:
     """A local HTTP server that answers each request from a script, one step per request.
 
-    A step is ("status", 500), ("raw", b"..."), ("json", obj) or ("hang", seconds), which waits and then answers
-    with an empty object, too late for a client that gave up. `paths` records every request target. `tls` is a
+    A step is ("status", 500), ("raw", b"..."), ("json", obj), ("redirect", (302, url)) or ("hang", seconds), which
+    waits and then answers with an empty object, too late for a client that gave up. `paths` records every request target. `tls` is a
     (certificate, key) pair: the server then answers https only, as a hub with a certificate does.
     """
 
@@ -51,8 +60,10 @@ class FakeHub:
                     if kind == "hang":
                         time.sleep(arg)
                         kind, arg = "json", {}
-                    if kind == "status":
-                        self.send_response(arg)
+                    if kind in ("status", "redirect"):
+                        self.send_response(arg if kind == "status" else arg[0])
+                        if kind == "redirect":
+                            self.send_header("Location", arg[1])
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
@@ -264,10 +275,7 @@ class SchemeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("openssl"), "needs the openssl command to make a certificate")
     def test_against_a_real_tls_hub_whose_certificate_is_for_another_name(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cert, key = os.path.join(tmp, "cert.pem"), os.path.join(tmp, "key.pem")
-            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                            "-nodes", "-days", "1", "-subj", "/CN=hub.customer.example", "-keyout", key, "-out", cert],
-                           check=True, capture_output=True)
+            cert, key = make_certificate(tmp)
             with FakeHub([("json", {"next": 3}), ("json", {"next": 4})], tls=(cert, key)) as hub:
                 client = Client(hub.url, timeout=2)
                 self.assertIsNone(client.poll())                      # http to a TLS port
@@ -278,6 +286,44 @@ class SchemeTests(unittest.TestCase):
                 self.assertEqual(hub.paths, ["/api/display?since=0", "/api/display?since=3"])
             self.assertIsNone(client.poll())                          # the hub has gone
             self.assertEqual(client.scheme, "http")
+
+
+    def test_a_redirect_is_never_followed(self):
+        for code in (301, 302, 303, 307, 308):
+            with self.subTest(code=code), FakeHub([("json", {"next": 1})]) as target:
+                with FakeHub([("redirect", (code, target.url))]) as hub:
+                    client = Client(hub.url)
+                    with self.assertLogs("sbdisplay.client", level="WARNING") as cm:
+                        self.assertIsNone(client.poll())
+                    self.assertEqual(hub.paths, ["/api/display?since=0"])
+                    self.assertEqual(target.paths, [])                # nothing reached where it pointed
+                    self.assertEqual(client.cursor, 0)
+                    self.assertIn("HTTPError", cm.records[0].getMessage())
+
+    def test_the_unverified_connection_is_for_loopback_hosts_only(self):
+        loopback = ("http://127.0.0.1:7420/api/display", "https://127.0.0.1:7420/api/display", "http://127.5.5.5/x",
+                    "http://[::1]:7420/api/display", "http://localhost:7420/api/display", "https://LOCALHOST/x")
+        elsewhere = ("https://hub.customer.example:7420/api/display", "http://192.168.1.5:7420/api/display",
+                     "https://10.0.0.1/x", "http://127.0.0.1.evil.example/x", "http://localhost.evil.example/x",
+                     "https://127.0.0.1@evil.example/x", "http://[::ffff:8.8.8.8]/x", "http://0.0.0.0:7420/x",
+                     "https://127.1/x", "http:///x")
+        for url in loopback + elsewhere:
+            with self.subTest(url=url), \
+                    mock.patch.object(client_module._opener, "open", side_effect=OSError("loopback")) as loop, \
+                    mock.patch.object(client_module._verified, "open", side_effect=OSError("verified")) as strict:
+                Client(url).poll()
+                self.assertEqual((loop.call_count, strict.call_count), (1, 0) if url in loopback else (0, 1))
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs the openssl command to make a certificate")
+    def test_a_host_that_is_not_loopback_has_its_certificate_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with FakeHub([("json", {"next": 1})], tls=make_certificate(tmp)) as hub:
+                address = hub.url.replace("http://", "https://")
+                with self.assertRaises(urllib.error.URLError) as raised:
+                    client_module._verified.open(address, timeout=2)
+                self.assertIn("CERTIFICATE_VERIFY_FAILED", str(raised.exception))
+                self.assertEqual(hub.paths, [])                         # refused before a request was sent
+                self.assertEqual(Client(address, timeout=2).poll(), {"next": 1})   # the same hub, called as loopback
 
 
 if __name__ == "__main__":

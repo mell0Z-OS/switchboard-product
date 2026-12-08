@@ -7,11 +7,14 @@ proxy settings are not used. The hub's reply is a snapshot plus the events since
 
 A hub with a TLS certificate answers https only, a hub without one http only, and this client does not know which
 it is talking to. It starts with the scheme of its URL (http), keeps the one that last worked, and after a failed
-poll tries the other one next time. The https call does not check the certificate: it never leaves the machine,
-and the certificate names the customer's hostname, not 127.0.0.1.
+poll tries the other one next time. On a loopback address (127.0.0.0/8, ::1, localhost) the https call does not
+check the certificate, because the certificate names the customer's hostname, not 127.0.0.1, and the call never
+leaves the machine. Any other host, which only `--url` can name, gets an ordinary verified connection. A redirect
+is never followed (it would carry the unverified connection wherever the reply pointed); it counts as a failed poll.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import ssl
@@ -30,7 +33,24 @@ _tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 _tls.check_hostname = False           # off first: CERT_NONE is refused while it is on
 _tls.verify_mode = ssl.CERT_NONE
 
-_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=_tls))
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None                                         # the 3xx then surfaces as an HTTPError
+
+
+# `_opener` is for loopback only: its https does not verify. `_verified` is for any other host.
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=_tls),
+                                      _NoRedirect())
+_verified = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _is_loopback(url: str) -> bool:
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class Client:
@@ -52,7 +72,8 @@ class Client:
         try:
             if self.scheme in _OTHER:                       # (a URL that is neither is left to fail as it is)
                 endpoint = urllib.parse.urlunsplit(urllib.parse.urlsplit(self.url)._replace(scheme=self.scheme))
-            with _opener.open("%s?since=%d" % (endpoint, self.cursor), timeout=self.timeout) as r:
+            opener = _opener if _is_loopback(self.url) else _verified
+            with opener.open("%s?since=%d" % (endpoint, self.cursor), timeout=self.timeout) as r:
                 raw = r.read(MAX_BODY + 1)
             if len(raw) > MAX_BODY:
                 raise ValueError("the reply is over %d bytes" % MAX_BODY)
