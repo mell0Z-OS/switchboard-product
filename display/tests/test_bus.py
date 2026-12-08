@@ -1,3 +1,4 @@
+import subprocess
 import unittest
 from unittest import mock
 
@@ -439,6 +440,8 @@ class FakeIO:
         self.fcntl = mock.MagicMock(name="fcntl")
         self.fcntl.ioctl.side_effect = lambda fd, req, arg: self.events.append(("addr", arg, req))
         self.subprocess = mock.MagicMock(name="subprocess")
+        self.subprocess.SubprocessError = subprocess.SubprocessError     # real classes: bus.py catches them
+        self.subprocess.TimeoutExpired = subprocess.TimeoutExpired
         self.time = mock.MagicMock(name="time")
 
     def _write(self, fd, buf):
@@ -564,8 +567,8 @@ class BusTests(unittest.TestCase):
         with FakeIO() as io:
             Bus().reset_mux()
             self.assertEqual(io.subprocess.run.call_args_list, [
-                mock.call(["pinctrl", "set", "17", "op", "dl"], check=False),
-                mock.call(["pinctrl", "set", "17", "op", "dh"], check=False),
+                mock.call(["pinctrl", "set", "17", "op", "dl"], check=False, timeout=2),
+                mock.call(["pinctrl", "set", "17", "op", "dh"], check=False, timeout=2),
             ])
             self.assertEqual(io.time.sleep.call_args_list, [mock.call(0.01), mock.call(0.01)])
 
@@ -574,6 +577,23 @@ class BusTests(unittest.TestCase):
             io.subprocess.run.side_effect = FileNotFoundError(2, "No such file or directory", "pinctrl")
             with self.assertLogs("sbdisplay.bus", level="WARNING"):
                 self.assertEqual(Bus().reset_mux(), -1)    # -1: pinctrl could not be run at all
+
+    def test_reset_mux_gives_pinctrl_two_seconds_and_a_hang_is_a_non_zero_status_not_a_crash(self):
+        cmd = ["pinctrl", "set", "17", "op", "dl"]
+        with FakeIO() as io:
+            io.subprocess.run.side_effect = [subprocess.TimeoutExpired(cmd, 2), mock.Mock(returncode=0)]
+            with self.assertLogs("sbdisplay.bus", level="WARNING"):
+                self.assertEqual(Bus().reset_mux(), -1)
+            self.assertEqual(io.subprocess.run.call_count, 2)          # the high step is still tried
+            self.assertTrue(all(c.kwargs["timeout"] == 2 for c in io.subprocess.run.call_args_list))
+        with FakeIO() as io:                                           # both hang
+            io.subprocess.run.side_effect = subprocess.TimeoutExpired(cmd, 2)
+            with self.assertLogs("sbdisplay.bus", level="WARNING"):
+                self.assertEqual(Bus().reset_mux(), -1)
+        with FakeIO() as io:                                           # any other subprocess error
+            io.subprocess.run.side_effect = subprocess.SubprocessError("odd")
+            with self.assertLogs("sbdisplay.bus", level="WARNING"):
+                self.assertEqual(Bus().reset_mux(), -1)
 
     def test_reset_mux_returns_zero_when_pinctrl_did_both_steps(self):
         with FakeIO() as io:

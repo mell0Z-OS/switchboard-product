@@ -1,3 +1,4 @@
+import http.client
 import json
 import logging
 import os
@@ -7,6 +8,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
+from sbdisplay import client as client_module
 from sbdisplay.client import Client
 
 # Keep the warnings these tests provoke off stderr (the ones that matter are checked with assertLogs).
@@ -118,6 +120,26 @@ class ClientTests(unittest.TestCase):
     def test_a_body_that_is_far_too_big_is_an_error(self):
         with FakeHub([("raw", b'{"x": "' + b"a" * (2 << 20) + b'"}')]) as hub:
             self.assertIsNone(Client(hub.url).poll())
+
+    def test_any_exception_at_all_gives_none_and_is_logged_by_type(self):
+        for error in (RuntimeError("boom"), TypeError("odd"), http.client.BadStatusLine("x"), KeyError("k")):
+            with self.subTest(error=type(error).__name__):
+                client = Client("http://127.0.0.1:9/x")
+                with mock.patch.object(client_module._opener, "open", side_effect=error), \
+                        self.assertLogs("sbdisplay.client", level="WARNING") as cm:
+                    self.assertIsNone(client.poll())
+                    self.assertIsNone(client.poll())
+                self.assertEqual(client.cursor, 0)
+                self.assertEqual(len(cm.records), 1)                      # once, not once a poll
+                self.assertIn(type(error).__name__, cm.records[0].getMessage())
+
+    def test_a_reply_that_is_not_text_is_logged_without_its_bytes(self):
+        with FakeHub([("raw", b"\xff" * 5000)]) as hub:                    # the repr of this error would hold all 5000
+            with self.assertLogs("sbdisplay.client", level="WARNING") as cm:
+                self.assertIsNone(Client(hub.url).poll())
+        message = cm.records[0].getMessage()
+        self.assertIn("UnicodeDecodeError", message)
+        self.assertLess(len(message), 300)
 
     def test_a_hub_that_is_not_listening_gives_none(self):
         with FakeHub([]) as hub:

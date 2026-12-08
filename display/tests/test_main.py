@@ -2,10 +2,13 @@ import logging
 import os
 import random
 import re
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zlib
 from unittest import mock
@@ -90,11 +93,15 @@ class Rig:
         test.addCleanup(self.state.cleanup)
         self.marks = []                  # len(bus.log) after each tick
         self.up = []                     # {name: panel.up} after each tick
+        self.modes = []                  # show.mode after each tick
+        self.updates = []                # what show.update() was given, in turn
         self.each = None
 
     def factory(self, panels):
         self.panels = panels
         self.show = Show(panels, FakeLevel(), random.Random(1), self.state.name, wall=lambda: self.wall, fps=FPS)
+        update = self.show.update
+        self.show.update = lambda body: (self.updates.append(body), update(body))
         if self.quick:
             self.show.stream, self.show.mark, self.show.rotation = Part(), Part(), Part()
         return self.show
@@ -102,12 +109,13 @@ class Rig:
     def on_tick(self, n, panels):
         self.marks.append(len(self.bus.log))
         self.up.append({k: p.up for k, p in panels.items()})
+        self.modes.append(self.show.mode)
         if self.each:
             self.each(n)
 
-    def run(self, ticks):
+    def run(self, ticks, stop=None):
         return sd.run(self.bus, self.factory, self.hub, self.time.clock, self.time.sleep, max_ticks=ticks,
-                      on_tick=self.on_tick)
+                      on_tick=self.on_tick, stop=stop)
 
     def writes(self, first, last):
         """{mux channel: how many of the ticks first..last (inclusive) sent it display data}."""
@@ -139,6 +147,17 @@ def init_commands(bus, ch):
     return n
 
 
+def leaving(rig):
+    """{mux channel: [(kind, bytes), ...]}: what each panel was sent after the last tick, in order."""
+    out, sel = {}, None
+    for kind, v in rig.bus.log[rig.marks[-1]:]:
+        if kind == "select":
+            sel = v
+        else:
+            out.setdefault(sel, []).append((kind, v))
+    return out
+
+
 def late_reports(cm):
     return [tuple(map(int, m.groups())) for r in cm.records
             if (m := re.search(r"(\d+) of (\d+) frames late", r.getMessage()))]
@@ -166,18 +185,9 @@ class RunTests(unittest.TestCase):
     def test_polls_every_two_seconds_and_hands_the_body_to_the_show(self):
         body = {"site": "Home", "next": 1}
         rig = Rig(self, bodies=[None, body, body])
-        seen = []
-        orig = rig.factory
-
-        def factory(panels):
-            show = orig(panels)
-            update = show.update
-            show.update = lambda b: (seen.append(b), update(b))
-            return show
-
-        sd.run(rig.bus, factory, rig.hub, rig.time.clock, rig.time.sleep, max_ticks=97)
+        rig.run(97)
         self.assertEqual(rig.hub.polls, [0.0, 2.0, 4.0, 6.0])
-        self.assertEqual(seen, [None, body, body, body])
+        self.assertEqual(rig.updates, [body, body, body])         # the first poll failed: not enough to call it down
 
     def test_ticks_at_16_fps_against_a_deadline(self):
         rig = Rig(self)
@@ -297,6 +307,99 @@ class RunTests(unittest.TestCase):
         with self.assertLogs("sbdisplay.main", level="WARNING") as cm:
             rig.run(20)
         self.assertTrue(any("pinctrl exit 1" in r.getMessage() for r in cm.records))
+
+    def test_one_or_two_failed_polls_keep_showing_the_last_good_body(self):
+        body, newer = {"site": "Home", "next": 1}, {"site": "Home", "next": 2}
+        rig = Rig(self, bodies=[body, None, None, None, None, newer])     # polls at ticks 0, 32, 64, 96, 128, 160
+        rig.run(192)
+        self.assertEqual(rig.updates, [body, body, body, None, None, newer])
+        self.assertNotIn("hub_down", rig.modes[:96])                      # two misses (ticks 32, 64): still the last body
+        self.assertEqual(rig.modes[96], "hub_down")                       # the third miss, tick 96
+        self.assertEqual(set(rig.modes[96:160]), {"hub_down"})
+        self.assertNotEqual(rig.modes[160], "hub_down")                   # and it is back as soon as the hub answers
+
+    def test_a_good_body_starts_the_count_again(self):
+        body = {"site": "Home", "next": 1}
+        rig = Rig(self, bodies=[body, None, None, body, None, None, body])
+        rig.run(7 * 32)
+        self.assertEqual(rig.updates, [body] * 7)
+        self.assertNotIn("hub_down", rig.modes)
+
+    def test_before_any_good_body_the_hub_is_called_down_only_after_three_failed_polls(self):
+        rig = Rig(self, bodies=[None])                                    # the hub never answers
+        rig.run(4 * 32)
+        self.assertEqual(rig.updates, [None, None])                       # the third poll (tick 64), and the fourth
+        self.assertEqual(set(rig.modes[:64]), {"boot"})                   # the show has heard nothing yet
+        self.assertEqual(set(rig.modes[64:]), {"hub_down"})
+
+    def test_a_stop_flag_ends_the_loop_and_every_panel_that_is_up_is_cleared_and_powered_off(self):
+        rig = Rig(self)
+        stop = threading.Event()
+        rig.each = lambda n: stop.set() if n == 20 else None
+        with self.assertLogs("sbdisplay.main", level="INFO") as cm:
+            self.assertEqual(rig.run(None, stop), 0)
+        self.assertEqual(len(rig.marks), 21)                              # the tick in hand was finished, then it stopped
+        out = leaving(rig)
+        self.assertEqual(out.keys(), {0, 4, 7})
+        for ch, name in ((0, "strip"), (4, "a"), (7, "b")):
+            sent = out[ch]
+            data = [v for kind, v in sent if kind == "data"]
+            self.assertEqual(sum(map(len, data)), len(rig.panels[name].frame.buf))   # every page went out ...
+            self.assertFalse(any(any(v) for v in data))                              # ... blank
+            self.assertEqual(sent[-1], ("cmd", b"\xae"))                              # and the display is off
+            self.assertFalse(any(rig.panels[name].frame.buf))
+        self.assertEqual(rig.bus.resets, 0)                               # the mux is left alone
+        self.assertIn("stopping: clearing the screens", [r.getMessage() for r in cm.records])
+
+    def test_the_screens_are_blanked_when_a_run_ends_by_its_tick_count_too(self):
+        rig = Rig(self)
+        rig.run(10)
+        self.assertEqual({ch: sent[-1] for ch, sent in leaving(rig).items()}, dict.fromkeys((0, 4, 7), ("cmd", b"\xae")))
+
+    def test_a_crash_still_blanks_the_screens(self):
+        rig = Rig(self)
+
+        def each(n):
+            if n == 5:
+                raise RuntimeError("boom")
+        rig.each = each
+        with self.assertRaises(RuntimeError):
+            rig.run(50)
+        self.assertEqual({ch: sent[-1] for ch, sent in leaving(rig).items()}, dict.fromkeys((0, 4, 7), ("cmd", b"\xae")))
+
+    def test_a_panel_that_fails_on_the_way_out_is_skipped_and_the_others_are_still_blanked(self):
+        rig = Rig(self)
+        stop = threading.Event()
+
+        def each(n):
+            if n == 20:
+                rig.bus.raise_on.add(4)                                   # A starts failing just as it is told to stop
+                stop.set()
+        rig.each = each
+        with self.assertLogs("sbdisplay.main", level="WARNING") as cm:
+            self.assertEqual(rig.run(None, stop), 0)                      # no exception
+        out = leaving(rig)
+        self.assertEqual(out.keys(), {0, 7})                              # A took nothing, the strip before it and B after did
+        self.assertEqual([sent[-1] for sent in out.values()], [("cmd", b"\xae")] * 2)
+        self.assertEqual(sum("panel a" in r.getMessage() for r in cm.records), 2)    # the clear and the power off
+        self.assertEqual(rig.bus.resets, 0)
+
+    def test_a_panel_that_is_down_is_not_touched_on_the_way_out(self):
+        rig = Rig(self)
+        stop = threading.Event()
+
+        def each(n):
+            if n == 10:
+                rig.bus.raise_on.add(7)                                   # B fails on tick 11 and is down from then
+            if n == 100:
+                stop.set()
+        rig.each = each
+        with self.assertLogs("sbdisplay.main", level="WARNING"):
+            self.assertEqual(rig.run(None, stop), 0)
+        tail = rig.bus.log[rig.marks[-1]:]
+        self.assertNotIn(("select", 7), tail)
+        self.assertEqual({ch: sent[-1] for ch, sent in leaving(rig).items()}, dict.fromkeys((0, 4), ("cmd", b"\xae")))
+        self.assertEqual(rig.bus.resets, 1)                               # the failure's own reset, none on the way out
 
     def test_the_real_show_runs_all_three_panels_through_boot_with_the_hub_down(self):
         rig = Rig(self, quick=False)
@@ -511,6 +614,67 @@ class MainTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[2].url, "http://127.0.0.1:9/x")
         self.assertEqual(run.call_args.kwargs["max_ticks"], 48)
         bus.close.assert_called_once_with()
+
+    def test_sigterm_and_sigint_stop_the_service_cleanly_with_the_screens_blanked(self):
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=sig.name):
+                bus, strays = FakeBus(), []
+
+                class Hub:
+                    def __init__(self, url):
+                        pass
+
+                    def poll(self):
+                        os.kill(os.getpid(), sig)                       # as `systemctl stop` does, during the first tick
+                        return None
+
+                # Stands in for the default action, so that a handler main() forgot kills one test, not the runner.
+                guard = signal.signal(sig, lambda *args: strays.append(sig))
+                try:
+                    with tempfile.TemporaryDirectory() as state, mock.patch.object(sd, "wait_for", return_value=True), \
+                            mock.patch.object(sd, "Bus", return_value=bus), mock.patch.object(sd, "Client", Hub), \
+                            self.assertLogs("sbdisplay.main", level="INFO"):
+                        began = time.monotonic()
+                        code = sd.main(["--seconds", "5", "--state-dir", state])        # 5 s only if the signal did nothing
+                        took = time.monotonic() - began
+                    restored = signal.getsignal(sig)
+                finally:
+                    mine = signal.signal(sig, guard)
+                self.assertEqual(strays, [])                              # main()'s handler took it, not the one before
+                self.assertEqual(code, 0)
+                self.assertLess(took, 2)
+                self.assertIs(restored, mine)                             # and the handler it found is put back
+                last = {}
+                for kind, v in bus.log:
+                    if kind == "select":
+                        sel = v
+                    else:
+                        last[sel] = (kind, v)
+                self.assertEqual(last, dict.fromkeys((0, 4, 7), ("cmd", b"\xae")))
+                self.assertEqual(bus.resets, 0)
+
+    def test_the_handlers_are_given_to_run_as_a_stop_flag_and_put_back(self):
+        before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+        seen = {}
+
+        def fake_run(*args, **kwargs):
+            seen["stop"] = kwargs["stop"]
+            seen["handlers"] = {sig: signal.getsignal(sig) for sig in before}
+            seen["handlers"][signal.SIGTERM](signal.SIGTERM, None)
+            return 0
+        with mock.patch.object(sd, "wait_for", return_value=True), mock.patch.object(sd, "Bus"), \
+                mock.patch.object(sd, "run", fake_run):
+            self.assertEqual(sd.main([]), 0)
+        self.assertTrue(seen["stop"].is_set())
+        self.assertNotEqual(seen["handlers"], before)
+        self.assertEqual({sig: signal.getsignal(sig) for sig in before}, before)
+
+    def test_a_preview_leaves_the_signals_alone(self):
+        before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+        with mock.patch.object(sd, "preview", return_value=0), mock.patch.object(signal, "signal") as install:
+            self.assertEqual(sd.main(["--preview", "/tmp/nowhere"]), 0)
+        install.assert_not_called()
+        self.assertEqual({sig: signal.getsignal(sig) for sig in before}, before)
 
     def test_the_strip_and_squares_get_their_contrast(self):
         self.assertEqual(sd.CONTRAST, {"strip": 0x8F, "a": 0x40, "b": 0x40})

@@ -30,6 +30,7 @@ MUX_ADDR = 0x70
 OLED_ADDR = 0x3C
 CHUNK = 1024            # payload bytes per data write (each write adds the 0x40 prefix)
 RESET_GPIO = "17"
+RESET_TIMEOUT = 2       # seconds pinctrl gets to answer
 
 PANELS = {"strip": 0, "a": 4, "b": 7}
 
@@ -79,13 +80,15 @@ class Bus:
         """Pulse the mux RESET (GPIO17) low: disconnects every channel and frees a bus a faulty panel jammed.
 
         Returns 0 when pinctrl did both steps, else its first non-zero exit status (-1: it could not be run at
-        all) for the caller to log. The high step is always tried: a line left low holds the mux in reset.
+        all, or did not finish in RESET_TIMEOUT seconds) for the caller to log. The high step is always tried:
+        a line left low holds the mux in reset.
         """
         status = 0
         for level in ("dl", "dh"):
             try:
-                code = subprocess.run(["pinctrl", "set", RESET_GPIO, "op", level], check=False).returncode
-            except OSError as e:  # no pinctrl, or not allowed to run it: say so, don't take the caller down
+                code = subprocess.run(["pinctrl", "set", RESET_GPIO, "op", level], check=False,
+                                      timeout=RESET_TIMEOUT).returncode
+            except (OSError, subprocess.SubprocessError) as e:  # no pinctrl, or it hung: never take the caller down
                 log.warning("mux reset failed: %s", e)
                 code = -1
             status = status or code

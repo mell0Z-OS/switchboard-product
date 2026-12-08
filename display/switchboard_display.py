@@ -11,6 +11,11 @@ The loop does 16 ticks a second against a deadline, polls the hub every 2 s, and
 up. It never skips a tick; a tick that finishes late just skips its sleep. A panel whose bus write fails is
 isolated: the mux is reset (GPIO17), the panel is marked down and left alone, init() is tried again 60 s
 later, and the other two carry on. No mux, no device: log one line and exit 0 so a hub without screens is quiet.
+
+The hub is only called down after 3 failed polls in a row (about 6 s): until then the last good body is handed
+to the show again, so one slow answer does not flash `waiting for hub`. SIGTERM and SIGINT end the loop cleanly,
+and on the way out every panel that is up is cleared and switched off, so `systemctl stop` never leaves a frozen
+frame on the glass.
 """
 from __future__ import annotations
 
@@ -18,9 +23,11 @@ import argparse
 import logging
 import os
 import random
+import signal
 import struct
 import sys
 import tempfile
+import threading
 import time
 import zlib
 
@@ -37,6 +44,7 @@ log = logging.getLogger("sbdisplay.main")
 FPS = 16
 FRAME = 1 / FPS
 POLL_TICKS = 2 * FPS                     # the hub is asked every 2 s
+HUB_DOWN_POLLS = 3                       # failed polls in a row before the show is told the hub is down
 RETRY_TICKS = 60 * FPS                   # a panel that failed gets init() again after 60 s
 MAX_LAG = 1.0                            # more than this behind, the schedule starts again from now
 REPORT_SECONDS = 60                      # the late-frame count goes to the journal once a minute
@@ -105,11 +113,34 @@ class NetBytes:
 
 # ---------------------------------------------------------------- the loop
 
-def run(bus, show_factory, client, clock, sleep, max_ticks: int | None = None, on_tick=None) -> int:
-    """Run the screens until `max_ticks` ticks have been done (None: for ever). Returns the exit status.
+def clear_and_power_off(panels: dict) -> None:
+    """Blank every panel that is up and switch its display off (0xAE), so nothing is left burning into the glass.
+
+    A panel that is down is left alone: its bus may be jammed, and touching it would stop the others. One that
+    fails now is logged and skipped. This never raises and never resets the mux.
+    """
+    for name, panel in panels.items():
+        if not panel.up:
+            continue
+        try:
+            panel.frame.clear()
+            panel.frame.mark_all_dirty()                    # send every page, even one that is already blank
+            panel.flush()
+        except OSError as e:
+            log.warning("panel %s: clearing failed on the way out: %s", name, e)
+        try:                                                # power off alone stops burn-in: tried regardless
+            panel.power(False)
+        except OSError as e:
+            log.warning("panel %s: power off failed on the way out: %s", name, e)
+
+
+def run(bus, show_factory, client, clock, sleep, max_ticks: int | None = None, on_tick=None, stop=None) -> int:
+    """Run the screens until `max_ticks` ticks have been done or `stop` is set (None: for ever). Returns the exit
+    status. Whichever way it ends, every panel that is up is cleared and powered off first.
 
     `show_factory(panels)` makes the Show from the three panels ({"strip", "a", "b"} -> Panel). `clock()` is
-    seconds, `sleep(seconds)` waits. `on_tick(n, panels)`, if given, is called after each tick's flush.
+    seconds, `sleep(seconds)` waits. `on_tick(n, panels)`, if given, is called after each tick's flush. `stop`,
+    if given, is an Event-like (`is_set()`); the tick in hand is finished and then the loop ends.
     """
     if not bus.mux_present():
         log.info("no screens: mux 0x70 not found")
@@ -133,43 +164,58 @@ def run(bus, show_factory, client, clock, sleep, max_ticks: int | None = None, o
             fail(name, "init failed: %s" % e, 0)
 
     tick, late, frames = 0, 0, 0
+    misses, last_good = 0, None                             # failed polls in a row, and the newest good body
     deadline = reported = clock()
-    while max_ticks is None or tick < max_ticks:
-        if tick % POLL_TICKS == 0:
-            show.update(client.poll())
-        for name in [n for n, due in retry_at.items() if tick >= due]:
-            del retry_at[name]
-            try:
-                panels[name].init()                         # leaves the panel up, with its whole frame to send
-                log.info("panel %s is back", name)
-            except OSError as e:
-                fail(name, "init failed: %s" % e, tick)
-        show.tick()
-        for name in show.faulted:                           # a command the show sent was refused; it logged why
-            fail(name, "a command was refused", tick)
-        show.faulted.clear()
-        for name, panel in panels.items():
-            if panel.up:
+    try:
+        while not (stop and stop.is_set()) and (max_ticks is None or tick < max_ticks):
+            if tick % POLL_TICKS == 0:
+                body = client.poll()
+                if body is not None:
+                    misses, last_good = 0, body
+                    show.update(body)
+                else:
+                    misses += 1
+                    if misses >= HUB_DOWN_POLLS:
+                        show.update(None)
+                    elif last_good is not None:             # not down yet: the same body again changes nothing
+                        show.update(last_good)
+            for name in [n for n, due in retry_at.items() if tick >= due]:
+                del retry_at[name]
                 try:
-                    panel.flush()
+                    panels[name].init()                     # leaves the panel up, with its whole frame to send
+                    log.info("panel %s is back", name)
                 except OSError as e:
-                    fail(name, "write failed: %s" % e, tick)
-        if on_tick:
-            on_tick(tick, panels)
+                    fail(name, "init failed: %s" % e, tick)
+            show.tick()
+            for name in show.faulted:                       # a command the show sent was refused; it logged why
+                fail(name, "a command was refused", tick)
+            show.faulted.clear()
+            for name, panel in panels.items():
+                if panel.up:
+                    try:
+                        panel.flush()
+                    except OSError as e:
+                        fail(name, "write failed: %s" % e, tick)
+            if on_tick:
+                on_tick(tick, panels)
 
-        tick += 1
-        frames += 1
-        deadline += FRAME
-        now = clock()
-        if now > deadline:                                  # late: no sleep, but the next tick is still run
-            late += 1
-            if now - deadline > MAX_LAG:                    # stalled (a hung hub, a suspend): do not sprint to catch up
-                deadline = now
-        else:
-            sleep(deadline - now)
-        if now - reported >= REPORT_SECONDS:
-            log.info("%d of %d frames late in the last minute", late, frames)
-            reported, late, frames = now, 0, 0
+            tick += 1
+            frames += 1
+            deadline += FRAME
+            now = clock()
+            if now > deadline:                              # late: no sleep, but the next tick is still run
+                late += 1
+                if now - deadline > MAX_LAG:                # stalled (a hung hub, a suspend): do not sprint to catch up
+                    deadline = now
+            else:
+                sleep(deadline - now)
+            if now - reported >= REPORT_SECONDS:
+                log.info("%d of %d frames late in the last minute", late, frames)
+                reported, late, frames = now, 0, 0
+        if stop and stop.is_set():
+            log.info("stopping: clearing the screens")
+    finally:
+        clear_and_power_off(panels)
     return 0
 
 
@@ -289,10 +335,14 @@ def main(argv: list[str]) -> int:
     def factory(panels):
         return Show(panels, Level(NetBytes(), time.monotonic), random.Random(), args.state_dir)
 
+    stop = threading.Event()
+    previous = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         ticks = None if args.seconds is None else round(args.seconds * FPS)
-        return run(bus, factory, Client(args.url), time.monotonic, time.sleep, max_ticks=ticks)
+        return run(bus, factory, Client(args.url), time.monotonic, time.sleep, max_ticks=ticks, stop=stop)
     finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
         bus.close()
 
 

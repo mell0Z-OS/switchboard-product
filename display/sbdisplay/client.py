@@ -7,7 +7,6 @@ proxy settings are not used. The hub's reply is a snapshot plus the events since
 """
 from __future__ import annotations
 
-import http.client
 import json
 import logging
 import urllib.error
@@ -30,9 +29,9 @@ class Client:
         self._down = False
 
     def poll(self) -> dict | None:
-        """The hub's newest body, or None on any error (a refused connection, a timeout, a bad status, a reply
-        that is not a JSON object). The cursor moves only on a good body. A `next` below the cursor means the
-        hub restarted and its numbers began again, so the cursor goes back to 0.
+        """The hub's newest body, or None on any error at all (a refused connection, a timeout, a bad status, a
+        reply that is not a JSON object, anything unexpected). The cursor moves only on a good body. A `next`
+        below the cursor means the hub restarted and its numbers began again, so the cursor goes back to 0.
         """
         try:
             with _opener.open("%s?since=%d" % (self.url, self.cursor), timeout=self.timeout) as r:
@@ -42,12 +41,13 @@ class Client:
             body = json.loads(raw)
             if not isinstance(body, dict):
                 raise ValueError("the reply is not a JSON object")
-        except (OSError, ValueError, http.client.HTTPException) as e:
+        except Exception as e:
             if isinstance(e, urllib.error.HTTPError):
                 e.close()                                   # a bad status still holds the connection open
             if not self._down:
                 self._down = True
-                log.warning("the hub is not answering (%s): %r", self.url, e)
+                # %s, never %r: the repr of a UnicodeDecodeError holds the whole reply
+                log.warning("the hub is not answering (%s): %s: %s", self.url, type(e).__name__, e)
             return None
         if self._down:
             self._down = False
