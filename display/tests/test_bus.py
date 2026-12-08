@@ -203,6 +203,24 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(bus.log[0], ("select", 0))
         self.assertEqual(cmds(bus), STRIP_INIT_AT_30)
 
+    def test_init_uses_the_panels_precharge(self):
+        for name, channel, init, contrast in (("a", 4, SQUARE_INIT, 0x8F), ("b", 7, SQUARE_INIT, 0x8F),
+                                              ("strip", 0, STRIP_INIT_AT_30, 0x30)):
+            with self.subTest(panel=name):
+                bus = FakeBus()
+                Panel(bus, name, contrast=contrast, precharge=0xA2).init()
+                self.assertEqual(bus.log[0], ("select", channel))
+                c = cmds(bus)
+                i = c.index(0xD9)
+                self.assertEqual(c[i:i + 2], [0xD9, 0xA2])
+                expected = list(init)
+                expected[expected.index(0xD9) + 1] = 0xA2
+                self.assertEqual(c, expected, "nothing else in the sequence moved")
+
+    def test_a_panel_defaults_to_the_precharge_the_strip_and_b_use(self):
+        self.assertEqual(Panel(FakeBus(), "b").precharge, 0xF1)
+        self.assertEqual(Panel(FakeBus(), "a", precharge=0xA2).precharge, 0xA2)
+
     def test_init_uses_the_panels_contrast(self):
         bus = FakeBus()
         Panel(bus, "a", contrast=0x10).init()

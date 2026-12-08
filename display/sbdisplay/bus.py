@@ -160,17 +160,17 @@ class FakeBus:
         pass
 
 
-def _init_strip(contrast: int) -> tuple:
-    # ssd1306_32 in oled.py: 128x32, 0xA1/0xC8, charge pump on, precharge 0xF1, VCOMH 0x40
+def _init_strip(contrast: int, precharge: int) -> tuple:
+    # ssd1306_32 in oled.py: 128x32, 0xA1/0xC8, charge pump on, VCOMH 0x40
     return (0xAE, 0xD5, 0x80, 0xA8, 0x1F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8,
-            0xDA, 0x02, 0x81, contrast, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF)
+            0xDA, 0x02, 0x81, contrast, 0xD9, precharge, 0xDB, 0x40, 0xA4, 0xA6, 0xAF)
 
 
-def _init_square(contrast: int) -> tuple:
+def _init_square(contrast: int, precharge: int) -> tuple:
     # ssd1306_64(flip=False) in oled.py: 128x64, 0xA1/0xC8, charge pump on (the "SH1106" squares
-    # are SSD1306). Precharge 0xF1 and VCOMH 0x40 as on the strip, so the three panels match in brightness.
+    # are SSD1306). VCOMH 0x40 as on the strip; contrast and precharge are tuned per panel for equal brightness.
     return (0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8,
-            0xDA, 0x12, 0x81, contrast, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF)
+            0xDA, 0x12, 0x81, contrast, 0xD9, precharge, 0xDB, 0x40, 0xA4, 0xA6, 0xAF)
 
 
 class Panel:
@@ -181,7 +181,7 @@ class Panel:
     caller's to handle: the panel re-raises them and does not change `up` for them.
     """
 
-    def __init__(self, bus, name: str, contrast: int = 0x8F):
+    def __init__(self, bus, name: str, contrast: int = 0x8F, precharge: int = 0xF1):
         if name not in PANELS:
             raise ValueError("no panel called %r (have %s)" % (name, ", ".join(PANELS)))
         self.bus = bus
@@ -190,6 +190,7 @@ class Panel:
         self.frame = PortraitFrame() if name == "strip" else Frame(128, 64)
         self.up = False
         self.contrast = contrast
+        self.precharge = precharge
         self._sent_contrast: int | None = None   # what the controller was last told, None = nothing yet
 
     def init(self) -> None:
@@ -198,7 +199,7 @@ class Panel:
         self._sent_contrast = None
         build = _init_strip if self.name == "strip" else _init_square
         self.bus.select(self.channel)
-        self.bus.command(*build(self.contrast))
+        self.bus.command(*build(self.contrast, self.precharge))
         self._sent_contrast = self.contrast
         self.frame.mark_all_dirty()
         self.up = True

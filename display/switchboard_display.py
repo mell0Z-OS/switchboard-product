@@ -50,7 +50,9 @@ MAX_LAG = 1.0                            # more than this behind, the schedule s
 REPORT_SECONDS = 60                      # the late-frame count goes to the journal once a minute
 I2C_DEV = "/dev/i2c-1"
 WAIT_SECONDS = 30                        # how long to wait for the device at start
-CONTRAST = {"strip": 0x30, "a": 0x8F, "b": 0x8F}      # equal brightness to the eye (8 December)
+# Drive for equal brightness to the eye (8 December): Square A is from another batch and runs brighter.
+CONTRAST = {"strip": 0x30, "a": 0x50, "b": 0x8F}
+PRECHARGE = {"strip": 0xF1, "a": 0xA2, "b": 0xF1}
 STATE_DIR = "/var/lib/switchboard-display"
 
 # --preview pictures
@@ -145,7 +147,7 @@ def run(bus, show_factory, client, clock, sleep, max_ticks: int | None = None, o
     if not bus.mux_present():
         log.info("no screens: mux 0x70 not found")
         return 0
-    panels = {name: Panel(bus, name, contrast=CONTRAST[name]) for name in PANELS}
+    panels = {name: Panel(bus, name, contrast=CONTRAST[name], precharge=PRECHARGE[name]) for name in PANELS}
     show = show_factory(panels)
     retry_at: dict[str, int] = {}                           # panel -> the tick it is tried again
 

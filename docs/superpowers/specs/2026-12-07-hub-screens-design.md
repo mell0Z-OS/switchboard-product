@@ -73,10 +73,11 @@ flows from both squares into the strip in the middle and up it as a stream.
 - **ch7: Square B.** 1.3" SSD1306, 128x64. Replaced on 7 December 2026: the
   new panel is undamaged and draws with the same SSD1306 init. The
   bottom-rows-only layout was for the cracked panel and goes away.
-- Drive settings: equal brightness (Ethan, on the glass, 8 December): strip
-  contrast `0x30`; squares contrast `0x8F` with precharge `0xF1` and VCOMH
-  `0x40`. Square A's white is a slightly different tint (panel batch); that
-  is hardware.
+- Drive settings: equal brightness (Ethan, on the glass, 8 December). VCOMH
+  is `0x40` on all three. Strip: contrast `0x30`, precharge `0xF1`. Square B:
+  contrast `0x8F`, precharge `0xF1`. Square A: contrast `0x50`, precharge
+  `0xA2`; its panel is from a different batch and runs brighter, and its
+  white is a slightly different tint, which is hardware.
 - Orientation is as set on 6 December 2026 (all three flipped 180 degrees).
   The working init sequences are in `tenant-seeder/oled/oled.py`.
 - **Bus speed: 400 kHz** (Ethan's decision), for smooth animation. One full

@@ -136,15 +136,20 @@ class Rig:
         return sum(1 for e in self.bus.log[lo:self.marks[last]] if e == ("select", ch))
 
 
-def init_commands(bus, ch):
-    """How many init sequences (they start with display off, 0xAE, then 0xD5) went to mux channel `ch`."""
-    sel, n = None, 0
+def init_sequences(bus, ch):
+    """The init sequences (they start with display off, 0xAE, then 0xD5) that went to mux channel `ch`."""
+    sel, found = None, []
     for kind, v in bus.log:
         if kind == "select":
             sel = v
         elif kind == "cmd" and sel == ch and v[:2] == b"\xae\xd5":
-            n += 1
-    return n
+            found.append(v)
+    return found
+
+
+def init_commands(bus, ch):
+    """How many init sequences went to mux channel `ch`."""
+    return len(init_sequences(bus, ch))
 
 
 def leaving(rig):
@@ -178,7 +183,11 @@ class RunTests(unittest.TestCase):
         rig = Rig(self)
         self.assertEqual(rig.run(20), 0)
         self.assertEqual({n: p.up for n, p in rig.panels.items()}, {"strip": True, "a": True, "b": True})
-        self.assertEqual({n: p.contrast for n, p in rig.panels.items()}, {"strip": 0x30, "a": 0x8F, "b": 0x8F})
+        self.assertEqual({n: p.contrast for n, p in rig.panels.items()}, {"strip": 0x30, "a": 0x50, "b": 0x8F})
+        self.assertEqual({n: p.precharge for n, p in rig.panels.items()}, {"strip": 0xF1, "a": 0xA2, "b": 0xF1})
+        for ch, name in ((0, "strip"), (4, "a"), (7, "b")):                  # and that is what went to the glass
+            (init,) = init_sequences(rig.bus, ch)
+            self.assertIn(bytes([0x81, sd.CONTRAST[name], 0xD9, sd.PRECHARGE[name], 0xDB, 0x40]), init, name)
         self.assertEqual({ch: init_commands(rig.bus, ch) for ch in (0, 4, 7)}, {0: 1, 4: 1, 7: 1})
         self.assertEqual(rig.writes(10, 19), {0: 10, 4: 10, 7: 10})       # all three flush every tick
 
@@ -677,7 +686,8 @@ class MainTests(unittest.TestCase):
         self.assertEqual({sig: signal.getsignal(sig) for sig in before}, before)
 
     def test_the_strip_and_squares_get_their_contrast(self):
-        self.assertEqual(sd.CONTRAST, {"strip": 0x30, "a": 0x8F, "b": 0x8F})
+        self.assertEqual(sd.CONTRAST, {"strip": 0x30, "a": 0x50, "b": 0x8F})
+        self.assertEqual(sd.PRECHARGE, {"strip": 0xF1, "a": 0xA2, "b": 0xF1})
 
 
 if __name__ == "__main__":
