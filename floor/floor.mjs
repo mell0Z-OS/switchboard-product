@@ -573,20 +573,41 @@ async function readReports(dir) {
   return out;
 }
 
-// `offered` is what the report listed; the hub can only ask for those.
-async function syncReports(cfg, token, offered, want, fetchImpl) {
-  const byName = new Map(offered.map((r) => [`${r.staff}/${r.file}`, r]));
+// The list may not hold every report. state.reports remembers, by
+// "<staff>/<file>", the sha the hub has and the tick it was last offered at;
+// state.reportTick counts ticks. Reports the hub lacks, or has an older
+// version of, are offered first (newest first); then the ones it has, those
+// offered longest ago first, so across ticks every one is offered in turn.
+const reportKey = (r) => `${r.staff}/${r.file}`;
+
+function reportOrder(reports, known) {
+  const has = (r) => known[reportKey(r)]?.sha === r.sha;
+  const fresh = reports.filter((r) => !has(r));
+  const held = reports.filter(has).sort((a, b) => known[reportKey(a)].at - known[reportKey(b)].at);
+  return [...fresh, ...held];
+}
+
+// `offered` is what the report listed; the hub can only ask for those. Every
+// one it did not ask for, or whose text went, it now has.
+async function syncReports(cfg, token, offered, want, fetchImpl, state) {
+  const tickNo = state.reportTick;
+  const known = state.reports;
+  const byName = new Map(offered.map((r) => [reportKey(r), r]));
+  const wanted = new Set();
   for (const w of Array.isArray(want) ? want : []) {
     const key = `${w?.staff}/${w?.file}`;
     const r = byName.get(key);
-    if (!r) continue;
-    byName.delete(key);
+    if (!r || wanted.has(key)) continue;
+    wanted.add(key);
     try {
       await postReport(cfg.endpoint, token, fitBody(r.text, (text) => ({ reportBodies: [{ ...r, text }] })), fetchImpl);
+      known[key] = { sha: r.sha, at: tickNo };
     } catch (err) {
+      delete known[key];
       console.error(`report ${key} failed: ${err.message}`);
     }
   }
+  for (const [key, r] of byName) if (!wanted.has(key)) known[key] = { sha: r.sha, at: tickNo };
 }
 
 export function decisionText(d) {
@@ -641,7 +662,9 @@ async function saveState(cfg, state) {
   const file = cfg.stateFile;
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  await writeFile(tmp, JSON.stringify({ inflight: state.inflight, results: state.results }), { mode: 0o600 });
+  await writeFile(tmp, JSON.stringify({
+    inflight: state.inflight, results: state.results, reports: state.reports ?? {}, reportTick: state.reportTick ?? 0,
+  }), { mode: 0o600 });
   await rename(tmp, file);
 }
 
@@ -651,12 +674,14 @@ export async function loadState(file) {
     const state = {
       inflight: raw?.inflight && typeof raw.inflight === "object" ? raw.inflight : {},
       results: raw?.results && typeof raw.results === "object" ? raw.results : {},
+      reports: raw?.reports && typeof raw.reports === "object" && !Array.isArray(raw.reports) ? raw.reports : {},
+      reportTick: Number.isSafeInteger(raw?.reportTick) ? raw.reportTick : 0,
     };
     for (const inf of Object.values(state.inflight)) delete inf.running;
     return state;
   } catch (err) {
     if (err?.code !== "ENOENT") console.error(`state file unreadable, starting fresh: ${err.message}`);
-    return { inflight: {}, results: {} };
+    return { inflight: {}, results: {}, reports: {}, reportTick: 0 };
   }
 }
 
@@ -711,7 +736,7 @@ export async function tick(cfg, token, state, deps = {}) {
       return null;
     })
     : null;
-  const reports = cfg.reportsDir
+  let reports = cfg.reportsDir
     ? await readReports(cfg.reportsDir).catch((err) => {
       console.error(`reports folder unreadable: ${err.message}`);
       return null;
@@ -726,6 +751,14 @@ export async function tick(cfg, token, state, deps = {}) {
   let room = BODY_TARGET - Buffer.byteLength(JSON.stringify(rest));
   const outboxSent = outbox ? withinBytes(outbox, Math.min(OUTBOX_BYTES, room)) : [];
   room -= Buffer.byteLength(JSON.stringify(outboxSent));
+  if (reports) {
+    state.reports ??= {};
+    state.reportTick = (state.reportTick ?? 0) + 1;
+    // Forget files no longer listed, then put the ones to offer first in front.
+    const listed = new Set(reports.map(reportKey));
+    for (const key of Object.keys(state.reports)) if (!listed.has(key)) delete state.reports[key];
+    reports = reportOrder(reports, state.reports);
+  }
   const reportList = reports && withinBytes(reports.map(({ text, ...meta }) => meta), Math.min(REPORTS_BYTES, room));
   // A list with no room is left out, not sent empty: [] would say the folder is empty.
   const reportsSent = reportList && (reportList.length || !reports.length) ? reportList : null;
@@ -742,7 +775,7 @@ export async function tick(cfg, token, state, deps = {}) {
   if (cfg.answersDir) await syncAnswers(cfg, token, fetchImpl);
   if (outboxSent.length) await syncOutbox(cfg, outboxSent, data.outbox);
   // The list is a front part of `reports`, so its length says how many were offered.
-  if (reportsSent) await syncReports(cfg, token, reports.slice(0, reportsSent.length), data.wantReports, fetchImpl);
+  if (reportsSent) await syncReports(cfg, token, reports.slice(0, reportsSent.length), data.wantReports, fetchImpl, state);
   const commands = Array.isArray(data.commands) ? data.commands : [];
   for (const cmd of commands) {
     if (!cmd || typeof cmd.id !== "string") continue;

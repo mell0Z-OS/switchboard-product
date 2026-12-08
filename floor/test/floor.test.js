@@ -801,6 +801,58 @@ test("the reports list is held to its share of 64 KB, newest kept", async () => 
   }
 });
 
+test("when the reports list cannot hold them all, the ones the hub already has give way in turn, so every report is offered", async () => {
+  const reports = {};
+  for (let i = 0; i < 200; i++) reports[`sentinel/${String(i).padStart(3, "0")}-${"n".repeat(150)}.md`] = `# ${"T".repeat(300)}\n`;
+  // The hub has every file already, so it asks for none.
+  const f = await teamFixture({ outbox: null, reports, reply: () => ({ wantReports: [] }) });
+  try {
+    const names = Object.keys(reports);
+    for (let i = 0; i < 200; i++) await setMtime(join(f.reportsDir, names[i]), 2_000_000_000 + i);
+    const offered = new Set();
+    for (let i = 0; i < 8; i++) {
+      await tick(f.cfg, TOKEN, f.state);
+      for (const r of f.bodies.at(-1).reports) offered.add(r.file);
+    }
+    assert.equal(f.bodies[0].reports.length < 200, true);
+    assert.equal(offered.size, 200);
+
+    // A rewritten file goes first, whatever its age.
+    const old = join(f.reportsDir, names[3]);
+    await writeFile(old, "# Rewritten\n");
+    await setMtime(old, 2_000_000_003);
+    await tick(f.cfg, TOKEN, f.state);
+    assert.equal(f.bodies.at(-1).reports[0].file, names[3].split("/")[1]);
+    assert.equal(f.bodies.at(-1).reports[0].title, "Rewritten");
+  } finally {
+    await f.close();
+  }
+});
+
+test("a report the hub asked for but did not get is offered first again", async () => {
+  const reports = {};
+  for (let i = 0; i < 200; i++) reports[`sentinel/${String(i).padStart(3, "0")}-${"n".repeat(150)}.md`] = `# ${"T".repeat(300)}\n`;
+  const names = Object.keys(reports);
+  const lost = names[0].split("/")[1];
+  const f = await teamFixture({ outbox: null, reports, reply: (body) => (body.reports?.some((r) => r.file === lost) ? { wantReports: [{ staff: "sentinel", file: lost }] } : { wantReports: [] }) });
+  try {
+    for (let i = 0; i < 200; i++) await setMtime(join(f.reportsDir, names[i]), 2_000_000_000 + i);
+    f.fail.when = (body) => Boolean(body.reportBodies);
+    const logged = mock.method(console, "error", () => {});
+    try {
+      for (let i = 0; i < 8 && !f.bodies.some((b) => b.reportBodies); i++) await tick(f.cfg, TOKEN, f.state);
+    } finally {
+      logged.mock.restore();
+    }
+    assert.ok(f.bodies.some((b) => b.reportBodies));
+    await tick(f.cfg, TOKEN, f.state);
+    const last = f.bodies.filter((b) => b.reports).at(-1);
+    assert.equal(last.reports[0].file, lost);
+  } finally {
+    await f.close();
+  }
+});
+
 test("a report body over 20 KB is cut at 20 KB of bytes, between characters", async () => {
   const f = await teamFixture({
     outbox: null,
