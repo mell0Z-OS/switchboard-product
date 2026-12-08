@@ -460,3 +460,22 @@ test("an outbox mtime that is not a whole number does not break the report", asy
   assert.deepEqual(out.outbox.map((r) => r.result), ["expired", "expired"]);
   assert.equal(commandsTo("hq/fleet-steward").length, 0);
 });
+
+test("without after, the newest 500 lines come back, oldest first; with after, the lines after it", async () => {
+  const { owner, db, tick } = await setup();
+  // 520 dividers: more than one page.
+  for (let i = 0; i < 520; i++) {
+    tick(1);
+    await owner.post("/api/conversation/fresh", {});
+  }
+  const all = db.prepare("SELECT seq FROM conversation ORDER BY seq").all().map((r) => r.seq);
+  assert.equal(all.length, 520);
+  const list = await (await owner.get("/api/conversation")).json();
+  assert.equal(list.items.length, 500);
+  assert.deepEqual(list.items.map((i) => i.seq), all.slice(-500));
+  // after keeps its meaning: the oldest lines after that seq.
+  const after = await (await owner.get(`/api/conversation?after=${all[9]}`)).json();
+  assert.deepEqual(after.items.map((i) => i.seq), all.slice(10, 510));
+  const zero = await (await owner.get("/api/conversation?after=0")).json();
+  assert.deepEqual(zero.items.map((i) => i.seq), all.slice(-500));
+});

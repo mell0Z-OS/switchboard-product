@@ -387,8 +387,8 @@ function attentionItem(item) {
         h("span", { class: "ms-meta" }, item.meta)),
       owner()
         ? h("div", { class: "ms-cmd__actions" },
-          h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-signoff": item.id, "data-approve": "yes" }, "Sign off"),
-          h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-signoff": item.id, "data-approve": "no" }, "Decline"))
+          h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", ...decideAttrs(item.id), "data-approve": "yes" }, "Sign off"),
+          h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", ...decideAttrs(item.id), "data-approve": "no" }, "Decline"))
         : h("div", { class: "ms-cmd__actions" }, h("span", { class: "ms-meta" }, "The owner decides")));
   }
   if (item.kind === "failed") {
@@ -871,18 +871,32 @@ $("floors").addEventListener("click", async (event) => {
   if (sure) sendOrder({ action: act, agentId: id }, act === "stop" ? `${name} is being stopped.` : `${name} is starting over.`);
 });
 
+// Held orders being decided now, by id. Both buttons of one stay disabled
+// until the hub answers, and drawing keeps them so, so a poll cannot re-enable them.
+const deciding = new Set();
+const decideAttrs = (id) => ({ "data-signoff": id, disabled: deciding.has(id) });
+const syncDeciding = (id) => {
+  for (const b of document.querySelectorAll(`[data-signoff="${CSS.escape(id)}"]`)) b.disabled = deciding.has(id);
+};
+
 // Sign off or decline a held order: on the Staff page and in the conversation.
-async function signoff(button) {
+// said is the flash wording for { yes, no }; an order's by default.
+async function signoff(button, said = { yes: "Signed off. It starts at the next check-in.", no: "Declined. It will not be carried out." }) {
+  const id = button.dataset.signoff;
+  if (deciding.has(id)) return;
   const approve = button.dataset.approve === "yes";
-  button.disabled = true;
+  deciding.add(id);
+  syncDeciding(id);
   try {
-    await api("/api/signoff", { id: button.dataset.signoff, approve });
-    flash(approve ? "Signed off. It starts at the next check-in." : "Declined. It will not be carried out.");
+    await api("/api/signoff", { id, approve });
+    flash(approve ? said.yes : said.no);
   } catch (err) {
-    button.disabled = false;
     flash(err.status === 409 ? ORDER_ERRORS.not_pending : err.status === 403 ? ORDER_ERRORS.owner_only : "The hub did not take that. Try again.", true);
+  } finally {
+    deciding.delete(id);
   }
-  refresh();
+  await refresh();
+  syncDeciding(id);
 }
 
 $("attention-list").addEventListener("click", (event) => {
@@ -1187,8 +1201,8 @@ const STATUS_LOOK = (status) => (status === "thinking…" ? "is-busy" : /^not se
 function decideButtons(commandId, canDecide) {
   if (canDecide) {
     return h("div", { class: "ms-cmd__actions conv__actions" },
-      h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-signoff": commandId, "data-approve": "yes" }, "Send"),
-      h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-signoff": commandId, "data-approve": "no" }, "Decline"));
+      h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", ...decideAttrs(commandId), "data-approve": "yes" }, "Send"),
+      h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", ...decideAttrs(commandId), "data-approve": "no" }, "Decline"));
   }
   return h("div", { class: "ms-cmd__actions conv__actions" }, h("span", { class: "ms-meta" }, "The owner decides"));
 }
@@ -1337,7 +1351,11 @@ $("view-conversation").addEventListener("toggle", (event) => {
 $("view-conversation").addEventListener("click", async (event) => {
   const decide = event.target.closest("[data-signoff]");
   if (decide) {
-    await signoff(decide);
+    // A held message goes to the lead; a held order to the member of staff.
+    const lead = conv.lead?.name || "the lead";
+    await signoff(decide, decide.closest(".conv__line--mine")
+      ? { yes: `Sent to ${lead}.`, no: `Declined. It will not be sent to ${lead}.` }
+      : undefined);
     return pollConversation();
   }
   const b = event.target.closest("[data-ref-kind]");
@@ -1365,6 +1383,8 @@ $("view-conversation").addEventListener("click", async (event) => {
 
 $("conv-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  // Enter again while the first send is on its way must not send it twice.
+  if ($("conv-send").disabled) return;
   const text = $("conv-text").value.trim();
   if (!text) return;
   $("conv-send").disabled = true;

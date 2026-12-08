@@ -54,6 +54,7 @@ export class Conversation {
       get: db.prepare("SELECT * FROM conversation WHERE id = ?"),
       set: db.prepare("UPDATE conversation SET state = ?, command_id = COALESCE(?, command_id) WHERE id = ?"),
       after: db.prepare("SELECT * FROM conversation WHERE seq > ? ORDER BY seq LIMIT ?"),
+      newest: db.prepare("SELECT * FROM (SELECT * FROM conversation ORDER BY seq DESC LIMIT ?) ORDER BY seq"),
       turnCommands: db.prepare("SELECT command_id FROM conversation WHERE kind IN ('message', 'followup') AND command_id IS NOT NULL"),
       ordersSince: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND at >= ? ORDER BY seq"),
       openTurns: db.prepare("SELECT * FROM conversation WHERE kind IN ('message', 'followup') AND state IN ('sent', 'held') ORDER BY seq"),
@@ -108,9 +109,12 @@ export class Conversation {
     return { ok: true, item: this.#item(this.q.get.get(id)) };
   }
 
+  // With after, the lines after that seq (the oldest first, at most 500).
+  // Without, the newest 500, still oldest first, so a long thread keeps moving.
   list({ after = 0, now }) {
     const from = Number.parseInt(after, 10);
-    const items = this.q.after.all(from > 0 ? from : 0, LIST_LIMIT).map((row) => this.#item(row));
+    const rows = from > 0 ? this.q.after.all(from, LIST_LIMIT) : this.q.newest.all(LIST_LIMIT);
+    const items = rows.map((row) => this.#item(row));
     const lead = this.usableLead();
     return { items, lead, busy: Boolean(lead) && this.runs.busy(lead.agentId, now) };
   }

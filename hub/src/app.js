@@ -372,7 +372,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
 
     // ---- the conversation with the lead ----
 
-    // Lines after seq (default all, oldest first), the lead, and whether it is busy.
+    // Lines after seq (oldest first, at most 500); without after, the newest 500, oldest first. Also the lead, and whether it is busy.
     "GET /api/conversation": person((who, request, url) => json(conversation.list({ after: url.searchParams.get("after"), now: clock() }))),
 
     // Body: { text } (1-4000 characters). Waits its turn if the lead is busy.
