@@ -24,8 +24,13 @@ import { ISSUES } from "../../shared/install-report.js";
 const FLOOR_QUIET_MS = 120_000;
 // A stop or start-over order this recent explains an agent stopping.
 const ORDER_WINDOW_MS = 120_000;
-// A failed work order counts toward the strip's F for this long.
-const COMMAND_FAILED_MS = 600_000;
+// Only an order that was actually sent on can explain a stop. One held for the
+// owner's sign-off (pending) or refused (declined) never reached the floor, so
+// an agent that stops meanwhile did so on its own.
+const SENT_STATES = new Set(["queued", "acked", "done", "failed"]);
+// A failed work order counts toward the strip's F for this long. Longer than
+// its warning card stays up, so the count outlives the card.
+const COMMAND_FAILED_MS = 3_600_000;
 // Square B has 21 columns; a failure reason is one line of that, clipped.
 const REASON_MAX = 60;
 // Hardware warnings are not "blocking" setup, but a hot or underpowered hub
@@ -100,9 +105,12 @@ export class DisplayFeed {
       ...install.issues.filter((i) => !isFailureCode(i.code)).map((i) => ({ sub: i.code, text: i.text })),
     ];
 
+    // An offline agent's last snapshot is stale: a laptop that slept mid-task
+    // would otherwise show busy until it next reports.
     let busy = 0;
     let idle = 0;
     for (const a of agents) {
+      if (a.presence === "offline") continue;
       for (const s of a.assignments) {
         if (s.status === "busy") busy += 1;
         else idle += 1;
@@ -169,7 +177,11 @@ export class DisplayFeed {
       // not when it was given: the floor takes a report or two to act on it.
       if (before === "running" && a.status === "stopped") {
         const ordered = commands.some(
-          (c) => (c.action === "stop" || c.action === "restart") && c.agentId === a.id && c.createdAt >= now - ORDER_WINDOW_MS,
+          (c) =>
+            (c.action === "stop" || c.action === "restart") &&
+            SENT_STATES.has(c.state) &&
+            c.agentId === a.id &&
+            c.createdAt >= now - ORDER_WINDOW_MS,
         );
         if (!ordered) this.#fail(key, { sub: "agent_stopped", agent: a.name, machine: a.machine, reason: "stopped on its own" }, now);
       }

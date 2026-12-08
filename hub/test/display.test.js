@@ -36,6 +36,7 @@ const agent = (name, machine, extra = {}) => ({
   machine,
   name,
   status: "running",
+  presence: "online",
   assignments: [],
   detail: null,
   ...extra,
@@ -197,6 +198,34 @@ test("a start-over order also excuses the stop; an order for another agent or an
   fx.agents = [agent("Indexer", "pc", { status: "stopped" }), agent("Notes", "pc", { status: "stopped" }), agent("Mailer", "pc", { status: "stopped" })];
   const { events } = feed.view(0, clock.now);
   assert.deepEqual(events.map((e) => [e.sub, e.agent]), [["agent_stopped", "Notes"], ["agent_stopped", "Mailer"]]);
+});
+
+test("a stop order that was held for sign-off or declined does not excuse the stop", () => {
+  for (const state of ["pending", "declined"]) {
+    const { fx, clock, feed } = rig();
+    fx.agents = [agent("Indexer", "pc")];
+    feed.refresh(clock.now);
+    clock.now += 30_000;
+    fx.commands = [{ ...order("stop", clock.now - 30_000), state }];
+    fx.agents = [agent("Indexer", "pc", { status: "stopped" })];
+    const body = feed.view(0, clock.now);
+    assert.deepEqual(body.events.map((e) => [e.kind, e.sub, e.agent]), [["failure", "agent_stopped", "Indexer"]], state);
+    assert.equal(body.active.length, 1, state);
+  }
+});
+
+test("a stop order that was sent on excuses the stop in every sent state", () => {
+  for (const state of ["queued", "acked", "done", "failed"]) {
+    const { fx, clock, feed } = rig();
+    fx.agents = [agent("Indexer", "pc")];
+    feed.refresh(clock.now);
+    clock.now += 30_000;
+    fx.commands = [{ ...order("restart", clock.now - 30_000), state }];
+    fx.agents = [agent("Indexer", "pc", { status: "stopped" })];
+    const body = feed.view(0, clock.now);
+    assert.equal(body.events.filter((e) => e.sub === "agent_stopped").length, 0, state);
+    assert.equal(body.active.length, 0, state);
+  }
 });
 
 test("an unordered stop fails until the agent runs again, then clears", () => {
@@ -404,7 +433,7 @@ test("a site with no name gives null", () => {
   assert.equal(feed.view(0, clock.now).site, null);
 });
 
-test("counts: busy and idle assignments, active failures plus command failures from the last 10 minutes", () => {
+test("counts: busy and idle assignments, active failures plus command failures from the last 60 minutes", () => {
   const { fx, clock, feed } = rig();
   fx.agents = [
     agent("Researcher", "service-bot", { assignments: [session("a", "one", "busy"), session("b", "two", "idle"), session("c", "three", "idle")] }),
@@ -423,15 +452,36 @@ test("counts: busy and idle assignments, active failures plus command failures f
   body = feed.view(0, clock.now);
   assert.equal(body.counts.failures, 2);
 
-  clock.now = failedAt + 599_999;
+  clock.now = failedAt + 11 * 60_000;
+  assert.equal(feed.view(0, clock.now).counts.failures, 2, "still counted after the 10 minutes its card would have shown");
+  clock.now = failedAt + 59 * 60_000;
   assert.equal(feed.view(0, clock.now).counts.failures, 2);
-  clock.now = failedAt + 600_000;
-  assert.equal(feed.view(0, clock.now).counts.failures, 2, "exactly 10 minutes old still counts, like the 2-minute stop window");
-  clock.now = failedAt + 600_001;
+  clock.now = failedAt + 3_600_000;
+  assert.equal(feed.view(0, clock.now).counts.failures, 2, "exactly 60 minutes old still counts, like the 2-minute stop window");
+  clock.now = failedAt + 61 * 60_000;
   body = feed.view(0, clock.now);
   assert.equal(body.counts.failures, 1);
   assert.equal(body.active.length, 1);
   assert.ok(body.events.some((e) => e.sub === "command_failed"), "the event stays in the ring");
+});
+
+test("an offline agent's assignments are not counted as busy or idle", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [
+    agent("Researcher", "service-bot", { assignments: [session("a", "one", "busy"), session("b", "two", "idle")] }),
+    agent("Writer", "laptop", { presence: "offline", assignments: [session("a", "four", "busy"), session("b", "five", "busy"), session("c", "six", "idle")] }),
+    agent("Editor", "desk", { presence: "stale", assignments: [session("a", "seven", "busy")] }),
+  ];
+  feed.refresh(clock.now);
+  const { counts, events } = feed.view(0, clock.now);
+  assert.equal(counts.busy, 2, "the stale agent still counts; the offline one does not");
+  assert.equal(counts.idle, 1);
+  assert.equal(events.length, 0);
+
+  // It counts again as soon as it reports.
+  fx.agents[1] = { ...fx.agents[1], presence: "online" };
+  const back = feed.view(0, clock.now).counts;
+  assert.deepEqual([back.busy, back.idle], [4, 2]);
 });
 
 test("the view is plain JSON: no undefined fields", () => {
