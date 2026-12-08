@@ -309,7 +309,7 @@ export class Registry {
   enqueue({ action, agentId, message, now, takesOrders = () => true, sender = null, hold = null, conversation = null, fromLead = null }) {
     const at = Number(now) || Date.now();
     if (!ACTIONS.has(action)) return { error: "bad_action", status: 400 };
-    const text = clip(message, 2000);
+    const text = clip(message, 4000);
     if ((action === "direct" || action === "broadcast") && !text) return { error: "message_required", status: 400 };
 
     return tx(this.db, () => {

@@ -289,6 +289,11 @@ const MIGRATIONS = [
     PRIMARY KEY (machine, file)
   ) STRICT;
   `,
+  `
+  -- A line's note: the lead's "why" on an order, the reason on a refusal,
+  -- why a message was not sent.
+  ALTER TABLE conversation ADD COLUMN note TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

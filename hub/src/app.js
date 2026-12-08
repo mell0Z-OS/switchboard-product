@@ -24,6 +24,7 @@ import { InstallRun } from "./install-run.js";
 import { Diagnostics } from "./diagnostics.js";
 import { Support } from "./support.js";
 import { Lead } from "./lead.js";
+import { Conversation } from "./conversation.js";
 import { finalizer } from "../../shared/http.js";
 
 export const APP = "switchboard-hub";
@@ -49,7 +50,7 @@ function sessionCookie(request, value, maxAgeSec) {
 
 // link is the hub's ProviderLink; backendUrl is where its installer lives
 // (SWITCHBOARD_BACKEND), for enrolment from the wizard and floor join lines.
-export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null, conversation = null }) {
+export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null }) {
   const setup = new Setup(registry.db, { clock });
   const installRun = install || new InstallRun(registry.db, { clock });
   const joinFailures = new Map();
@@ -69,6 +70,10 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     const agent = set && agentById(set.agentId);
     return leadFault(agent) ? null : { agentId: agent.id, name: agent.displayName, machine: agent.machine, answers: agent.answers };
   };
+  const conversation = new Conversation({
+    db: registry.db, registry, lead, usableLead, isStaff,
+    agents: () => decided.decorate(registry.agents(clock()).agents),
+  });
   const ledger = registry.ledger;
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
@@ -295,7 +300,9 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       const read = await readJson(request);
       if (read.error) return read.error;
       if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
-      return reply(registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() }));
+      const out = registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() });
+      if (!out.error) conversation.pump(clock());
+      return reply(out);
     }),
 
     // Action proposals from every floor, newest first, with any decision.
@@ -320,6 +327,21 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     // The hub's lead (who the Conversation tab talks to) and the staff who
     // apply changes. lead is null when none is set or the one set cannot lead now.
     "GET /api/lead": person(() => json({ lead: usableLead(), appliesChanges: lead.appliesChanges() })),
+
+    // ---- the conversation with the lead ----
+
+    // Lines after seq (default all, oldest first), the lead, and whether it is busy.
+    "GET /api/conversation": person((who, request, url) => json(conversation.list({ after: url.searchParams.get("after"), now: clock() }))),
+
+    // Body: { text } (1-4000 characters). Waits its turn if the lead is busy.
+    "POST /api/conversation": person(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(conversation.post({ text: read.body.text, who, now: clock() }));
+    }),
+
+    // The next message starts the lead on a new session.
+    "POST /api/conversation/fresh": person((who) => reply(conversation.fresh({ who, now: clock() }))),
 
     // ---- settings (owner, never remote support) ----
 
@@ -365,7 +387,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       }
       const changed = (lead.get()?.agentId ?? null) !== agentId;
       lead.set(agentId);
-      if (changed) conversation?.leadChanged(clock());
+      if (changed) conversation.leadChanged();
       return json({ ok: true });
     }),
 
@@ -440,7 +462,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return json({ ok: true });
     }),
 
-    // Body: { agents?, acks?, results?, answers?, proposals?, proposalBodies? }.
+    // Body: { agents?, acks?, results?, answers?, outbox?, proposals?, proposalBodies? }.
+    // The reply names every outbox file sent with its result.
     "POST /api/report": async (request) => {
       const machine = auth.floorFor(request);
       if (!machine) return json({ error: "unauthorized" }, { status: 401 });
@@ -452,9 +475,12 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
         if (stored.error) return reply(stored);
       }
       const out = registry.report({ machine, agents, acks, results, answers, now: clock() });
-      if (out.error || read.body.proposals === undefined) return reply(out);
+      if (out.error) return reply(out);
+      const { outbox } = conversation.afterReport({ machine, ended: out.ended, outbox: read.body.outbox, now: clock() });
+      const body = read.body.outbox === undefined ? out : { ...out, outbox };
+      if (read.body.proposals === undefined) return reply(body);
       const synced = proposals.sync(machine, read.body.proposals);
-      return reply(synced.error ? synced : { ...out, proposals: synced });
+      return reply(synced.error ? synced : { ...body, proposals: synced });
     },
   };
 

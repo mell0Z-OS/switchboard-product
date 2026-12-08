@@ -14,7 +14,7 @@ const JSON_TYPE = { "content-type": "application/json" };
 const LAN = { remoteAddress: "192.168.1.50" };
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 
-async function setup({ conversation, clock } = {}) {
+async function setup() {
   const db = openDb(":memory:");
   const auth = new Auth(db, {});
   auth.importFloor("hq", TOKEN);
@@ -22,7 +22,7 @@ async function setup({ conversation, clock } = {}) {
   await auth.addUser({ username: "sam", displayName: "Sam", role: "manager", password: PASSWORD });
   const site = new Site(db);
   site.setName("Mellon Household");
-  const app = createApp({ registry: new Registry(db), auth, site, version: "9.9.9", conversation, clock });
+  const app = createApp({ registry: new Registry(db), auth, site, version: "9.9.9" });
   const call = (path, init) => app.fetch(new Request(`http://hub.lan:7420${path}`, init), LAN);
   const login = async (username, password = PASSWORD) => {
     const res = await call("/api/login", { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ username, password }) });
@@ -283,21 +283,30 @@ test("a lead whose floor stops reporting answers is no lead until it reports the
   assert.deepEqual([lead.agentId, lead.answers], ["hq/chief-of-staff", true]);
 });
 
-test("changing the lead tells the conversation; refusals and repeats do not", async () => {
-  const calls = [];
-  const conversation = { leadChanged: (now) => calls.push(now) };
-  const { call, login, as } = await setup({ conversation, clock: () => 1_700_000_000_000 });
+test("changing the lead stops waiting messages; refusals and repeats do not", async () => {
+  const { call, login, as } = await setup();
   await floorReport(call, staffAgents);
   const owner = as(await login("ethan"));
+  await owner.post("/api/settings/lead", { agentId: "hq/chief-of-staff" });
+  // The first message keeps the lead busy, so each later one waits.
+  await owner.post("/api/conversation", { text: "First" });
+  const waits = async (text) => (await (await owner.post("/api/conversation", { text })).json()).item.id;
+  const stateOf = async (id) => (await (await owner.get("/api/conversation")).json()).items.find((i) => i.id === id).state;
 
+  const second = await waits("Second");
   await owner.post("/api/settings/lead", { agentId: "hq/plain" });
-  assert.deepEqual(calls, []);
   await owner.post("/api/settings/lead", { agentId: "hq/chief-of-staff" });
-  assert.deepEqual(calls, [1_700_000_000_000]);
-  await owner.post("/api/settings/lead", { agentId: "hq/chief-of-staff" });
-  assert.equal(calls.length, 1);
+  assert.equal(await stateOf(second), "waiting");
+
+  await owner.post("/api/settings/lead", { agentId: "hq/operator" });
+  assert.equal(await stateOf(second), "not sent");
+
+  await owner.post("/api/conversation", { text: "First for operator" });
+  const third = await waits("Third");
+  await owner.post("/api/settings/lead", { agentId: "hq/operator" });
+  assert.equal(await stateOf(third), "waiting");
   await owner.post("/api/settings/lead", { agentId: null });
-  assert.equal(calls.length, 2);
+  assert.equal(await stateOf(third), "not sent");
 });
 
 test("the owner marks staff who apply changes; unknown ids are dropped", async () => {
