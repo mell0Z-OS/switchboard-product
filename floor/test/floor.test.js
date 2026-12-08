@@ -1,7 +1,7 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
@@ -182,5 +182,180 @@ test("a crashed inflight command is finished, then a new one is acked and run on
   } finally {
     await new Promise((r) => server.close(r));
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("config expands the answers, outbox and reports folders, and leaves them null when unset", () => {
+  const base = { machine: "mellonbot", endpoint: "http://hub.example:7420/api/report", agents: [{ name: "a" }] };
+  const cfg = loadConfig(JSON.stringify({
+    ...base,
+    answersDir: "~/switchboard-team/answers",
+    outboxDir: "~/switchboard-team/outbox",
+    reportsDir: "~/switchboard-team/reports",
+  }), "/home/mellon");
+  assert.equal(cfg.answersDir, "/home/mellon/switchboard-team/answers");
+  assert.equal(cfg.outboxDir, "/home/mellon/switchboard-team/outbox");
+  assert.equal(cfg.reportsDir, "/home/mellon/switchboard-team/reports");
+  const bare = loadConfig(JSON.stringify(base), "/home/mellon");
+  assert.equal(bare.answersDir, null);
+  assert.equal(bare.outboxDir, null);
+  assert.equal(bare.reportsDir, null);
+});
+
+test("the direct hook gets the command id and conversation flag in its env", async () => {
+  let opts;
+  const spawnImpl = (cmd, args, o) => {
+    opts = o;
+    return fakeSpawn({ dispatch: { out: "started chief-of-staff", code: 0 } })(cmd, args);
+  };
+  const agent = { hooks: { direct: ["dispatch"] } };
+  const run = (conversation) => executeCommand({ id: "cmd_a", action: "direct", message: "hi", conversation }, agent, { spawnImpl });
+
+  assert.equal((await run("message")).ok, true);
+  assert.equal(opts.env.SWITCHBOARD_COMMAND_ID, "cmd_a");
+  assert.equal(opts.env.SWITCHBOARD_CONVERSATION, "1");
+  assert.equal(opts.env.PATH, process.env.PATH);
+
+  await run("followup");
+  assert.equal(opts.env.SWITCHBOARD_CONVERSATION, "1");
+  await run("fresh");
+  assert.equal(opts.env.SWITCHBOARD_CONVERSATION, "fresh");
+  await run(null);
+  assert.equal(opts.env.SWITCHBOARD_COMMAND_ID, "cmd_a");
+  assert.equal(opts.env.SWITCHBOARD_CONVERSATION, undefined);
+  await executeCommand({ id: "cmd_b", action: "direct", message: "hi" }, agent, { spawnImpl });
+  assert.equal(opts.env.SWITCHBOARD_CONVERSATION, undefined);
+});
+
+test("the order text stays on stdin when the hook also gets the env", async () => {
+  const hook = [process.execPath, "-e", "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>process.stdout.write([s,process.env.SWITCHBOARD_COMMAND_ID,process.env.SWITCHBOARD_CONVERSATION].join('|')));"];
+  const ran = await executeCommand({ id: "cmd_s", action: "direct", message: "what ran?", conversation: "message" }, { hooks: { direct: hook } });
+  assert.equal(ran.output, "what ran?|cmd_s|1");
+});
+
+test("snapshot marks agents with a direct hook as answering when answersDir is set", async () => {
+  const raw = {
+    machine: "mellonbot",
+    endpoint: "http://hub.example:7420/api/report",
+    discover: { claudeCode: false, claudeAgents: false, systemd: false },
+    agents: [
+      { name: "chief-of-staff", hooks: { direct: ["dispatch"] } },
+      { name: "hook-less", messageUrl: "http://pi:3000/v1/session" },
+    ],
+  };
+  const withDir = await snapshot(loadConfig(JSON.stringify({ ...raw, answersDir: "/srv/answers" })), { spawnImpl: fakeSpawn({}) });
+  assert.equal(withDir[0].answers, true);
+  assert.equal("answers" in withDir[1], false);
+  const without = await snapshot(loadConfig(JSON.stringify(raw)), { spawnImpl: fakeSpawn({}) });
+  assert.equal("answers" in without[0], false);
+});
+
+// A hub that answers every report 200 with no commands, or 500 while `fail.on`.
+async function answersFixture(files) {
+  const dir = await mkdtemp(join(tmpdir(), "switchboard-"));
+  const answersDir = join(dir, "answers");
+  await mkdir(answersDir);
+  for (const [name, text] of Object.entries(files)) await writeFile(join(answersDir, name), text);
+  const bodies = [];
+  const fail = { on: false };
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString() || "{}"));
+      res.statusCode = fail.on ? 500 : 200;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(fail.on ? { error: "down" } : { ok: true, commands: [] }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const cfg = loadConfig(JSON.stringify({
+    machine: "mellonbot",
+    endpoint: `http://127.0.0.1:${server.address().port}/api/report`,
+    discover: { claudeCode: false, claudeAgents: false, systemd: false },
+    token: TOKEN,
+    stateFile: join(dir, "state.json"),
+    answersDir,
+    agents: [{ name: "chief-of-staff", hooks: { direct: ["dispatch"] } }],
+  }));
+  const state = { inflight: {}, results: {} };
+  const close = async () => {
+    await new Promise((r) => server.close(r));
+    await rm(dir, { recursive: true, force: true });
+  };
+  return { cfg, state, bodies, fail, answersDir, close };
+}
+
+test("answers are reported once and renamed .sent", async () => {
+  const f = await answersFixture({
+    "cmd_a.md": "The timers ran.",
+    "notes.md": "not an answer",
+    "cmd_old.md.sent": "already sent",
+    "cmd_bad name.md": "no spaces in an id",
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[0].answers, [{ id: "cmd_a", text: "The timers ran." }]);
+    assert.deepEqual((await readdir(f.answersDir)).sort(), ["cmd_a.md.sent", "cmd_bad name.md", "cmd_old.md.sent", "notes.md"]);
+    await tick(f.cfg, TOKEN, f.state);
+    assert.equal("answers" in f.bodies[1], false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an answer is left in place when the report fails, and goes out on the next tick", async () => {
+  const f = await answersFixture({ "cmd_a.md": "The timers ran." });
+  try {
+    f.fail.on = true;
+    await assert.rejects(tick(f.cfg, TOKEN, f.state), /down/);
+    assert.deepEqual(await readdir(f.answersDir), ["cmd_a.md"]);
+    f.fail.on = false;
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[1].answers, [{ id: "cmd_a", text: "The timers ran." }]);
+    assert.deepEqual(await readdir(f.answersDir), ["cmd_a.md.sent"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an answer over 20 KB is cut", async () => {
+  const f = await answersFixture({ "cmd_big.md": "x".repeat(30 * 1024) });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    const [answer] = f.bodies[0].answers;
+    assert.equal(answer.text.length <= 20 * 1024 + 80, true);
+    assert.equal(answer.text.startsWith("x".repeat(20 * 1024)), true);
+    assert.match(answer.text, /cut short/);
+  } finally {
+    await f.close();
+  }
+});
+
+test("at most two answers ride on one report, the rest on the next, so a report stays under the hub's body limit", async () => {
+  const f = await answersFixture({ "cmd_1.md": "one", "cmd_2.md": "two", "cmd_3.md": "three" });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[0].answers.map((a) => a.id), ["cmd_1", "cmd_2"]);
+    assert.deepEqual(f.bodies[1].answers, [{ id: "cmd_3", text: "three" }]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("an unreadable answers folder is logged, and the report still goes out", async () => {
+  const f = await answersFixture({});
+  const logged = mock.method(console, "error", () => {});
+  try {
+    await rm(f.answersDir, { recursive: true });
+    await tick(f.cfg, TOKEN, f.state);
+    assert.equal(f.bodies.length, 1);
+    assert.equal("answers" in f.bodies[0], false);
+    assert.equal(logged.mock.calls.length, 1);
+    assert.match(logged.mock.calls[0].arguments[0], /answers folder unreadable/);
+  } finally {
+    logged.mock.restore();
+    await f.close();
   }
 });

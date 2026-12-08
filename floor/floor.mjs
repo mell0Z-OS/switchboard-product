@@ -102,11 +102,14 @@ export function loadConfig(text, home = process.env.HOME || "") {
     tokenFile: raw.tokenFile ? expandHome(String(raw.tokenFile), home) : null,
     stateFile: expandHome(raw.stateFile || "~/.local/state/switchboard/floor.json", home),
     proposalsDir: raw.proposalsDir ? expandHome(String(raw.proposalsDir), home) : null,
+    answersDir: raw.answersDir ? expandHome(String(raw.answersDir), home) : null,
+    outboxDir: raw.outboxDir ? expandHome(String(raw.outboxDir), home) : null,
+    reportsDir: raw.reportsDir ? expandHome(String(raw.reportsDir), home) : null,
     agents,
   };
 }
 
-export function runCaptured(argv, { input = "", timeoutMs = 20_000, maxBytes = 4000, spawnImpl = spawn } = {}) {
+export function runCaptured(argv, { input = "", timeoutMs = 20_000, maxBytes = 4000, spawnImpl = spawn, env } = {}) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (row) => {
@@ -117,7 +120,7 @@ export function runCaptured(argv, { input = "", timeoutMs = 20_000, maxBytes = 4
     };
     let child;
     try {
-      child = spawnImpl(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
+      child = spawnImpl(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], ...(env && { env: { ...process.env, ...env } }) });
     } catch (err) {
       finish({ ok: false, output: String(err?.message || err) });
       return;
@@ -175,7 +178,14 @@ export async function executeCommand(cmd, agent, deps = {}) {
   const spawnImpl = deps.spawnImpl || spawn;
   const fetchImpl = deps.fetchImpl || fetch;
   if (action === "direct") {
-    if (agent.hooks?.direct) return runCaptured(agent.hooks.direct, { input: cmd.message || "", timeoutMs: 25_000, spawnImpl });
+    if (agent.hooks?.direct) {
+      // The hook names its answer file after the command id; a conversation
+      // message is "1", the first one after Start fresh is "fresh".
+      const env = { SWITCHBOARD_COMMAND_ID: cmd.id };
+      if (cmd.conversation === "message" || cmd.conversation === "followup") env.SWITCHBOARD_CONVERSATION = "1";
+      else if (cmd.conversation === "fresh") env.SWITCHBOARD_CONVERSATION = "fresh";
+      return runCaptured(agent.hooks.direct, { input: cmd.message || "", timeoutMs: 25_000, spawnImpl, env });
+    }
     if (agent.messageUrl) return postMessage(agent.messageUrl, cmd.message || "", fetchImpl);
     return { ok: false, output: "no direct hook or messageUrl" };
   }
@@ -274,6 +284,8 @@ export async function snapshot(cfg, deps = {}) {
       playgroundUrl: agent.playgroundUrl,
       logs: await recentLogs(agent, deps),
       can: capabilities(agent),
+      // A run of this agent ends with an answer file in answersDir.
+      ...(cfg.answersDir && agent.hooks?.direct && { answers: true }),
     });
   }
   // An agent written in the config wins over a discovered one of the same name.
@@ -338,6 +350,24 @@ export async function readProposals(dir) {
     const status = await readFile(join(dir, file.replace(/\.md$/, ".STATUS.md")), "utf8").catch(() => "");
     const sha = createHash("sha256").update(`${body}\0${status}`).digest("hex");
     out.push({ file, sha, body, status });
+  }
+  return out;
+}
+
+// Run answers: <command id>.md files in answersDir, written by the direct hook
+// when a run ends. Each is reported once, then renamed <command id>.md.sent. A
+// report body is capped at 64 KB by the hub, so only a couple go in each one.
+const ANSWER_FILE = /^cmd_[A-Za-z0-9-]{1,80}\.md$/;
+const MAX_ANSWER = 20 * 1024;
+const MAX_ANSWERS_PER_REPORT = 2;
+
+async function readAnswers(dir) {
+  const names = (await readdir(dir)).filter((f) => ANSWER_FILE.test(f)).sort();
+  const out = [];
+  for (const file of names.slice(0, MAX_ANSWERS_PER_REPORT)) {
+    let text = await readFile(join(dir, file), "utf8");
+    if (text.length > MAX_ANSWER) text = `${text.slice(0, MAX_ANSWER)}\n\n… (cut short here; the full answer is ${file})`;
+    out.push({ id: file.slice(0, -3), text });
   }
   return out;
 }
@@ -458,11 +488,23 @@ export async function tick(cfg, token, state, deps = {}) {
       return null;
     });
   }
+  let answers = [];
+  if (cfg.answersDir) {
+    answers = await readAnswers(cfg.answersDir).catch((err) => {
+      console.error(`answers folder unreadable: ${err.message}`);
+      return [];
+    });
+  }
   const data = await postReport(cfg.endpoint, token, {
     agents: await snapshot(cfg, deps),
     results: Object.values(state.results),
     ...(proposals && { proposals: proposals.map(({ file, sha }) => ({ file, sha })) }),
+    ...(answers.length && { answers }),
   }, fetchImpl);
+  for (const { id } of answers) {
+    const file = join(cfg.answersDir, `${id}.md`);
+    await rename(file, `${file}.sent`).catch((err) => console.error(`could not mark answer ${id} sent: ${err.message}`));
+  }
   for (const id of sent) delete state.results[id];
   await saveState(cfg, state);
   if (proposals) {
