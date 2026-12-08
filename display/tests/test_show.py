@@ -107,6 +107,26 @@ class StubRotation:
             solid(frame)
 
 
+class JamBus(FakeBus):
+    """A bus where the panel on channel 0 goes bad once `faulty` is set: it holds SDA low, so its own write fails
+    and so does every write to any panel, until the mux is reset (recorded in the log as ("reset", None))."""
+
+    def __init__(self):
+        super().__init__()
+        self.faulty = self.jammed = False
+
+    def _fail_if_jammed(self):
+        if self.faulty and self.selected == 0:
+            self.jammed = True
+        if self.jammed:
+            raise OSError(121, "Remote I/O error")
+
+    def reset_mux(self):
+        self.jammed = False
+        self.log.append(("reset", None))
+        return super().reset_mux()
+
+
 def make(state_dir, rng=None, clock=None, bus=None, up=True):
     bus = bus or FakeBus()
     panels = {"strip": Panel(bus, "strip", contrast=0x30), "a": Panel(bus, "a", contrast=0x50), "b": Panel(bus, "b")}
@@ -799,6 +819,52 @@ class RestTests(unittest.TestCase):
         self.panels["a"].init()
         run(self.show, self.clock, 9)
         self.assertEqual(contrasts(self.bus, 4)[len(before):], [0x50 * n // 8 for n in range(1, 9)], "a fresh warm-up to its own level")
+
+
+class FaultTests(unittest.TestCase):
+    def test_a_panel_that_fails_in_warm_up_is_reported_before_the_next_panel_is_touched(self):
+        with tempfile.TemporaryDirectory() as d:
+            bus = JamBus()
+            reported = []
+
+            def on_fault(name):
+                reported.append((name, len(bus.log)))
+                bus.reset_mux()                          # what the main loop does: free the bus, at once
+
+            show, panels, _, _ = make(d, bus=bus)
+            show.on_fault = on_fault
+            bus.faulty = True
+            with self.assertLogs("sbdisplay.show", level="WARNING"):
+                show.tick()                              # the first tick of every panel's warm-up
+            self.assertEqual([name for name, _ in reported], ["strip"], "one faulty panel, reported once")
+            self.assertEqual({n: p.up for n, p in panels.items()}, {"strip": False, "a": True, "b": True})
+            self.assertEqual(show.faulted, [], "the handler took it")
+            reset_at = bus.log.index(("reset", None))
+            nudges = [(i, v) for i, (kind, v) in enumerate(bus.log) if kind == "cmd" and len(v) == 2 and v[0] == 0x81]
+            self.assertEqual([v[1] for i, v in nudges], [0x50 // 8, 0x8F // 8], "A's and B's warm-up went out")
+            self.assertTrue(all(i > reset_at for i, v in nudges), "after the reset")
+
+    def test_the_handler_can_be_given_to_the_constructor(self):
+        with tempfile.TemporaryDirectory() as d:
+            bus, seen = FakeBus(), []
+            panels = {"strip": Panel(bus, "strip", contrast=0x30), "a": Panel(bus, "a", contrast=0x50), "b": Panel(bus, "b")}
+            for p in panels.values():
+                p.init()
+            show = Show(panels, FakeLevel(), random.Random(5), d, wall=Clock(), fps=FPS, on_fault=seen.append)
+            bus.raise_on.add(4)
+            with self.assertLogs("sbdisplay.show", level="WARNING"):
+                show.tick()
+            self.assertEqual(seen, ["a"])
+            self.assertEqual(show.faulted, [])
+
+    def test_without_a_handler_the_name_waits_in_faulted(self):
+        with tempfile.TemporaryDirectory() as d:
+            show, panels, bus, _ = make(d)
+            bus.raise_on.add(7)
+            with self.assertLogs("sbdisplay.show", level="WARNING"):
+                show.tick()
+            self.assertEqual(show.faulted, ["b"])
+            self.assertFalse(panels["b"].up)
 
 
 # ---------------------------------------------------------------- pixel shift

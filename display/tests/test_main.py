@@ -16,6 +16,7 @@ from unittest import mock
 import switchboard_display as sd
 from sbdisplay.bus import FakeBus, Panel
 from sbdisplay.show import Show
+from tests.test_show import JamBus
 
 # Keep the warnings these tests provoke off stderr (the ones that matter are checked with assertLogs).
 logging.getLogger("sbdisplay").addHandler(logging.NullHandler())
@@ -304,6 +305,33 @@ class RunTests(unittest.TestCase):
         self.assertFalse(rig.up[959]["b"])
         self.assertTrue(rig.up[960]["b"])
         self.assertTrue(all(up["a"] and up["strip"] for up in rig.up))
+
+    def test_a_panel_that_jams_the_bus_in_warm_up_is_reset_before_the_next_panel_is_touched(self):
+        bus = JamBus()
+        rig = Rig(self, bus=bus)
+        orig = rig.factory
+
+        def factory(panels):
+            show = orig(panels)
+            tick, once = show.tick, []
+
+            def faulty_tick():
+                if not once:
+                    once.append(1)
+                    bus.faulty = True                                # the strip goes bad as warm-up starts
+                tick()
+            show.tick = faulty_tick
+            return show
+
+        with self.assertLogs("sbdisplay.main", level="WARNING") as cm:
+            sd.run(bus, factory, rig.hub, rig.time.clock, rig.time.sleep, max_ticks=40, on_tick=rig.on_tick)
+        self.assertEqual(rig.up[0], {"strip": False, "a": True, "b": True})
+        self.assertTrue(all(up["a"] and up["b"] for up in rig.up), "the healthy panels were never marked down")
+        self.assertEqual(bus.resets, 1)
+        self.assertEqual(len([r for r in cm.records if "is down" in r.getMessage()]), 1)
+        reset_at = bus.log.index(("reset", None))
+        warm = [i for i, (kind, v) in enumerate(bus.log) if kind == "cmd" and len(v) == 2 and v[0] == 0x81]
+        self.assertTrue(warm and min(warm) > reset_at, "no panel's warm-up command went out before the reset")
 
     def test_a_non_zero_pinctrl_exit_is_logged(self):
         class Stuck(FakeBus):

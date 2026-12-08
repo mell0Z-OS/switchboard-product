@@ -86,14 +86,17 @@ class Show:
 
     update(body) takes the newest endpoint body (None: the hub is not answering); tick() draws one frame into
     the panels' frames (the caller flushes them). `mode` is "boot", "setup", "running" or "hub_down".
-    `faulted` collects the names of panels whose command raised OSError in tick(): the show marks that panel
-    down (`up = False`) and leaves it alone; the caller resets the mux, retries init() and clears the list.
+    A panel whose command raises OSError in tick() is marked down (`up = False`) and left alone, and
+    `on_fault(name)` is called at once, before any other panel is sent a command: a faulty panel can hold the
+    bus, so the caller resets the mux there and schedules the retry of init(). Without one, the names collect in
+    `faulted` for the caller to reset, retry and clear.
     """
 
-    def __init__(self, panels: dict, level, rng, state_dir: str, wall=time.time, fps: int = 16):
+    def __init__(self, panels: dict, level, rng, state_dir: str, wall=time.time, fps: int = 16, on_fault=None):
         self.panels, self.level, self._wall = panels, level, wall
         self.stream, self.mark, self.rotation = Stream(rng), Mark(rng), Rotation(rng, fps)
         self.faulted: list[str] = []
+        self.on_fault = on_fault or self.faulted.append
         self._marker = os.path.join(state_dir, MARKER)
         self._first = not os.path.exists(self._marker)       # a first boot lists the self-test, then writes the marker
         self._nominal = {n: p.contrast for n, p in panels.items()}
@@ -300,7 +303,7 @@ class Show:
         except OSError as e:
             log.warning("panel %s: %s failed: %s", name, op, e)
             panel.up = False
-            self.faulted.append(name)
+            self.on_fault(name)
 
     def _crt_step(self, name: str, rest: str | None) -> int:
         """Advance panel `name`'s CRT state one tick; returns how open its band is, 0 (dark) to 8 (all of it).

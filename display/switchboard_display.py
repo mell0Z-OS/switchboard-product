@@ -166,6 +166,7 @@ def run(bus, show_factory, client, clock, sleep, max_ticks: int | None = None, o
             fail(name, "init failed: %s" % e, 0)
 
     tick, late, frames = 0, 0, 0
+    show.on_fault = lambda name: fail(name, "a command was refused", tick)   # at once: the next panel's command needs the bus free
     misses, last_good = 0, None                             # failed polls in a row, and the newest good body
     deadline = reported = clock()
     try:
