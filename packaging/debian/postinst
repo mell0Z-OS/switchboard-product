@@ -26,7 +26,10 @@ if [ "$1" = "configure" ]; then
         # refuses to start the unit, so a hub on any other machine does not get it.
         if getent group i2c > /dev/null && getent group gpio > /dev/null; then
           systemctl enable switchboard-display.service || true
-          systemctl try-restart switchboard-display.service || true
+          # An update to a running hub starts (or restarts) the screens now; otherwise they come up at boot.
+          if systemctl is-active --quiet switchboard-hub.service; then
+            systemctl restart switchboard-display.service || true
+          fi
         fi
         ;;
     esac
