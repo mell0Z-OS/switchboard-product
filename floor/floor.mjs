@@ -383,7 +383,9 @@ async function syncAnswers(cfg, token, fetchImpl) {
   for (const file of names) {
     const id = file.slice(0, -3);
     try {
-      const text = cutText(await readFile(join(cfg.answersDir, file)));
+      const path = join(cfg.answersDir, file);
+      if (!(await lstat(path)).isFile()) continue;
+      const text = cutText(await readFile(path));
       await postReport(cfg.endpoint, token, { answers: [{ id, text }] }, fetchImpl);
       await rename(join(cfg.answersDir, file), join(cfg.answersDir, `${file}.sent`));
     } catch (err) {
