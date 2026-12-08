@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   executeCommand,
+  fitBody,
   loadConfig,
   loadState,
   runCaptured,
@@ -362,6 +363,46 @@ test("an answer over 20 KB is cut", async () => {
   } finally {
     await f.close();
   }
+});
+
+test("control characters are removed before an answer or report is cut, so its request stays under 64 KB", async () => {
+  // 12 KB of NULs is under 20 KB as bytes, but 72 KB once escaped in JSON.
+  const nuls = "\u0000".repeat(12 * 1024);
+  const f = await answersFixture({ "cmd_nul.md": `The timers\u0007 ran.${nuls}\r\n\tDone.\u001b` });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    const [post] = answerPosts(f.bodies);
+    assert.equal(post.answers[0].text, "The timers ran.\n\tDone.");
+    assert.ok(Buffer.byteLength(JSON.stringify(post)) < 64 * 1024);
+  } finally {
+    await f.close();
+  }
+  const g = await teamFixture({
+    outbox: null,
+    reports: { "sentinel/nul.md": `# Nul\n${nuls}x` },
+    reply: (body) => (body.reports ? { wantReports: body.reports.map(({ staff, file }) => ({ staff, file })) } : {}),
+  });
+  try {
+    await tick(g.cfg, TOKEN, g.state);
+    const [body] = reportBodies(g.bodies);
+    assert.equal(body.reportBodies[0].text, "# Nul\nx");
+    assert.ok(g.sizes.every((n) => n < 64 * 1024));
+  } finally {
+    await g.close();
+  }
+});
+
+test("a body whose JSON is still too big has its text cut further until it fits", () => {
+  const build = (text) => ({ answers: [{ id: "cmd_a", text }] });
+  // Quotes and backslashes take two bytes each in JSON.
+  const text = '"\\'.repeat(2000);
+  const body = fitBody(text, build, 3000);
+  const size = Buffer.byteLength(JSON.stringify(body));
+  assert.ok(size <= 3000, `${size} bytes`);
+  assert.ok(body.answers[0].text.startsWith('"\\"\\'));
+  assert.match(body.answers[0].text, /cut short to fit/);
+  // A body that fits is left alone.
+  assert.deepEqual(fitBody("short", build, 3000), build("short"));
 });
 
 test("a non-ASCII answer is cut at 20 KB of bytes, between characters", async () => {

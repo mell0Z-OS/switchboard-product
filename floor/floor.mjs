@@ -359,13 +359,45 @@ export async function readProposals(dir) {
 // The hub takes 64 KB a request, so run answers and report bodies, which go in
 // requests of their own, are cut at 20 KB.
 const MAX_TEXT = 20 * 1024;
+// Control characters other than newline and tab. The hub removes them anyway,
+// and in JSON each is six bytes, so they go before the text is cut.
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+// What one request with a single answer or report body may come to.
+const BODY_MAX = 60 * 1024;
 
-// At most MAX_TEXT bytes of UTF-8, cut between characters.
-function cutText(buf) {
-  if (buf.length <= MAX_TEXT) return buf.toString("utf8");
-  let end = MAX_TEXT;
+// The front of a string that is at most `max` bytes of UTF-8, cut between characters.
+function frontBytes(s, max) {
+  const buf = Buffer.from(s);
+  if (buf.length <= max) return s;
+  let end = Math.max(0, max);
   while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
-  return `${buf.subarray(0, end).toString("utf8")}\n\n… (cut short at 20 KB)`;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+// A file's text without control characters, at most MAX_TEXT bytes.
+function cutText(buf) {
+  const s = buf.toString("utf8").replace(CONTROL, "");
+  const front = frontBytes(s, MAX_TEXT);
+  return front === s ? s : `${front}\n\n… (cut short at 20 KB)`;
+}
+
+// build(text) as a request body, its text cut further if the JSON would be
+// over `limit` (quotes and backslashes take two bytes each): the front of the
+// text is kept in the proportion that fits, less each pass until it does.
+export function fitBody(text, build, limit = BODY_MAX) {
+  const NOTE = "\n\n… (cut short to fit)";
+  const bytes = (v) => Buffer.byteLength(JSON.stringify(v));
+  let body = build(text);
+  if (bytes(body) <= limit) return body;
+  const room = limit - bytes(build("")) - bytes(NOTE);
+  let keep = Buffer.byteLength(text);
+  let front = text;
+  while (keep > 0 && bytes(body) > limit) {
+    keep = Math.min(keep - 1, Math.floor((keep * room) / Math.max(1, bytes(front))));
+    front = keep > 0 ? frontBytes(text, keep) : "";
+    body = build(front ? `${front}${NOTE}` : "");
+  }
+  return body;
 }
 
 // Run answers: <command id>.md files in answersDir, written by the direct hook
@@ -396,7 +428,7 @@ async function syncAnswers(cfg, token, fetchImpl) {
     try {
       if (!(await regularFile(join(cfg.answersDir, file)))) continue;
       const text = cutText(await readFile(join(cfg.answersDir, file)));
-      await postReport(cfg.endpoint, token, { answers: [{ id, text }] }, fetchImpl);
+      await postReport(cfg.endpoint, token, fitBody(text, (t) => ({ answers: [{ id, text: t }] })), fetchImpl);
       await rename(join(cfg.answersDir, file), join(cfg.answersDir, `${file}.sent`));
     } catch (err) {
       console.error(`answer ${id} failed: ${err.message}`);
@@ -550,7 +582,7 @@ async function syncReports(cfg, token, offered, want, fetchImpl) {
     if (!r) continue;
     byName.delete(key);
     try {
-      await postReport(cfg.endpoint, token, { reportBodies: [r] }, fetchImpl);
+      await postReport(cfg.endpoint, token, fitBody(r.text, (text) => ({ reportBodies: [{ ...r, text }] })), fetchImpl);
     } catch (err) {
       console.error(`report ${key} failed: ${err.message}`);
     }
