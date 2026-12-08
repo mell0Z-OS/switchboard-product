@@ -91,11 +91,14 @@ export class DisplayFeed {
     this.#seeded = true;
   }
 
-  // The body of GET /api/display. Callers pass the cursor they last got back
-  // as `next`; anything that is not a number reads as "from the start".
+  // The body of GET /api/display. `since` is a cursor, not the last seq seen:
+  // callers pass back the `next` they were given, and get every event with
+  // seq >= since. next is one past the newest seq, so the next call starts at
+  // the first event nobody has been handed yet. (Filtering with > would drop
+  // exactly that event.) Anything that is not a number reads as "from the start".
   view(since = 0, now = this.#clock()) {
     this.refresh(now);
-    const after = Number.isFinite(Number(since)) ? Number(since) : 0;
+    const from = Number.isFinite(Number(since)) ? Number(since) : 0;
     const { agents, floors, install } = this.#latest;
 
     const quiet = floors.filter((f) => f.revokedAt == null && f.lastReport != null && now - f.lastReport >= FLOOR_QUIET_MS);
@@ -119,7 +122,7 @@ export class DisplayFeed {
     // Inclusive at the edge, like the 2-minute order window.
     const recentOrders = this.#ring.filter((e) => e.sub === "command_failed" && e.at >= now - COMMAND_FAILED_MS).length;
 
-    const events = this.#ring.filter((e) => e.seq > after).map((e) => ({ ...e }));
+    const events = this.#ring.filter((e) => e.seq >= from).map((e) => ({ ...e }));
     return {
       site: this.#site.name() ?? null,
       version: this.#version,

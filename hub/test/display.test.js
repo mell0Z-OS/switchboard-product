@@ -372,7 +372,7 @@ test("ring keeps the last 100", () => {
   assert.equal(next, 151);
 });
 
-test("since returns only newer events, and next is one past the last", () => {
+test("since is the cursor: events from that seq on, and next is one past the last", () => {
   const { fx, clock, feed } = rig();
   fx.agents = [agent("Researcher", "service-bot", { assignments: [session("a", "one", "idle"), session("b", "two", "idle"), session("c", "three", "idle")] })];
   feed.refresh(clock.now);
@@ -381,12 +381,50 @@ test("since returns only newer events, and next is one past the last", () => {
     fx.agents = [agent("Researcher", "service-bot", { assignments: ["a", "b", "c"].map((x) => session(x, x, x <= id ? "busy" : "idle")) })];
     feed.refresh(clock.now);
   }
-  assert.deepEqual(feed.view(1, clock.now).events.map((e) => e.seq), [2, 3]);
-  assert.deepEqual(feed.view(3, clock.now).events, []);
-  assert.equal(feed.view(3, clock.now).next, 4);
+  const two = feed.view(2, clock.now);
+  assert.deepEqual(two.events.map((e) => e.seq), [2, 3]);
+  assert.equal(two.next, 4);
+  assert.deepEqual(feed.view(0, clock.now).events.map((e) => e.seq), [1, 2, 3]);
+  assert.deepEqual(feed.view(1, clock.now).events.map((e) => e.seq), [1, 2, 3]);
+  assert.deepEqual(feed.view(3, clock.now).events.map((e) => e.seq), [3]);
+  assert.deepEqual(feed.view(4, clock.now).events, [], "the cursor a client was given, with nothing new yet");
+  assert.equal(feed.view(4, clock.now).next, 4);
   assert.deepEqual(feed.view(undefined, clock.now).events.map((e) => e.seq), [1, 2, 3]);
-  assert.deepEqual(feed.view("2", clock.now).events.map((e) => e.seq), [3]);
+  assert.deepEqual(feed.view("2", clock.now).events.map((e) => e.seq), [2, 3]);
   assert.deepEqual(feed.view("junk", clock.now).events.map((e) => e.seq), [1, 2, 3]);
+  assert.deepEqual(feed.view(-5, clock.now).events.map((e) => e.seq), [1, 2, 3]);
+});
+
+test("a client that sends back each next it was given sees every event once, across three refreshes", () => {
+  const { fx, clock, feed } = rig();
+  const names = ["a", "b", "c", "d", "e"];
+  const busyUpTo = (n) => [agent("Researcher", "service-bot", { assignments: names.map((x, i) => session(x, x, i < n ? "busy" : "idle")) })];
+  fx.agents = busyUpTo(0);
+  feed.refresh(clock.now);
+
+  const seen = [];
+  let cursor = 0;
+  const poll = () => {
+    clock.now += 2_000;
+    const body = feed.view(cursor, clock.now);
+    seen.push(...body.events.map((e) => e.seq));
+    cursor = body.next;
+    return body;
+  };
+
+  fx.agents = busyUpTo(1); // one event
+  poll();
+  fx.agents = busyUpTo(1); // none: the cursor must hold still, not skip ahead
+  const quiet = poll();
+  assert.deepEqual(quiet.events, []);
+  fx.agents = busyUpTo(4); // three at once
+  poll();
+  fx.agents = busyUpTo(5); // one more, the one an off-by-one cursor would lose
+  poll();
+  poll(); // nothing new
+
+  assert.deepEqual(seen, [1, 2, 3, 4, 5]);
+  assert.equal(cursor, 6);
 });
 
 test("view uses the clock when no time is passed, and refreshing twice at once adds nothing", () => {
@@ -544,20 +582,20 @@ test("over the real hub parts: a task, a failed order, an install issue and a qu
   clock.now += 2_000;
   report("busy", { acks: [id], results: [{ id, ok: false, output: "unit not found\nsee journal" }] });
   const lastReport = clock.now;
-  body = feed.view(1, clock.now);
+  body = feed.view(body.next, clock.now);
   assert.deepEqual(body.events, [{ seq: 2, at: clock.now, kind: "failure", sub: "command_failed", agent: "Researcher", machine: "laptop", action: "restart", reason: "unit not found" }]);
   assert.equal(body.counts.failures, 1);
 
   await install.tick({ observe: async () => ({ address: null, gateway: null }), owner: () => false, enrolled: () => false });
   clock.now += 2_000;
-  body = feed.view(2, clock.now);
+  body = feed.view(body.next, clock.now);
   assert.deepEqual(body.events.map((e) => [e.kind, e.sub, e.code]), [["failure", "install_issue", "no_link"]]);
   assert.equal(body.install.phase, "power");
   assert.equal(body.install.devices, 0);
   assert.equal(body.counts.failures, 2);
 
   clock.now = lastReport + 120_000;
-  body = feed.view(3, clock.now);
+  body = feed.view(body.next, clock.now);
   assert.deepEqual(body.notices, [{ sub: "floor_quiet", machine: "laptop", since: lastReport }]);
   assert.equal(body.counts.floorsQuiet, 1);
 });
