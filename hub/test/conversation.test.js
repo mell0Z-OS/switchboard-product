@@ -3,7 +3,7 @@
 // lead's machine through POST /api/report.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openDb } from "../src/db.js";
+import { openDb, tx } from "../src/db.js";
 import { Registry } from "../src/registry.js";
 import { Auth } from "../src/auth.js";
 import { Site } from "../src/site.js";
@@ -356,4 +356,75 @@ test("a manager's risky message waits for sign-off before reaching the lead", as
   // A stranger can neither read nor write.
   assert.equal((await call("/api/conversation")).status, 403);
   assert.equal((await call("/api/conversation", { method: "POST", headers: JSON_TYPE, body: JSON.stringify({ text: "hi" }) })).status, 403);
+});
+
+test("a reused outbox name with a new mtime is a new order; a true resend is not", async () => {
+  const { asked, floor, order, commandsTo, tick } = await setup();
+  await asked();
+  const first = order("o1.json", "fleet-steward", "Check timer one");
+  await floor({ outbox: [first] });
+  await floor({ outbox: [first] });
+  assert.equal(commandsTo("hq/sentinel").length + commandsTo("hq/fleet-steward").length, 1);
+  tick(1_000);
+  // The floor renamed o1.json to o1.json.sent; the lead wrote a new o1.json.
+  const out = await floor({ outbox: [order("o1.json", "sentinel", "Check the firewall")] });
+  assert.deepEqual(out.outbox, [{ file: "o1.json", result: "sent" }]);
+  assert.equal(commandsTo("hq/sentinel").length, 1);
+  assert.equal(commandsTo("hq/fleet-steward").length, 1);
+});
+
+test("a follow-up is not sent to a lead chosen after the message was asked", async () => {
+  const { owner, asked, floor, order, start, answer, items, lastTo, commandsTo } = await setup();
+  const msg = await asked();
+  await floor({ outbox: [order("o1.json", "fleet-steward", "Check the timers")] });
+  await answer(msg.commandId, "Asking.");
+  await owner.post("/api/settings/lead", { agentId: "hq/sentinel" });
+  const steward = lastTo("hq/fleet-steward");
+  await start(steward.id);
+  await answer(steward.id, "Ran.");
+  const follow = (await items()).find((i) => i.kind === "followup");
+  assert.deepEqual([follow.state, follow.note], ["not sent", "lead changed"]);
+  assert.equal(commandsTo("hq/sentinel").length, 0);
+});
+
+test("a missing work order never breaks a floor's report", async () => {
+  const { db, asked, floor, order, start, answer, items, lastTo } = await setup();
+  const msg = await asked();
+  await floor({ outbox: [order("o1.json", "fleet-steward", "Check one"), order("o2.json", "fleet-steward", "Check two")] });
+  // As if trimmed from history.
+  db.prepare("DELETE FROM commands WHERE id = ?").run(msg.commandId);
+  const steward = lastTo("hq/fleet-steward");
+  await start(steward.id);
+  const out = await answer(steward.id, "Ran.");
+  assert.equal(out.ok, true);
+  const orders = (await items()).filter((i) => i.kind === "order");
+  assert.deepEqual(orders.map((o) => o.state), ["ended", "failed"]);
+});
+
+test("a manager-asked lead order is held whenever the manager's own order would be", async () => {
+  const { sam, say, start, floor, order, lastTo } = await setup();
+  const { item } = await say(sam, "Look into the timers");
+  await start(item.commandId);
+  const wordings = ["Check the timers", "Delete the old logs", "Send the summary to the bank", "Rotate the API key"];
+  const targets = ["fleet-steward", "sentinel", "auditor", "operator"];
+  for (const [n, text] of wordings.entries()) {
+    const own = await (await sam.post("/api/commands", { action: "direct", agentId: "lab/lab-bot", message: text })).json();
+    await floor({ outbox: [order(`w${n}.json`, targets[n], text)] });
+    const lead = lastTo(`hq/${targets[n]}`);
+    assert.equal(lead.risk, own.commands[0].risk, text);
+    assert.equal(lead.state, own.commands[0].risk ? "pending" : "queued", text);
+  }
+});
+
+test("a transaction inside another joins it, so the outbox mark and its order stand or fall together", () => {
+  const db = openDb(":memory:");
+  const mark = db.prepare("INSERT INTO outbox_seen (machine, file, at, result, mtime) VALUES ('hq', ?, 1, 'sent', 1)");
+  assert.throws(() => tx(db, () => {
+    tx(db, () => mark.run("inner.json"));
+    mark.run("outer.json");
+    throw new Error("crash");
+  }));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox_seen").get().n, 0);
+  tx(db, () => tx(db, () => mark.run("ok.json")));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox_seen").get().n, 1);
 });

@@ -291,8 +291,10 @@ const MIGRATIONS = [
   `,
   `
   -- A line's note: the lead's "why" on an order, the reason on a refusal,
-  -- why a message was not sent.
+  -- why a message was not sent. An outbox file is the same file only with the
+  -- same mtime (the floor's clock): a name can be reused once renamed.
   ALTER TABLE conversation ADD COLUMN note TEXT;
+  ALTER TABLE outbox_seen ADD COLUMN mtime INTEGER;
   `,
 ];
 
@@ -319,7 +321,11 @@ function migrate(db) {
 }
 
 // Run fn inside one write transaction. node:sqlite is synchronous, so fn is too.
+// A tx inside another joins it: the outer one commits or rolls back the lot.
+const open = new WeakSet();
 export function tx(db, fn) {
+  if (open.has(db)) return fn();
+  open.add(db);
   db.exec("BEGIN IMMEDIATE");
   try {
     const out = fn();
@@ -328,5 +334,7 @@ export function tx(db, fn) {
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
+  } finally {
+    open.delete(db);
   }
 }

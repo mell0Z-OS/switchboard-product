@@ -26,6 +26,7 @@
 
 import { randomUUID } from "node:crypto";
 import { holdReason } from "./signoff.js";
+import { tx } from "./db.js";
 
 export const MAX_ORDERS_PER_REPLY = 5;
 export const OUTBOX_MAX_AGE_MS = 10 * 60_000;
@@ -41,6 +42,7 @@ export class Conversation {
   // agents() lists the decorated public agents (kind, displayName); isStaff
   // says whether one takes instructions; usableLead() is the lead or null.
   constructor({ db, registry, runs = registry.runs, lead, usableLead, agents, isStaff }) {
+    this.db = db;
     this.registry = registry;
     this.runs = runs;
     this.lead = lead;
@@ -78,8 +80,12 @@ export class Conversation {
           "AND NOT EXISTS (SELECT 1 FROM conversation f WHERE f.parent = m.id AND f.kind = 'followup') ORDER BY m.seq",
       ),
       notSent: db.prepare("UPDATE conversation SET state = 'not sent', note = ? WHERE kind IN ('message', 'followup') AND state = 'waiting'"),
-      seen: db.prepare("SELECT result, reason FROM outbox_seen WHERE machine = ? AND file = ?"),
-      see: db.prepare("INSERT INTO outbox_seen (machine, file, at, result, reason) VALUES (?, ?, ?, ?, ?)"),
+      seen: db.prepare("SELECT result, reason FROM outbox_seen WHERE machine = ? AND file = ? AND mtime IS ?"),
+      see: db.prepare(
+        "INSERT INTO outbox_seen (machine, file, at, result, reason, mtime) VALUES (?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT (machine, file) DO UPDATE SET at = excluded.at, result = excluded.result, reason = excluded.reason, mtime = excluded.mtime",
+      ),
+      setNote: db.prepare("UPDATE conversation SET state = ?, note = ? WHERE id = ?"),
       command: db.prepare("SELECT * FROM commands WHERE id = ?"),
       role: db.prepare("SELECT role FROM users WHERE username = ?"),
       owner: db.prepare("SELECT display_name FROM users WHERE role = 'owner' AND disabled_at IS NULL ORDER BY id LIMIT 1"),
@@ -114,11 +120,14 @@ export class Conversation {
     const results = [];
     for (const entry of Array.isArray(outbox) ? outbox : []) {
       if (!entry || typeof entry !== "object" || typeof entry.file !== "string" || !entry.file) continue;
-      let done = this.q.seen.get(machine, entry.file);
-      if (!done) {
-        done = this.#takeOrder(machine, entry, now);
-        this.q.see.run(machine, entry.file, now, done.result, done.reason ?? null);
-      }
+      // The same name with another mtime is a new file: the floor renamed the old one.
+      const mtime = Number.isFinite(entry.mtime) ? entry.mtime : null;
+      // One transaction, so a crash cannot leave an order whose file is not marked seen.
+      const done = this.q.seen.get(machine, entry.file, mtime) ?? tx(this.db, () => {
+        const out = this.#takeOrder(machine, entry, now);
+        this.q.see.run(machine, entry.file, now, out.result, out.reason ?? null, mtime);
+        return out;
+      });
       results.push({ file: entry.file, result: done.result, ...(done.reason && { reason: done.reason }) });
     }
     this.pump(now, ended);
@@ -211,7 +220,12 @@ export class Conversation {
   // the lead is summing up. Returns an error string if it could not be queued.
   #sendOrder(order, now) {
     const turn = this.q.get.get(order.parent);
-    const leadId = this.q.command.get(turn.command_id).agent_id;
+    const leadId = turn?.command_id ? this.q.command.get(turn.command_id)?.agent_id : null;
+    if (!leadId) {
+      this.q.set.run("failed", null, order.id);
+      this.#add({ now, kind: "result", who: order.who, whoName: order.who_name, text: "Could not be sent: the lead's turn is no longer kept", parent: order.id, state: "could not start" });
+      return "turn_gone";
+    }
     const askerRole = this.#roleOf(this.#root(turn).who);
     const hold = holdReason({
       role: askerRole, action: "direct", message: order.text,
@@ -284,11 +298,11 @@ export class Conversation {
       if (o.kind === "refusal") return `- ${o.who_name ?? "?"}: ${o.state} (${o.note})`;
       const cmd = this.q.command.get(o.command_id);
       const said = {
-        held: () => `waiting on ${owner} (${cmd.risk})`,
+        held: () => `waiting on ${owner} (${cmd?.risk})`,
         declined: () => "declined",
         failed: () => `could not start (${cmd?.output ?? "not sent"})`,
         started: () => "started; its floor does not report answers",
-        ended: () => (cmd.end_note === "answered" ? `answered: ${firstLine(this.runs.answer(cmd.id))}` : cmd.end_note),
+        ended: () => (cmd?.end_note === "answered" ? `answered: ${firstLine(this.runs.answer(cmd.id))}` : cmd?.end_note ?? "ended"),
       }[o.state]();
       return `- ${o.who_name}: ${said}`;
     });
@@ -302,7 +316,13 @@ export class Conversation {
     if (!lead || this.q.midRun.get(lead.agentId) || this.runs.busy(lead.agentId, now)) return;
     for (let turn = this.q.nextTurn.get(); turn; turn = this.q.nextTurn.get()) {
       const followup = turn.kind === "followup";
-      const role = this.#roleOf(this.#root(turn).who);
+      const root = this.#root(turn);
+      // A follow-up goes only to the lead that was asked.
+      if (followup && (root.command_id ? this.q.command.get(root.command_id)?.agent_id : null) !== lead.agentId) {
+        this.q.setNote.run("not sent", "lead changed", turn.id);
+        continue;
+      }
+      const role = this.#roleOf(root.who);
       const sender = followup ? { username: FOLLOWUP_SENDER, displayName: "Follow-up", role } : { username: turn.who, displayName: turn.who_name, role };
       const hold = holdReason({ role, action: "direct", message: turn.text });
       const conversation = followup ? "followup" : this.q.turnBefore.get(turn.seq)?.kind === "divider" ? "fresh" : "message";
