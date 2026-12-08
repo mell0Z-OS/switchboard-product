@@ -3,6 +3,9 @@
 // lead's machine through POST /api/report.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { openDb, tx } from "../src/db.js";
 import { Registry } from "../src/registry.js";
 import { Auth } from "../src/auth.js";
@@ -427,4 +430,33 @@ test("a transaction inside another joins it, so the outbox mark and its order st
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox_seen").get().n, 0);
   tx(db, () => tx(db, () => mark.run("ok.json")));
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox_seen").get().n, 1);
+});
+
+test("a transaction that could not begin leaves later ones whole", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sb-tx-"));
+  const db = openDb(join(dir, "hub.db"));
+  const other = openDb(join(dir, "hub.db"));
+  other.exec("PRAGMA busy_timeout = 0");
+  db.exec("PRAGMA busy_timeout = 0");
+  other.exec("BEGIN IMMEDIATE");
+  assert.throws(() => tx(db, () => {}), /locked|busy/i);
+  other.exec("ROLLBACK");
+  const mark = db.prepare("INSERT INTO outbox_seen (machine, file, at, result, mtime) VALUES ('hq', 'a.json', 1, 'sent', 1)");
+  assert.throws(() => tx(db, () => {
+    mark.run();
+    throw new Error("crash");
+  }));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox_seen").get().n, 0);
+  db.close();
+  other.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("an outbox mtime that is not a whole number does not break the report", async () => {
+  const { asked, floor, order, commandsTo } = await setup();
+  await asked();
+  const out = await floor({ outbox: [order("frac.json", "fleet-steward", "Check", { mtime: 1.5 }), order("huge.json", "sentinel", "Check", { mtime: 1e300 })] });
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.outbox.map((r) => r.result), ["expired", "expired"]);
+  assert.equal(commandsTo("hq/fleet-steward").length, 0);
 });

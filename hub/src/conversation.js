@@ -121,7 +121,7 @@ export class Conversation {
     for (const entry of Array.isArray(outbox) ? outbox : []) {
       if (!entry || typeof entry !== "object" || typeof entry.file !== "string" || !entry.file) continue;
       // The same name with another mtime is a new file: the floor renamed the old one.
-      const mtime = Number.isFinite(entry.mtime) ? entry.mtime : null;
+      const mtime = Number.isSafeInteger(entry.mtime) ? entry.mtime : null;
       // One transaction, so a crash cannot leave an order whose file is not marked seen.
       const done = this.q.seen.get(machine, entry.file, mtime) ?? tx(this.db, () => {
         const out = this.#takeOrder(machine, entry, now);
@@ -193,7 +193,7 @@ export class Conversation {
       return { result, reason };
     };
     if (entry.error === "bad_json") return refuse("not valid JSON");
-    if (!(now - entry.mtime <= OUTBOX_MAX_AGE_MS)) return refuse("older than 10 minutes", "expired");
+    if (!Number.isSafeInteger(entry.mtime) || now - entry.mtime > OUTBOX_MAX_AGE_MS) return refuse("older than 10 minutes", "expired");
     if (!to || !text) return refuse("needs to and text");
     if (!turn) return refuse("the lead is not answering a message");
     const named = this.agents().filter((a) => a.displayName === to);

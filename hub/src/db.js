@@ -325,8 +325,8 @@ function migrate(db) {
 const open = new WeakSet();
 export function tx(db, fn) {
   if (open.has(db)) return fn();
-  open.add(db);
   db.exec("BEGIN IMMEDIATE");
+  open.add(db);
   try {
     const out = fn();
     db.exec("COMMIT");
