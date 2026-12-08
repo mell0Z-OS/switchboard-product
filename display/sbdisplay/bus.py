@@ -75,14 +75,22 @@ class Bus:
         for i in range(0, len(view), CHUNK):
             self._write(b"\x40" + bytes(view[i:i + CHUNK]))
 
-    def reset_mux(self) -> None:
-        """Pulse the mux RESET (GPIO17) low: disconnects every channel and frees a bus a faulty panel jammed."""
+    def reset_mux(self) -> int:
+        """Pulse the mux RESET (GPIO17) low: disconnects every channel and frees a bus a faulty panel jammed.
+
+        Returns 0 when pinctrl did both steps, else its first non-zero exit status (-1: it could not be run at
+        all) for the caller to log. The high step is always tried: a line left low holds the mux in reset.
+        """
+        status = 0
         for level in ("dl", "dh"):
             try:
-                subprocess.run(["pinctrl", "set", RESET_GPIO, "op", level], check=False)
+                code = subprocess.run(["pinctrl", "set", RESET_GPIO, "op", level], check=False).returncode
             except OSError as e:  # no pinctrl, or not allowed to run it: say so, don't take the caller down
                 log.warning("mux reset failed: %s", e)
+                code = -1
+            status = status or code
             time.sleep(0.01)
+        return status
 
     def mux_present(self) -> bool:
         """True if the mux at 0x70 answers (it returns its control register)."""
@@ -108,7 +116,7 @@ class FakeBus:
     reference, so a test can change it while running): a command or data write
     while one of them is selected raises OSError(121, "Remote I/O error") and is
     not recorded. Selecting such a channel works, as on the real mux.
-    reset_mux() counts in `resets` and disconnects every channel (`selected` is None).
+    reset_mux() counts in `resets`, disconnects every channel (`selected` is None) and returns 0, as a good reset does.
     """
 
     def __init__(self, mux: bool = True, raise_on: set | None = None):
@@ -137,9 +145,10 @@ class FakeBus:
         self._fail_if_jammed()
         self.log.append(("data", bytes(payload)))
 
-    def reset_mux(self) -> None:
+    def reset_mux(self) -> int:
         self.resets += 1
         self.selected = None
+        return 0
 
     def mux_present(self) -> bool:
         return self.mux

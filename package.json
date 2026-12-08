@@ -6,6 +6,7 @@
   "engines": { "node": ">=22.13" },
   "workspaces": ["hub", "floor", "provider"],
   "scripts": {
-    "test": "npm test --workspaces"
+    "test": "npm test --workspaces && python3 -m unittest discover -s display/tests -t display",
+    "test:display": "python3 -m unittest discover -s display/tests -t display"
   }
 }

@@ -148,6 +148,9 @@ class FakeBusTests(unittest.TestCase):
         self.assertEqual(bus.resets, 2)
         self.assertEqual(bus.log, [("select", 7), ("cmd", b"\xae")])
 
+    def test_fake_reset_mux_reports_success(self):
+        self.assertEqual(FakeBus().reset_mux(), 0)
+
 
 class PanelTests(unittest.TestCase):
     def test_panels_and_channels(self):
@@ -570,7 +573,21 @@ class BusTests(unittest.TestCase):
         with FakeIO() as io:
             io.subprocess.run.side_effect = FileNotFoundError(2, "No such file or directory", "pinctrl")
             with self.assertLogs("sbdisplay.bus", level="WARNING"):
-                Bus().reset_mux()
+                self.assertEqual(Bus().reset_mux(), -1)    # -1: pinctrl could not be run at all
+
+    def test_reset_mux_returns_zero_when_pinctrl_did_both_steps(self):
+        with FakeIO() as io:
+            io.subprocess.run.return_value = mock.Mock(returncode=0)
+            self.assertEqual(Bus().reset_mux(), 0)
+
+    def test_reset_mux_returns_the_first_non_zero_exit_and_still_does_both_steps(self):
+        with FakeIO() as io:      # a line left low would hold the mux in reset, so the high step is always tried
+            io.subprocess.run.side_effect = [mock.Mock(returncode=1), mock.Mock(returncode=2)]
+            self.assertEqual(Bus().reset_mux(), 1)
+            self.assertEqual(io.subprocess.run.call_count, 2)
+        with FakeIO() as io:
+            io.subprocess.run.side_effect = [mock.Mock(returncode=0), mock.Mock(returncode=4)]
+            self.assertEqual(Bus().reset_mux(), 4)
 
     def test_mux_present_reads_the_mux_control_register(self):
         with FakeIO() as io:
