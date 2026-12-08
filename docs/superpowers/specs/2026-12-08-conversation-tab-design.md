@@ -2,6 +2,11 @@
 
 Status: design, for Ethan's approval. 8 December 2026.
 
+Updated 8 December 2026 to match what is built: signed-off conversation work
+waits in the hub; an outbox file may name the reply that wrote it
+(`command`); floor folders hold regular files written under a temporary
+name; the thread shows the newest 500 lines.
+
 First of the four 8 December requests (the others, in order: a clearer view
 of what has already happened; a local-model-or-cloud label on every task;
 then the parked Dev testing tab, `2026-11-25-threads-and-lenses-design.md`).
@@ -134,7 +139,8 @@ switched at the top: **You and <lead>** (default) and **Between staff**.
 is a work order of action `direct` to the lead, marked as a conversation
 message. It goes through the same sign-off rule as any order from that
 person (a manager's message whose wording looks risky waits for the owner).
-The thread shows "thinking…" while the lead's run is going.
+The thread shows "thinking…" while the lead's run is going. It shows the
+newest 500 lines, oldest first; earlier ones are kept but not shown.
 
 **One at a time.** If the lead is still on a run, the hub keeps the new
 message in the thread as "waiting for chief-of-staff" and sends it when the
@@ -146,7 +152,9 @@ the lead's conversation session (`claude -p --resume <id>`, keeping the id
 in a file beside the logs) instead of starting fresh. Orders sent to the
 lead from the Staff page still start fresh runs. A **Start fresh** link in
 the thread tells the hook to begin a new session; the thread shows a divider
-"started fresh", and earlier messages stay visible.
+"started fresh", and earlier messages stay visible. The first message
+actually sent to the lead after the divider begins the new session; one
+still held for sign-off or waiting in the hub does not use it up.
 
 **The reply.** When the lead's run ends, its final answer comes back through
 the floor's answers folder and appears in the thread as the lead's message.
@@ -158,7 +166,18 @@ with the first line of the log.
 
 While answering, the lead may write orders to its floor's **outbox**: one
 small JSON file per order, `{ "to": "<staff name>", "text": "…", "why":
-"…" }`. The floor sends them to the hub with its next report.
+"…", "command": "<work order id>" }`. The floor sends them to the hub with
+its next report.
+
+`command` is optional: the id of the lead's work order whose run wrote the
+file (the hook's `SWITCHBOARD_COMMAND_ID`). It ties the order to that
+reply. Without it, the hub ties the order to the reply running, or the one
+that ended last. Either way, when the hub cannot be sure which reply wrote
+it (two replies could have, or `command` names a reply other than the
+lead's latest), the order is tied to the latest reply and held with the
+reason **could not tell which reply wrote it**. A `command` that names no
+message to the lead, or a reply that is not running and did not end in the
+last 10 minutes, is refused.
 
 The hub turns each into a work order of action `direct` for that member of
 staff, sent **as a manager** named after the lead ("chief-of-staff (lead)"),
@@ -193,7 +212,8 @@ folder; otherwise the last log line).
 **Follow-up.** When every order from one of the lead's replies has finished,
 the hub sends the lead **one** automatic follow-up message listing the
 results, so it can sum up ("They ran. The brief was stale."). It is shown in
-the thread as a small system line, not as Ethan.
+the thread as a small system line, not as Ethan. A reply whose orders were
+all refused or expired gets no follow-up: there are no results to sum up.
 
 **Caps (against loops):**
 - At most 5 orders accepted from the lead per reply; extra ones are refused
@@ -201,6 +221,8 @@ the thread as a small system line, not as Ethan.
 - One automatic follow-up per message Ethan (or a manager) sends.
 - Any order the lead writes while answering an automatic follow-up is held
   for the owner's sign-off, whatever its wording.
+- Any order the hub cannot tie to one reply is held the same way, and counts
+  against the latest reply's 5, never an earlier one's.
 - Outbox files older than 10 minutes when the floor first sees them are not
   sent (shown as "expired" if they belong to the conversation).
 
@@ -245,6 +267,11 @@ Three new optional folders in the floor config, each beside the existing
   the run's final answer. The floor reports it (up to 20 KB) and marks it
   sent.
 
+The floor reads only regular files in these folders: links, folders and
+pipes are skipped. Answers and outbox files must be written to a temporary
+name (for example `<name>.tmp`) and then renamed, so the floor never reads
+one half-written.
+
 The direct hook gets two environment variables: `SWITCHBOARD_COMMAND_ID`
 (so the answer file can be named) and `SWITCHBOARD_CONVERSATION` (`1` for a
 conversation message, `fresh` for the first after Start fresh, unset
@@ -258,7 +285,9 @@ Small changes, made after the product release that carries the above:
 - `bin/dispatch`: pass the command id and conversation flag through; resume
   the lead's session for conversation messages; when the run ends, write the
   final answer (the `result` event of `stream-json`, which `narrate.py`
-  already sees) to `answers/<command id>.md`.
+  already sees) to `answers/<command id>.md`. Write `command` (the run's
+  `SWITCHBOARD_COMMAND_ID`) into every outbox file the lead's run writes, so
+  each order is tied to the reply that wrote it.
 - The chief-of-staff's card and agent file: in a conversation, answer
   questions directly; to delegate, write outbox files instead of "Suggested
   orders" blocks; only delegate to the roles in `OPERATING.md`.
@@ -290,8 +319,11 @@ within seconds, and the hub marks the order `done` today. So:
 - **Busy staff.** The hub knows a member of staff is busy while its last
   order has started and not ended. The lead's messages and the lead's
   delegated orders wait in the hub for a busy member of staff and go out when
-  its run ends (card reads **waiting for <name>**). Orders from the Staff page
-  are unchanged: sent at once, refused by the hook if busy.
+  its run ends (card reads **waiting for <name>**). Signed-off conversation
+  work does the same: a held message, or a held order from the lead, that the
+  owner sends waits in the hub as approved until its recipient is free, then
+  goes out. Orders from the Staff page are unchanged: sent at once (and at
+  sign-off), refused by the hook if busy.
 - **Follow-up timing.** The follow-up goes when each order from the reply has
   ended, been declined, refused or expired, or is still held for sign-off.
   Held orders are listed in it as "waiting on Ethan" and do not hold it up. A
