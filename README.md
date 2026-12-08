@@ -98,6 +98,37 @@ Turn any of them off with `"discover": { "claudeCode": false, "claudeAgents": fa
 
 The wire protocol is the lab reporter's, with three optional fields added (`source`, `detail`, `assignments`).
 
+#### Folders for the Conversation tab
+
+Three optional folders, set in the floor config beside `proposalsDir` (`~` is expanded). A floor without them behaves as before. See `floor/examples/floor-lead.json` for the lead's floor.
+
+| Key | Holds | What the floor does |
+|---|---|---|
+| `answersDir` | `<command id>.md`, one per run: the run's final answer | Sends each (up to 20 KB) in a request of its own, then renames it `<command id>.md.sent`. Agents with a `hooks.direct` on a floor with `answersDir` are reported as answering, which a lead must be. |
+| `outboxDir` | `<name>.json`, the lead's orders to other staff | Sends each in the heartbeat, oldest first, then renames it `<name>.json.sent`, `.refused` or `.expired`; a refused or expired one also gets `<name>.json.reason` with the hub's reason. |
+| `reportsDir` | `<staff>/<date>-<topic>.md`, one subfolder per member of staff | Lists the newest 200; sends a file's text (up to 20 KB) only when the hub asks for it. When the list cannot hold them all, the ones the hub already has take turns. |
+
+Only regular files are read in all three; links, pipes and folders are skipped.
+
+**The direct hook** gets the order text on stdin, as before, and two environment variables:
+
+- `SWITCHBOARD_COMMAND_ID`: the work order's id, `cmd_…`. Name the answer file after it.
+- `SWITCHBOARD_CONVERSATION`: `1` for a message or follow-up from the Conversation tab, `fresh` for the first message after Start fresh (start a new session), unset for anything else.
+
+**An answer file** is `<answersDir>/<SWITCHBOARD_COMMAND_ID>.md`, written when the run ends. Write it to a temporary name outside the pattern (for example `.<id>.md.tmp`) and rename it into place, so the floor never sends half a file. Control characters other than newline and tab are dropped.
+
+**An outbox file** is one order, as JSON:
+
+```json
+{ "to": "fleet-steward", "text": "Check why the 02:00 timer skipped.", "why": "The brief says it did not run.", "command": "cmd_…" }
+```
+
+- `to` is the member of staff's display name on the Staff page; `text` is the order (at most 4000 characters); `why` is shown beside it (at most 1000).
+- `command` is the `SWITCHBOARD_COMMAND_ID` of the run that wrote it. Always include it: the hub then ties the order to exactly that reply. Without it, an order that could have come from two replies (one just ended, one running) is held for the owner's sign-off.
+- Give every file a unique name (a time and a counter), write it to a temporary name that does not end `.json`, then rename it into place.
+- At most 5 orders per reply are accepted; the rest are refused. A file older than 10 minutes when the hub sees it expires.
+- The lead's orders are held for sign-off at least as a manager's would be, and always for staff marked as applying changes, or when written while summing up results.
+
 ### Moving a lab machine onto a hub
 
 The lab reporter already speaks the hub's protocol, so a machine moves by changing one line.

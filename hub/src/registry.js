@@ -12,10 +12,16 @@
 // Commands stay queued until the floor acks them, then acked until a result
 // arrives. An ack with no result for 10 minutes becomes failed. A late result
 // still closes the row. Delivery is at-least-once until ack; the floor dedupes.
+//
+// A work order from the Conversation tab (a turn to the lead, or the lead's
+// order) that the owner signs off becomes approved, not queued: it waits in
+// the hub until its member of staff is free, then release() queues it. Orders
+// from the Staff page are queued at once, as before.
 
 import { randomUUID } from "node:crypto";
 import { openDb, tx } from "./db.js";
-import { Ledger } from "./ledger.js";
+import { Ledger, orderTitle } from "./ledger.js";
+import { Runs } from "./runs.js";
 
 export const ONLINE_MS = 45_000;
 export const STALE_MS = 180_000;
@@ -128,6 +134,7 @@ function normaliseAgent(raw, machine, now) {
     assignments: cleanAssignments(raw.assignments),
     can: Array.isArray(raw.can) ? CAN.filter((a) => raw.can.includes(a)) : null,
     schedule: cleanSchedule(raw.schedule, now),
+    answers: raw.answers === true,
   };
 }
 
@@ -148,6 +155,7 @@ function publicAgent(row, now) {
     assignments: JSON.parse(row.assignments),
     can: row.can === null ? null : JSON.parse(row.can),
     schedule: row.schedule ? JSON.parse(row.schedule) : null,
+    answers: row.answers === 1,
   };
 }
 
@@ -177,17 +185,14 @@ function publicCommand(row) {
 }
 
 function deliver(row) {
-  return { id: row.id, agentId: row.agent_id, agent: row.agent_name, action: row.action, message: row.message };
+  return { id: row.id, agentId: row.agent_id, agent: row.agent_name, action: row.action, message: row.message, conversation: row.conversation };
 }
 
-// One ledger title per work order: what was asked, in the Staff page's words.
-const ORDER_TITLES = { stop: "Stop", restart: "Start over", direct: "Instructions", broadcast: "All-staff memo" };
-const orderTitle = (row) => [ORDER_TITLES[row.action] || row.action, row.message].filter(Boolean).join(": ");
-
 export class Registry {
-  constructor(db) {
+  constructor(db, { ledger = new Ledger(db) } = {}) {
     this.db = db;
-    this.ledger = new Ledger(db);
+    this.ledger = ledger;
+    this.runs = new Runs(db, ledger);
     this.q = {
       command: db.prepare("SELECT * FROM commands WHERE id = ?"),
       finish: db.prepare(
@@ -201,23 +206,28 @@ export class Registry {
       ack: db.prepare("UPDATE commands SET state = 'acked', acked_at = ? WHERE id = ? AND machine = ? AND state = 'queued'"),
       dropAgents: db.prepare("DELETE FROM agents WHERE machine = ?"),
       putAgent: db.prepare(
-        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments, can, schedule) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments, can, schedule, answers) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       agent: db.prepare("SELECT * FROM agents WHERE id = ?"),
       allAgents: db.prepare("SELECT * FROM agents"),
       queued: db.prepare("SELECT * FROM commands WHERE machine = ? AND state = 'queued' ORDER BY seq LIMIT ?"),
       recent: db.prepare("SELECT * FROM commands ORDER BY seq DESC LIMIT 50"),
       addCommand: db.prepare(
-        "INSERT INTO commands (id, machine, agent_id, agent_name, action, via, message, state, created_at, sent_by, sent_by_name, sent_role, batch, risk) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO commands (id, machine, agent_id, agent_name, action, via, message, state, created_at, sent_by, sent_by_name, sent_role, batch, risk, conversation, from_lead) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       finishedCount: db.prepare("SELECT COUNT(*) AS n FROM commands WHERE state IN ('done', 'failed', 'declined')"),
       trim: db.prepare(
         "DELETE FROM commands WHERE seq IN (SELECT seq FROM commands WHERE state IN ('done', 'failed', 'declined') ORDER BY seq LIMIT ?)",
       ),
       pending: db.prepare("SELECT * FROM commands WHERE state = 'pending' ORDER BY seq LIMIT 100"),
-      approve: db.prepare("UPDATE commands SET state = 'queued', decided_by = ?, decided_at = ? WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))"),
+      approve: db.prepare(
+        "UPDATE commands SET state = CASE WHEN conversation IS NOT NULL OR from_lead IS NOT NULL THEN 'approved' ELSE 'queued' END, " +
+          "decided_by = ?, decided_at = ? WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))",
+      ),
+      approved: db.prepare("SELECT id, agent_id FROM commands WHERE state = 'approved' ORDER BY seq"),
+      release: db.prepare("UPDATE commands SET state = 'queued' WHERE id = ? AND state = 'approved'"),
       decline: db.prepare(
         "UPDATE commands SET state = 'declined', ok = 0, output = ?, finished_at = ?, decided_by = ?, decided_at = ? " +
           "WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))",
@@ -227,9 +237,10 @@ export class Registry {
     };
   }
 
-  // Floor → hub. One call carries heartbeats, acks and results, and returns
-  // the commands still queued for that machine.
-  report({ machine, agents, acks, results, now }) {
+  // Floor → hub. One call carries heartbeats, acks, results and answers, and
+  // returns the commands still queued for that machine and the runs it ended.
+  // A report without agents leaves the stored agents as they were.
+  report({ machine, agents, acks, results, answers, now }) {
     if (!MACHINE.test(machine || "")) return { error: "bad_machine", status: 400 };
     const at = Number(now) || Date.now();
     let cleaned = null;
@@ -243,6 +254,7 @@ export class Registry {
       }
       if (agents.length && !cleaned.length) return { error: "no_valid_agents", status: 400 };
     }
+    if (answers !== undefined && !Array.isArray(answers)) return { error: "bad_answers", status: 400 };
 
     return tx(this.db, () => {
       this.#applyResults(machine, results, at);
@@ -251,12 +263,13 @@ export class Registry {
       if (cleaned) {
         this.q.dropAgents.run(machine);
         for (const a of cleaned) {
-          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can), a.schedule ? JSON.stringify(a.schedule) : null);
+          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can), a.schedule ? JSON.stringify(a.schedule) : null, a.answers ? 1 : 0);
         }
       }
+      const ended = [...this.runs.update({ machine, answers, now: at }), ...this.runs.sweep(at)];
       this.q.touchFloor.run(at, machine);
       const commands = this.q.queued.all(machine, MAX_DELIVER).map(deliver);
-      return { ok: true, machine, commands };
+      return { ok: true, machine, commands, ended };
     });
   }
 
@@ -291,7 +304,20 @@ export class Registry {
         staff: cmd.batch ? null : cmd.agent_name, machine: cmd.batch ? null : cmd.machine, by,
         note: [cmd.risk, cmd.sent_by_name ? `sent by ${cmd.sent_by_name}` : null].filter(Boolean).join(" · ") || null,
       });
-      return { ok: true, decided: n, state: approve ? "queued" : "declined" };
+      const state = approve ? this.q.command.get(cmd.id).state : "declined";
+      return { ok: true, decided: n, state };
+    });
+  }
+
+  stateOf(id) {
+    return this.q.command.get(id)?.state ?? null;
+  }
+
+  // Signed-off conversation work goes out once its member of staff is free,
+  // oldest first. busy(agentId) is Runs.busy at the caller's time.
+  release(busy) {
+    tx(this.db, () => {
+      for (const row of this.q.approved.all()) if (!busy(row.agent_id)) this.q.release.run(row.id);
     });
   }
 
@@ -301,10 +327,12 @@ export class Registry {
   // sender is { username, displayName, role }. hold is a reason string when the
   // order must wait for the owner's sign-off; it is then stored as pending and
   // not delivered until decide() approves it.
-  enqueue({ action, agentId, message, now, takesOrders = () => true, sender = null, hold = null }) {
+  // conversation ("message", "fresh" or "followup") and fromLead (the
+  // conversation message that produced it) mark a turn in the conversation.
+  enqueue({ action, agentId, message, now, takesOrders = () => true, sender = null, hold = null, conversation = null, fromLead = null }) {
     const at = Number(now) || Date.now();
     if (!ACTIONS.has(action)) return { error: "bad_action", status: 400 };
-    const text = clip(message, 2000);
+    const text = clip(message, 4000);
     if ((action === "direct" || action === "broadcast") && !text) return { error: "message_required", status: 400 };
 
     return tx(this.db, () => {
@@ -314,14 +342,14 @@ export class Registry {
         const targets = this.q.allAgents.all().filter((a) => presence(a.last_seen, at) === "online" && takesOrders(a) && able(a, "broadcast"));
         if (!targets.length) return { error: "no_online_agents", status: 409 };
         const batch = `memo_${randomUUID()}`;
-        for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at, sender, hold, batch));
+        for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at, sender, hold, batch, conversation, fromLead));
         this.#sent(this.q.command.get(made[0]), at, sender, hold, `to ${targets.length} staff`);
       } else {
         const agent = this.q.agent.get(typeof agentId === "string" ? agentId : "");
         if (!agent) return { error: "unknown_agent", status: 404 };
         if (!takesOrders(agent)) return { error: "not_staff", status: 409 };
         if (!able(agent, action)) return { error: "cannot_do_that", status: 409 };
-        made.push(this.#add(agent, action, action === "direct" ? text : null, null, at, sender, hold, null));
+        made.push(this.#add(agent, action, action === "direct" ? text : null, null, at, sender, hold, null, conversation, fromLead));
         this.#sent(this.q.command.get(made[0]), at, sender, hold, null);
       }
       const over = this.q.finishedCount.get().n - MAX_FINISHED;
@@ -330,11 +358,11 @@ export class Registry {
     });
   }
 
-  #add(agent, action, message, via, now, sender, hold, batch) {
+  #add(agent, action, message, via, now, sender, hold, batch, conversation, fromLead) {
     const id = `cmd_${randomUUID()}`;
     this.q.addCommand.run(
       id, agent.machine, agent.id, agent.name, action, via, message, hold ? "pending" : "queued", now,
-      sender?.username ?? null, sender?.displayName ?? null, sender?.role ?? null, batch, hold,
+      sender?.username ?? null, sender?.displayName ?? null, sender?.role ?? null, batch, hold, conversation, fromLead,
     );
     return id;
   }
@@ -361,8 +389,9 @@ export class Registry {
       if (!raw || typeof raw !== "object" || typeof raw.id !== "string") continue;
       const cmd = this.q.command.get(raw.id);
       if (!cmd || cmd.machine !== machine || cmd.state === "done") continue;
-      // A floor is never sent an order that is waiting for sign-off or was declined.
-      if (cmd.state === "pending" || cmd.state === "declined") continue;
+      // A floor is never sent an order that is waiting for sign-off, was
+      // declined, or is signed off but still waiting in the hub.
+      if (cmd.state === "pending" || cmd.state === "declined" || cmd.state === "approved") continue;
       const ok = raw.ok === true;
       const output = clip(raw.output, 2000) || (ok ? "ok" : "failed");
       this.q.finish.run(ok ? "done" : "failed", ok ? 1 : 0, output, now, now, raw.id);

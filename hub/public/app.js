@@ -2,12 +2,13 @@
 // staff.js decides what to show; this file draws it and talks to the hub.
 
 import { buildView, buildDirectory, buildLedger, buildProposals, initials, livePanel, liveRun, RISKS, span } from "/staff.js";
+import { buildThread, formatText, buildHandoffLines, textKept } from "/conversation.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
 const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), openMenus: new Set(), tab: "staff", proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
-const TABS = { staff: "Staff", proposals: "Proposals", decisions: "Decisions", org: "Directory", settings: "Settings" };
+const TABS = { staff: "Staff", conversation: "Conversation", proposals: "Proposals", decisions: "Decisions", org: "Directory", settings: "Settings" };
 let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
@@ -87,6 +88,7 @@ async function api(path, body) {
 
 function showSignIn(message = "") {
   clearTimeout(timer);
+  stopConversation();
   me = null;
   data = null;
   $("app").hidden = true;
@@ -110,6 +112,7 @@ function showApp(user) {
   $("support-open").hidden = user.role !== "owner";
   if (ui.tab === "settings") loadSettings();
   refresh();
+  pollConversation();
 }
 
 $("signin-form").addEventListener("submit", async (event) => {
@@ -180,8 +183,13 @@ async function refresh() {
 
 document.addEventListener("visibilitychange", () => {
   if (!me) return;
-  if (document.hidden) clearTimeout(timer);
-  else refresh();
+  if (document.hidden) {
+    clearTimeout(timer);
+    stopConversation();
+  } else {
+    refresh();
+    pollConversation();
+  }
 });
 
 // ---- drawing ----
@@ -379,8 +387,8 @@ function attentionItem(item) {
         h("span", { class: "ms-meta" }, item.meta)),
       owner()
         ? h("div", { class: "ms-cmd__actions" },
-          h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", "data-signoff": item.id, "data-approve": "yes" }, "Sign off"),
-          h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", "data-signoff": item.id, "data-approve": "no" }, "Decline"))
+          h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", ...decideAttrs(item.id), "data-approve": "yes" }, "Sign off"),
+          h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", ...decideAttrs(item.id), "data-approve": "no" }, "Decline"))
         : h("div", { class: "ms-cmd__actions" }, h("span", { class: "ms-meta" }, "The owner decides")));
   }
   if (item.kind === "failed") {
@@ -738,6 +746,7 @@ function showTab(tab) {
     else a.removeAttribute("aria-current");
   }
   $("view-staff").hidden = ui.tab !== "staff";
+  $("view-conversation").hidden = ui.tab !== "conversation";
   $("view-org").hidden = ui.tab !== "org";
   $("view-proposals").hidden = ui.tab !== "proposals";
   $("view-decisions").hidden = ui.tab !== "decisions";
@@ -748,6 +757,8 @@ function showTab(tab) {
   if (ui.tab === "settings" && me) loadSettings();
   if (ui.tab === "decisions" && me) loadLedger().catch(() => null);
   if (ui.tab === "proposals" && data) drawProposals(data.now + (Date.now() - data.at));
+  if (ui.tab === "conversation") pollConversation();
+  else stopConversation();
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 
@@ -860,17 +871,42 @@ $("floors").addEventListener("click", async (event) => {
   if (sure) sendOrder({ action: act, agentId: id }, act === "stop" ? `${name} is being stopped.` : `${name} is starting over.`);
 });
 
-$("attention-list").addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-signoff]");
-  if (!button) return;
+// Held orders being decided now, by id. Both buttons of one stay disabled
+// until the hub answers, and drawing keeps them so, so a poll cannot re-enable them.
+const deciding = new Set();
+const decideAttrs = (id) => ({ "data-signoff": id, disabled: deciding.has(id) });
+const syncDeciding = (id) => {
+  for (const b of document.querySelectorAll(`[data-signoff="${CSS.escape(id)}"]`)) b.disabled = deciding.has(id);
+};
+
+// Sign off or decline a held order: on the Staff page and in the conversation.
+// said is the flash wording for { yes, no }; an order's by default.
+async function signoff(button, said = {
+  yes: "Signed off. It starts at the next check-in.",
+  waits: "Signed off. It goes as soon as that member of staff is free.",
+  no: "Declined. It will not be carried out.",
+}) {
+  const id = button.dataset.signoff;
+  if (deciding.has(id)) return;
   const approve = button.dataset.approve === "yes";
+  deciding.add(id);
+  syncDeciding(id);
   try {
-    await api("/api/signoff", { id: button.dataset.signoff, approve });
-    flash(approve ? "Signed off. It starts at the next check-in." : "Declined. It will not be carried out.");
+    const out = await api("/api/signoff", { id, approve });
+    // Conversation work signed off while its member of staff is busy waits in the hub.
+    flash(!approve ? said.no : out?.state === "approved" ? said.waits : said.yes);
   } catch (err) {
     flash(err.status === 409 ? ORDER_ERRORS.not_pending : err.status === 403 ? ORDER_ERRORS.owner_only : "The hub did not take that. Try again.", true);
+  } finally {
+    deciding.delete(id);
   }
-  refresh();
+  await refresh();
+  syncDeciding(id);
+}
+
+$("attention-list").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-signoff]");
+  if (button) signoff(button);
 });
 
 $("memo-open").addEventListener("click", () => {
@@ -1083,6 +1119,320 @@ $("profile-form").addEventListener("submit", async (event) => {
   }
 });
 
+// ---- the conversation ----
+//
+// Polled every 3 s only while the tab is shown. The whole thread is fetched
+// each time (a line already shown can change state), then patched in place by
+// line id: changed lines are updated, new ones added, nothing is redrawn.
+
+const CONV_MS = 3000;
+const RANGES = { "24h": 24 * 3600_000, "7d": 7 * 24 * 3600_000, "30d": 30 * 24 * 3600_000 };
+const conv = { view: "thread", staff: "", staffName: "", range: "7d", items: null, lead: null, busy: false, feed: null, timer: null, seq: 0, forceBottom: false };
+const openWhy = new Set(); // order cards whose "why" is open
+const openTexts = new Set(); // `${kind}:${id}` of texts opened with ›
+const texts = new Map(); // `${kind}:${id}` → { state: "loading" | "ok" | "gone" | "error", text? }
+
+const CONV_ERRORS = {
+  bad_text: "Write a message of up to 4000 characters.",
+};
+
+const hubNow = () => (data ? data.now + (Date.now() - data.at) : Date.now());
+
+function stopConversation() {
+  clearTimeout(conv.timer);
+  conv.seq++;
+}
+
+// One poll, then the next in 3 s. A newer call (a tab switch, a send) cancels
+// the schedule of any poll still in flight, so only one loop ever runs.
+async function pollConversation() {
+  clearTimeout(conv.timer);
+  const seq = ++conv.seq;
+  if (!me || ui.tab !== "conversation" || document.hidden) return;
+  try {
+    if (conv.view === "thread") {
+      const out = await api("/api/conversation");
+      if (seq !== conv.seq) return;
+      Object.assign(conv, { items: out.items, lead: out.lead, busy: out.busy });
+    } else {
+      const q = new URLSearchParams({ since: String(Math.round(hubNow() - RANGES[conv.range])) });
+      if (conv.staff) q.set("staff", conv.staff);
+      const out = await api(`/api/handoffs?${q}`);
+      if (seq !== conv.seq) return;
+      conv.feed = out.items;
+      // The lead's name for the switch, without a second request each poll.
+      if (conv.lead === null && conv.items === null) {
+        const l = await api("/api/conversation").catch(() => null);
+        if (l && seq === conv.seq) Object.assign(conv, { items: l.items, lead: l.lead, busy: l.busy });
+      }
+    }
+  } catch (err) {
+    if (err.status === 403) return showSignIn("You were signed out. Sign in again.");
+  }
+  if (seq !== conv.seq) return;
+  drawConversation();
+  conv.timer = setTimeout(pollConversation, CONV_MS);
+}
+
+// A reply's text in blocks; a proposal's file name links to the Proposals tab.
+function textBlocks(text) {
+  const inline = (line) => line.map((part) => (typeof part === "string" ? part
+    : h("a", { href: "#proposals", "data-author": "all", class: "conv__file" }, part.link)));
+  const lines = (ls) => ls.flatMap((l, i) => (i ? [h("br"), ...inline(l)] : inline(l)));
+  return formatText(text).map((b) => (b.type === "code"
+    ? h("pre", { class: "ms-cmd__out conv__code" }, b.lines.join("\n"))
+    : b.type === "list"
+      ? h(b.ordered ? "ol" : "ul", { class: "conv__list", start: b.ordered && b.start !== 1 ? String(b.start) : null }, b.lines.map((l) => h("li", {}, inline(l))))
+      : h("p", { class: "conv__p" }, lines(b.lines))));
+}
+
+// The `›` that opens a text in place, and the text once open.
+const refKey = (ref) => `${ref.kind}:${ref.id}`;
+const refButton = (ref, what) => h("button", {
+  type: "button", class: "ms-btn ms-btn--quiet ms-btn--compact conv__more", "data-ref-kind": ref.kind, "data-ref-id": ref.id,
+  "aria-expanded": String(openTexts.has(refKey(ref))), "aria-label": openTexts.has(refKey(ref)) ? `Hide ${what}` : `Read ${what}`,
+}, "›");
+function refText(ref) {
+  if (!ref || !openTexts.has(refKey(ref))) return null;
+  const t = texts.get(refKey(ref));
+  if (!t || t.state === "loading") return h("div", { class: "conv__ref ms-meta" }, "Loading…");
+  if (t.state === "gone") return h("div", { class: "conv__ref ms-meta" }, "This is no longer available.");
+  if (t.state === "error") return h("div", { class: "conv__ref ms-meta" }, "The hub did not send it. Close it and try again.");
+  return h("div", { class: "conv__ref" }, textBlocks(t.text));
+}
+
+const STATUS_LOOK = (status) => (status === "thinking…" ? "is-busy" : /^not sent/.test(status) ? "is-fail" : /^waiting:/.test(status) ? "is-warn" : "");
+
+function decideButtons(commandId, canDecide) {
+  if (canDecide) {
+    return h("div", { class: "ms-cmd__actions conv__actions" },
+      h("button", { type: "button", class: "ms-btn ms-btn--primary ms-btn--compact", ...decideAttrs(commandId), "data-approve": "yes" }, "Send"),
+      h("button", { type: "button", class: "ms-btn ms-btn--secondary ms-btn--compact", ...decideAttrs(commandId), "data-approve": "no" }, "Decline"));
+  }
+  return h("div", { class: "ms-cmd__actions conv__actions" }, h("span", { class: "ms-meta" }, "The owner decides"));
+}
+
+const CARD_LOOK = { held: " ms-cmd--warn", refused: " ms-cmd--fail", declined: " ms-cmd--fail", expired: " ms-cmd--fail", failed: " ms-cmd--fail" };
+
+function threadLine(l) {
+  const head = (who, ...extra) => h("div", { class: "conv__head" },
+    h("b", { class: "conv__who" }, who), h("span", { class: "ms-meta" }, l.time), ...extra);
+  if (l.kind === "divider") {
+    return h("li", { class: "conv__line conv__divider", "data-key": l.id }, h("span", { class: "ms-meta" }, `${l.text} · ${l.who} · ${l.time}`));
+  }
+  if (l.card) {
+    const c = l.card;
+    const ended = c.label === "failed" ? " ms-cmd--fail" : "";
+    return h("li", { class: "conv__line conv__line--card", "data-key": l.id },
+      h("div", { class: `ms-cmd conv__card${CARD_LOOK[c.state] ?? ended}` },
+        h("div", { class: "ms-cmd__body" },
+          h("div", { class: "conv__cardhead" },
+            h("span", { class: "ms-meta" }, l.kind === "refusal" ? "refused order" : "order", " → ", h("b", {}, c.to)),
+            h("span", { class: "ms-spacer" }),
+            h("span", { class: `conv__label ${/^waiting/.test(c.label) ? "is-warn" : ["failed", "refused", "declined", "expired", "could not start"].includes(c.label) ? "is-fail" : c.label === "done" ? "is-ok" : ""}` }, c.label)),
+          h("span", { class: "order__quote" }, c.text),
+          c.why ? h("details", { class: "conv__why", "data-why": l.id, open: openWhy.has(l.id) },
+            h("summary", { class: "ms-meta" }, l.kind === "refusal" ? "Why it was refused" : "Why"), h("p", { class: "conv__p" }, c.why)) : null,
+          h("span", { class: "ms-meta" }, `${l.who} · ${l.time}`)),
+        c.state === "held" ? decideButtons(c.commandId, c.canDecide) : null));
+  }
+  if (l.kind === "result") {
+    return h("li", { class: "conv__line conv__line--result", "data-key": l.id },
+      h("div", { class: "conv__head" },
+        h("b", { class: "conv__who" }, l.who),
+        h("span", { class: `conv__label ${l.label === "done" ? "is-ok" : "is-fail"}` }, l.label),
+        h("span", { class: "ms-meta" }, l.time),
+        h("span", { class: "conv__first" }, l.text),
+        l.ref ? refButton(l.ref, "the full answer") : null),
+      refText(l.ref));
+  }
+  if (l.kind === "reply") {
+    return h("li", { class: `conv__line conv__line--reply${l.failed ? " is-fail" : ""}`, "data-key": l.id },
+      head(l.who), h("div", { class: "conv__body" }, textBlocks(l.text)));
+  }
+  // A message to the lead, or the hub's follow-up.
+  const mine = l.kind === "message";
+  return h("li", { class: `conv__line ${mine ? "conv__line--mine" : "conv__line--followup"}`, "data-key": l.id },
+    head(l.who, l.status ? h("span", { class: `conv__status ${STATUS_LOOK(l.status)}` },
+      l.status === "thinking…" ? h("span", { class: "ms-glyph ms-glyph--ring ms-spin", "aria-hidden": "true" }) : null, l.status) : null),
+    h("div", { class: "conv__body conv__plain" }, l.text),
+    l.status && /^waiting:/.test(l.status) && l.commandId ? decideButtons(l.commandId, l.canDecide) : null);
+}
+
+// Keeps a scroll box at the bottom when it was there (or when asked to).
+function keepBottom(box, draw) {
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+  draw();
+  if (atBottom || conv.forceBottom) box.scrollTop = box.scrollHeight;
+}
+
+function drawConversation() {
+  const leadName = conv.lead?.name || null;
+  $("conv-switch-thread").textContent = `You and ${leadName || "the lead"}`;
+  for (const b of $("conv-switch").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.conv === conv.view));
+  $("conv-thread-pane").hidden = conv.view !== "thread";
+  $("conv-between-pane").hidden = conv.view !== "between";
+  $("conv-fresh").hidden = conv.view !== "thread" || !conv.lead;
+  const now = hubNow();
+  if (conv.view === "thread" && conv.items) {
+    const lines = buildThread(conv.items, { leadName, now, role: me?.role });
+    $("conv-scroll").hidden = !lines.length;
+    keepBottom($("conv-scroll"), () => patch($("conv-thread"), lines.map(threadLine)));
+    patch($("conv-empty"), [!conv.lead
+      ? empty("No lead yet", owner() ? "Choose a lead in Settings to talk to one member of staff who can delegate." : "The owner has not chosen a lead yet.",
+        owner() ? h("a", { class: "ms-btn ms-btn--primary", href: "#settings" }, "Open Settings") : null)
+      : !lines.length ? empty("Nothing said yet", `Ask ${leadName} a question or tell them what to do. They can hand work to other staff, and you see it here.`) : null]);
+    $("conv-form").hidden = !conv.lead;
+    $("conv-text").placeholder = `Ask or tell ${leadName || "the lead"}…`;
+    $("conv-text-label").textContent = `Message ${leadName || "the lead"}`;
+    $("conv-hint").hidden = !conv.lead || !conv.busy;
+    $("conv-hint").textContent = conv.busy ? `${leadName} is working. A new message waits its turn and goes when they finish.` : "";
+  }
+  if (conv.view === "between" && conv.feed) drawFeed(now);
+  conv.forceBottom = false;
+}
+
+function drawFeed(now) {
+  // The filter is an agent id, so a renamed member of staff keeps their lines;
+  // the chip shows their display name.
+  const members = (data?.agents || []).filter((a) => a.kind === "staff").map((a) => [a.id, a.displayName || a.name]).sort((a, b) => a[1].localeCompare(b[1]));
+  if (conv.staff && !members.some(([id]) => id === conv.staff)) members.push([conv.staff, conv.staffName || conv.staff]);
+  const chosen = members.find(([id]) => id === conv.staff)?.[1] ?? conv.staff;
+  patch($("feed-staff"), [["", "Everyone"], ...members].map(([id, label]) =>
+    h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-feed-staff": id, "aria-pressed": String(conv.staff === id) }, label)));
+  for (const b of $("feed-range").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.range === conv.range));
+  const lines = buildHandoffLines(conv.feed, { now });
+  const seen = new Map();
+  const rows = lines.map((l, i) => {
+    // No id on a handoff: who, what and when name it, and its state may change.
+    const base = `${conv.feed[i].at}|${l.who}|${l.verb}|${l.title}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    const bad = ["could not start", "failed", "refused", "declined", "expired"].includes(l.state);
+    return h("li", { class: "feed__line", "data-key": `${base}#${n}` },
+      h("div", { class: "feed__row" },
+        h("b", { class: "feed__who" }, l.who),
+        h("span", { class: "feed__what" }, h("span", { class: "feed__verb" }, l.verb), l.title ? ` · ${l.title}` : ""),
+        h("span", { class: `conv__label ${bad ? "is-fail" : /^waiting/.test(l.state) || l.state === "held" ? "is-warn" : l.state === "done" ? "is-ok" : ""}` }, l.state),
+        h("span", { class: "ms-meta feed__time" }, l.time),
+        l.ref ? refButton(l.ref, l.ref.kind === "report" ? "the report" : l.ref.kind === "proposal" ? "the proposal" : "the answer") : h("span", { class: "conv__more-gap" })),
+      refText(l.ref));
+  });
+  keepBottom($("feed-scroll"), () => patch($("feed-list"), rows.length ? rows
+    : [h("li", { class: "feed__empty" }, empty("Nothing handed off", conv.staff
+      ? `Nothing about ${chosen} in this time. Choose Everyone or a longer time.`
+      : "Reports, proposals, decisions and the lead's orders show up here as they happen."))]));
+}
+
+$("conv-switch").addEventListener("click", (event) => {
+  const view = event.target.closest("[data-conv]")?.dataset.conv;
+  if (!view || view === conv.view) return;
+  conv.view = view;
+  conv.forceBottom = true;
+  drawConversation();
+  pollConversation();
+});
+
+$("feed-staff").addEventListener("click", (event) => {
+  const b = event.target.closest("[data-feed-staff]");
+  if (!b) return;
+  conv.staff = b.dataset.feedStaff;
+  // Kept so the chip keeps its label if that member of staff drops out of the list.
+  conv.staffName = b.textContent;
+  conv.forceBottom = true;
+  pollConversation();
+});
+
+$("feed-range").addEventListener("click", (event) => {
+  const range = event.target.closest("[data-range]")?.dataset.range;
+  if (!range) return;
+  conv.range = range;
+  conv.forceBottom = true;
+  pollConversation();
+});
+
+$("view-conversation").addEventListener("toggle", (event) => {
+  const id = event.target.dataset?.why;
+  if (!id) return;
+  if (event.target.open) openWhy.add(id);
+  else openWhy.delete(id);
+}, true);
+
+$("view-conversation").addEventListener("click", async (event) => {
+  const decide = event.target.closest("[data-signoff]");
+  if (decide) {
+    // A held message goes to the lead; a held order to the member of staff.
+    const lead = conv.lead?.name || "the lead";
+    await signoff(decide, decide.closest(".conv__line--mine")
+      ? { yes: `Sent to ${lead}.`, waits: `Signed off. It goes to ${lead} once ${lead} is free.`, no: `Declined. It will not be sent to ${lead}.` }
+      : undefined);
+    return pollConversation();
+  }
+  const b = event.target.closest("[data-ref-kind]");
+  if (!b) return;
+  const ref = { kind: b.dataset.refKind, id: b.dataset.refId };
+  const key = refKey(ref);
+  if (openTexts.has(key)) {
+    openTexts.delete(key);
+    return drawConversation();
+  }
+  openTexts.add(key);
+  // Only an answer is kept; a report or proposal may have a newer version.
+  if (texts.get(key)?.state !== "ok" || !textKept(ref)) {
+    texts.set(key, { state: "loading" });
+    drawConversation();
+    try {
+      const out = await api(`/api/handoffs/text?${new URLSearchParams(ref)}`);
+      texts.set(key, { state: "ok", text: out.text });
+    } catch (err) {
+      if (err.status === 403) return showSignIn("You were signed out. Sign in again.");
+      texts.set(key, { state: err.status === 404 ? "gone" : "error" });
+    }
+  }
+  drawConversation();
+});
+
+$("conv-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  // Enter again while the first send is on its way must not send it twice.
+  if ($("conv-send").disabled) return;
+  const text = $("conv-text").value.trim();
+  if (!text) return;
+  $("conv-send").disabled = true;
+  try {
+    const res = await fetch("/api/conversation", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    const out = await res.json().catch(() => ({}));
+    if (res.status === 403 && out.error === "forbidden") return showSignIn("You were signed out. Sign in again.");
+    if (!res.ok) return flash(CONV_ERRORS[out.error] || "The hub did not take that. Try again.", true);
+    $("conv-text").value = "";
+    conv.forceBottom = true;
+    pollConversation();
+  } catch {
+    flash("The hub did not answer. Nothing was sent.", true);
+  } finally {
+    $("conv-send").disabled = false;
+  }
+});
+
+// Enter sends; Shift+Enter starts a new line.
+$("conv-text").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $("conv-form").requestSubmit();
+});
+
+$("conv-fresh").addEventListener("click", async () => {
+  try {
+    await api("/api/conversation/fresh", {});
+    flash(`Your next message starts ${conv.lead?.name || "the lead"} on a new conversation. Earlier messages stay here.`);
+    conv.forceBottom = true;
+    pollConversation();
+  } catch (err) {
+    if (err.status === 403) return showSignIn("You were signed out. Sign in again.");
+    flash("The hub did not take that. Try again.", true);
+  }
+});
+
 // ---- settings ----
 
 const SETTINGS_ERRORS = {
@@ -1153,6 +1503,8 @@ async function loadSettings() {
       : h("button", { type: "button", class: "ms-btn ms-btn--danger ms-btn--compact", "data-revoke": fl.id }, "Revoke"))))
     : [h("tr", {}, h("td", { colspan: "4" }, "No floors yet."))]));
 
+  drawLeadSettings().catch(() => flash("The hub did not send the lead settings. Try again.", true));
+
   const PROVIDER = { connected: "Connected", revoked: "Revoked by your provider", none: "Not connected" };
   $("hub-facts").replaceChildren(
     h("dt", {}, "Version"), h("dd", {}, s.hub.version),
@@ -1160,6 +1512,70 @@ async function loadSettings() {
     ...(s.hub.hubId ? [h("dt", {}, "Hub id"), h("dd", {}, s.hub.hubId)] : []),
   );
 }
+
+// The lead and who applies changes. Ids stored as applying changes that are not
+// on the list now (their floor is not reporting) are kept when saving, since the
+// hub replaces the whole list.
+const leadSettings = { hiddenApplies: [] };
+
+const LEAD_ERRORS = {
+  not_staff: "Only staff can lead. Choose someone on staff.",
+  no_answers: "Their floor does not send back answers, so they cannot lead.",
+  unknown_agent: "They are no longer on the staff list.",
+};
+
+async function drawLeadSettings() {
+  const [agents, lead] = await Promise.all([api("/api/agents"), api("/api/lead")]);
+  const staff = agents.agents.filter((a) => a.kind === "staff")
+    .map((a) => ({ id: a.id, name: a.displayName || a.name, machine: a.machine, answers: a.answers }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+  const can = staff.filter((a) => a.answers);
+  $("lead-pick").replaceChildren(
+    h("option", { value: "" }, "No lead"),
+    ...can.map((a) => h("option", { value: a.id, selected: lead.lead?.agentId === a.id }, `${a.name} · floor ${a.machine}`)));
+  $("lead-pick").value = lead.lead?.agentId ?? "";
+  $("lead-none").hidden = can.length > 0;
+  $("lead-error").hidden = true;
+  const shown = new Set(staff.map((a) => a.id));
+  const marked = new Set(lead.appliesChanges);
+  leadSettings.hiddenApplies = lead.appliesChanges.filter((id) => !shown.has(id));
+  $("applies-list").replaceChildren(...(staff.length
+    ? staff.map((a) => h("label", { class: "choice" },
+      h("input", { type: "checkbox", name: "applies", value: a.id, checked: marked.has(a.id) }),
+      h("span", {}, h("b", {}, a.name), ` · floor ${a.machine}`)))
+    : [h("p", { class: "ms-meta" }, "Nobody on staff is reporting right now.")]));
+  $("applies-error").hidden = true;
+}
+
+$("lead-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("lead-error").hidden = true;
+  const agentId = $("lead-pick").value || null;
+  try {
+    const res = await fetch("/api/settings/lead", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agentId }) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(LEAD_ERRORS[out.error] || SETTINGS_ERRORS[out.error] || "The hub did not save that. Try again.");
+    flash(agentId ? `${$("lead-pick").selectedOptions[0].textContent.split(" · ")[0]} is the lead. Talk to them on the Conversation tab.` : "No lead. The Conversation tab waits until you choose one.");
+    conv.lead = null;
+    conv.items = null;
+    drawLeadSettings().catch(() => null);
+  } catch (err) {
+    settingsError("lead-error", err);
+  }
+});
+
+$("applies-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("applies-error").hidden = true;
+  const checked = [...$("applies-list").querySelectorAll("input[name=applies]:checked")].map((i) => i.value);
+  try {
+    await post("/api/settings/applies-changes", { agentIds: [...checked, ...leadSettings.hiddenApplies] });
+    flash("Saved. The lead's orders to them wait for your sign-off.");
+    drawLeadSettings().catch(() => null);
+  } catch (err) {
+    settingsError("applies-error", err);
+  }
+});
 
 $("site-form").addEventListener("submit", async (event) => {
   event.preventDefault();

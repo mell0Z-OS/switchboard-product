@@ -226,6 +226,87 @@ const MIGRATIONS = [
   ALTER TABLE proposals ADD COLUMN decided_sha TEXT;
   ALTER TABLE proposals ADD COLUMN risk TEXT;
   `,
+  `
+  -- The Conversation tab. A work order can now be a turn in a conversation
+  -- (conversation: message, fresh or followup; from_lead the message that
+  -- produced it) and records how its run really ended: ended_at and end_note
+  -- ('answered', 'ended without an answer', 'no answer after 2 hours').
+  -- stopped_at is the first time the agent was seen stopped after the order
+  -- started; seen_running that it was seen running at all. agents.answers
+  -- is 1 when the member of staff's floor reports answers (an answers folder
+  -- and a direct hook), else 0.
+  ALTER TABLE commands ADD COLUMN conversation TEXT;
+  ALTER TABLE commands ADD COLUMN from_lead TEXT;
+  ALTER TABLE commands ADD COLUMN ended_at INTEGER;
+  ALTER TABLE commands ADD COLUMN end_note TEXT;
+  ALTER TABLE commands ADD COLUMN stopped_at INTEGER;
+  ALTER TABLE commands ADD COLUMN seen_running INTEGER;
+  ALTER TABLE agents ADD COLUMN answers INTEGER NOT NULL DEFAULT 0;
+  -- Work orders finished before this hub tracked run ends are ended as of
+  -- when they finished, with no note and no ledger line: otherwise the first
+  -- report after the upgrade would end them all at once as if new.
+  UPDATE commands SET ended_at = COALESCE(finished_at, acked_at, created_at)
+    WHERE state NOT IN ('queued', 'acked', 'pending');
+
+  -- The conversation itself, append only. kind is message, reply, order,
+  -- result, followup, divider or refusal. state is for a message: waiting,
+  -- sent, held, answered, failed or not sent.
+  CREATE TABLE conversation (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         TEXT UNIQUE NOT NULL,
+    at         INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    who        TEXT NOT NULL,
+    who_name   TEXT,
+    text       TEXT,
+    command_id TEXT,
+    parent     TEXT,
+    state      TEXT
+  ) STRICT;
+
+  -- Reports staff write as files on a floor, kept in step with its folder.
+  CREATE TABLE reports (
+    machine    TEXT NOT NULL,
+    staff      TEXT NOT NULL,
+    file       TEXT NOT NULL,
+    title      TEXT,
+    mtime      INTEGER,
+    sha        TEXT,
+    text       TEXT,
+    first_seen INTEGER,
+    PRIMARY KEY (machine, staff, file)
+  ) STRICT;
+
+  -- What a run answered, by work order.
+  CREATE TABLE answers (
+    command_id TEXT PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    text       TEXT NOT NULL
+  ) STRICT;
+
+  -- Outbox files the hub has already handled, and what came of each.
+  CREATE TABLE outbox_seen (
+    machine TEXT NOT NULL,
+    file    TEXT NOT NULL,
+    at      INTEGER,
+    result  TEXT,
+    reason  TEXT,
+    PRIMARY KEY (machine, file)
+  ) STRICT;
+  `,
+  `
+  -- A line's note: the lead's "why" on an order, the reason on a refusal,
+  -- why a message was not sent. An outbox file is the same file only with the
+  -- same mtime (the floor's clock): a name can be reused once renamed.
+  ALTER TABLE conversation ADD COLUMN note TEXT;
+  ALTER TABLE outbox_seen ADD COLUMN mtime INTEGER;
+  -- A line's children (the orders, refusals and follow-up of a message) are
+  -- looked up on every pump.
+  CREATE INDEX conversation_parent ON conversation (parent, kind);
+  -- 1 on an order the hub could not tie to one of the lead's replies (more
+  -- than one could have written it); such an order always waits for sign-off.
+  ALTER TABLE conversation ADD COLUMN unsure INTEGER;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -237,12 +318,14 @@ export function openDb(path = ":memory:") {
   return db;
 }
 
-function migrate(db) {
+// Brings db up to `upTo` (default: this hub's version). Tests stop early to
+// build an older hub's database.
+export function migrate(db, upTo = MIGRATIONS.length) {
   const { user_version: have } = db.prepare("PRAGMA user_version").get();
   if (have > MIGRATIONS.length) {
     throw new Error(`database schema v${have} is newer than this hub (v${MIGRATIONS.length})`);
   }
-  for (let v = have; v < MIGRATIONS.length; v++) {
+  for (let v = have; v < upTo; v++) {
     tx(db, () => {
       db.exec(MIGRATIONS[v]);
       db.exec(`PRAGMA user_version = ${v + 1}`);
@@ -251,8 +334,12 @@ function migrate(db) {
 }
 
 // Run fn inside one write transaction. node:sqlite is synchronous, so fn is too.
+// A tx inside another joins it: the outer one commits or rolls back the lot.
+const open = new WeakSet();
 export function tx(db, fn) {
+  if (open.has(db)) return fn();
   db.exec("BEGIN IMMEDIATE");
+  open.add(db);
   try {
     const out = fn();
     db.exec("COMMIT");
@@ -260,5 +347,7 @@ export function tx(db, fn) {
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
+  } finally {
+    open.delete(db);
   }
 }

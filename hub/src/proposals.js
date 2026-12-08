@@ -128,6 +128,12 @@ export class Proposals {
     return { proposals: this.q.all.all().map(publicProposal) };
   }
 
+  // One proposal's text, by "<machine>/<file>", or null.
+  text(id) {
+    const [machine, file] = typeof id === "string" ? id.split("/", 2) : [];
+    return this.q.get.get(machine ?? "", file ?? "")?.body ?? null;
+  }
+
   // The owner approves or declines. id is "<machine>/<file>"; by is the person.
   decide({ id, approve, note, by }) {
     const [machine, file] = typeof id === "string" ? id.split("/", 2) : [];

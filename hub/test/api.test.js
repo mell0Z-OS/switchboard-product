@@ -265,6 +265,26 @@ test("heartbeat, control, ack, and result round trip", async () => {
   assert.equal(history.commands[0].output, "restarted");
 });
 
+test("a floor can post an answer on its own, and hears which runs ended", async () => {
+  const { app } = await hub();
+  const headers = await signIn(app);
+  await report(app, { agents: [{ name: "claude", status: "running", answers: true, logs: ["booted"] }] });
+  await call(app, "/api/commands", {
+    method: "POST",
+    headers: { ...headers, ...JSON_TYPE },
+    body: JSON.stringify({ action: "direct", agentId: "mellonbot/claude", message: "Run the timers" }),
+  });
+  const [cmd] = (await (await report(app, {})).json()).commands;
+  assert.equal(cmd.conversation, null);
+  await report(app, { acks: [cmd.id] });
+  await report(app, { results: [{ id: cmd.id, ok: true, output: "started claude" }] });
+  const res = await report(app, { answers: [{ id: cmd.id, text: "The timers ran." }] });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).ended, [{ commandId: cmd.id, note: "answered" }]);
+  const listed = await (await call(app, "/api/agents", { headers })).json();
+  assert.deepEqual(listed.agents.map((a) => [a.name, a.logs]), [["claude", ["booted"]]]);
+});
+
 test("an office token cannot pull a mellonbot command", async () => {
   const { app } = await hub();
   const headers = await signIn(app);

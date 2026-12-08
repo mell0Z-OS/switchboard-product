@@ -18,13 +18,16 @@ import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
 import { Proposals } from "./proposals.js";
-import { Ledger } from "./ledger.js";
+import { Reports } from "./reports.js";
+import { buildHandoffs } from "./handoffs.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
 import { DisplayFeed } from "./display.js";
 import { Diagnostics } from "./diagnostics.js";
 import { Support } from "./support.js";
+import { Lead } from "./lead.js";
+import { Conversation } from "./conversation.js";
 import { finalizer } from "../../shared/http.js";
 
 export const APP = "switchboard-hub";
@@ -62,7 +65,35 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
   const proposals = new Proposals(registry.db, { clock });
-  const ledger = new Ledger(registry.db);
+  const reports = new Reports(registry.db);
+  const lead = new Lead(registry.db);
+  const agentById = (id) => decided.decorate(registry.agents(clock()).agents).find((a) => a.id === id);
+  // Why an agent cannot lead, or null if it can: reported, still staff, and its
+  // floor reports answers.
+  const leadFault = (agent) => (!agent ? "unknown_agent" : !isStaff(agent) ? "not_staff" : !agent.answers ? "no_answers" : null);
+  // The lead as it can be used now, or null. The stored choice is kept when it
+  // fails, so the lead comes back when the agent is valid again.
+  const usableLead = () => {
+    const set = lead.get();
+    const agent = set && agentById(set.agentId);
+    return leadFault(agent) ? null : { agentId: agent.id, name: agent.displayName, machine: agent.machine, answers: agent.answers };
+  };
+  const conversation = new Conversation({
+    db: registry.db, registry, lead, usableLead, isStaff,
+    agents: () => decided.decorate(registry.agents(clock()).agents),
+  });
+  const ledger = registry.ledger;
+  // The decision log back to `since`, newest first: a page at a time, at most 1000 lines.
+  const ledgerSince = (since) => {
+    const found = [];
+    for (let page = 0, before; page < 10; page++) {
+      const out = ledger.list({ before });
+      found.push(...out.lines);
+      if (!out.more || out.lines.at(-1).at < since) break;
+      before = out.lines.at(-1).seq;
+    }
+    return found;
+  };
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
@@ -298,7 +329,12 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       const read = await readJson(request);
       if (read.error) return read.error;
       if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
-      return reply(registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() }));
+      const out = registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() });
+      if (out.error) return reply(out);
+      // Conversation work signed off waits in the hub (approved) until its
+      // member of staff is free; the pump sends it now if they are.
+      conversation.pump(clock());
+      return reply(out.state === "approved" ? { ...out, state: registry.stateOf(read.body.id) } : out);
     }),
 
     // Action proposals from every floor, newest first, with any decision.
@@ -319,6 +355,55 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       staff: url.searchParams.get("staff"),
       kind: url.searchParams.get("kind"),
     }))),
+
+    // Between staff: handoffs oldest first, the newest 500. Query: since (ms,
+    // default 7 days), staff (an agent id; a name is also understood).
+    "GET /api/handoffs": person((who, request, url) => {
+      const asked = Number.parseInt(url.searchParams.get("since"), 10);
+      const since = Number.isSafeInteger(asked) ? asked : clock() - 7 * 24 * 3600_000;
+      // A message to the lead and its run belong to the conversation, not between staff.
+      const turns = conversation.turnCommands();
+      const items = buildHandoffs({
+        ledgerLines: ledgerSince(since).filter((l) => !turns.has(l.subject)), reports: reports.since(since), conversationOrders: conversation.orders(since),
+        members: decided.decorate(registry.agents(clock()).agents).filter(isStaff)
+          .map((a) => ({ id: a.id, machine: a.machine, name: a.name, displayName: a.displayName })),
+        since, staff: url.searchParams.get("staff") || null,
+      });
+      return json({ items: items.slice(-500) });
+    }),
+
+    // The text a handoff's `›` opens. Query: kind (report, proposal or answer) and id:
+    // "<machine>/<staff>/<file>", "<machine>/<file>" or the work order's id.
+    "GET /api/handoffs/text": person((who, request, url) => {
+      const kind = url.searchParams.get("kind");
+      const id = url.searchParams.get("id") || "";
+      const path = id.split("/");
+      let text;
+      if (kind === "report") text = path.length === 3 ? reports.get(...path)?.text ?? null : null;
+      else if (kind === "proposal") text = proposals.text(id);
+      else if (kind === "answer") text = registry.runs.answer(id);
+      else return json({ error: "bad_kind" }, { status: 400 });
+      return text === null ? json({ error: "not_found" }, { status: 404 }) : json({ text });
+    }),
+
+    // The hub's lead (who the Conversation tab talks to) and the staff who
+    // apply changes. lead is null when none is set or the one set cannot lead now.
+    "GET /api/lead": person(() => json({ lead: usableLead(), appliesChanges: lead.appliesChanges() })),
+
+    // ---- the conversation with the lead ----
+
+    // Lines after seq (oldest first, at most 500); without after, the newest 500, oldest first. Also the lead, and whether it is busy.
+    "GET /api/conversation": person((who, request, url) => json(conversation.list({ after: url.searchParams.get("after"), now: clock() }))),
+
+    // Body: { text } (1-4000 characters). Waits its turn if the lead is busy.
+    "POST /api/conversation": person(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      return reply(conversation.post({ text: read.body.text, who, now: clock() }));
+    }),
+
+    // The next message starts the lead on a new session.
+    "POST /api/conversation/fresh": person((who) => reply(conversation.fresh({ who, now: clock() }))),
 
     // ---- settings (owner, never remote support) ----
 
@@ -349,6 +434,36 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
         return json({ error: "invalid", message: err.message }, { status: 400 });
       }
       return json({ ok: true, name: site.name(), accent: site.accent(), hasLogo: Boolean(site.logo()) });
+    }),
+
+    // Body: { agentId }. null clears the lead. Only staff whose floor reports
+    // answers can lead, since the Conversation tab needs their replies back.
+    "POST /api/settings/lead": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      const { agentId } = read.body;
+      if (agentId !== null) {
+        if (typeof agentId !== "string" || !agentId) return json({ error: "agent_required" }, { status: 400 });
+        const fault = leadFault(agentById(agentId));
+        if (fault) return json({ error: fault }, { status: fault === "unknown_agent" ? 404 : 409 });
+      }
+      const changed = (lead.get()?.agentId ?? null) !== agentId;
+      lead.set(agentId);
+      if (changed) conversation.leadChanged();
+      return json({ ok: true });
+    }),
+
+    // Body: { agentIds }. Ids the hub has not heard of are dropped. One already
+    // marked stays allowed while its agent is missing from the heartbeat, or
+    // the mark would be lost and the lead's orders to it sent without sign-off.
+    "POST /api/settings/applies-changes": owner(async (who, request) => {
+      const read = await readJson(request);
+      if (read.error) return read.error;
+      if (!Array.isArray(read.body.agentIds)) return json({ error: "agent_ids_required" }, { status: 400 });
+      const known = new Set([...registry.agents(clock()).agents.map((a) => a.id), ...lead.appliesChanges()]);
+      const appliesChanges = [...new Set(read.body.agentIds.filter((id) => known.has(id)))];
+      lead.setAppliesChanges(appliesChanges);
+      return json({ ok: true, appliesChanges });
     }),
 
     // Body: { username, displayName, role, password }.
@@ -411,21 +526,34 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return json({ ok: true });
     }),
 
-    // Body: { agents?, acks?, results?, proposals?, proposalBodies? }.
+    // Body: { agents?, acks?, results?, answers?, outbox?, reports?, reportBodies?, proposals?, proposalBodies? }.
+    // The reply names every outbox file sent with its result, and wantReports.
     "POST /api/report": async (request) => {
       const machine = auth.floorFor(request);
       if (!machine) return json({ error: "unauthorized" }, { status: 401 });
       const read = await readJson(request);
       if (read.error) return read.error;
-      const { agents, acks, results } = read.body;
+      const { agents, acks, results, answers } = read.body;
       if (read.body.proposalBodies !== undefined) {
         const stored = proposals.store(machine, read.body.proposalBodies);
         if (stored.error) return reply(stored);
       }
-      const out = registry.report({ machine, agents, acks, results, now: clock() });
-      if (out.error || read.body.proposals === undefined) return reply(out);
+      if (read.body.reportBodies !== undefined) {
+        const stored = reports.store(machine, read.body.reportBodies, clock());
+        if (stored.error) return reply(stored);
+      }
+      const out = registry.report({ machine, agents, acks, results, answers, now: clock() });
+      if (out.error) return reply(out);
+      const { outbox } = conversation.afterReport({ machine, ended: out.ended, outbox: read.body.outbox, now: clock() });
+      let body = read.body.outbox === undefined ? out : { ...out, outbox };
+      if (read.body.reports !== undefined) {
+        const listed = reports.sync(machine, read.body.reports);
+        if (listed.error) return reply(listed);
+        body = { ...body, wantReports: listed.want };
+      }
+      if (read.body.proposals === undefined) return reply(body);
       const synced = proposals.sync(machine, read.body.proposals);
-      return reply(synced.error ? synced : { ...out, proposals: synced });
+      return reply(synced.error ? synced : { ...body, proposals: synced });
     },
   };
 

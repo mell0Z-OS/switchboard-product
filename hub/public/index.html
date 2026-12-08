@@ -45,6 +45,7 @@
     <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Switchboard</span></span>
     <nav class="ms-bar__nav" aria-label="Pages">
       <a href="#staff" data-tab="staff" aria-current="page">Staff</a>
+      <a href="#conversation" data-tab="conversation">Conversation</a>
       <a href="#proposals" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
       <a href="#decisions" data-tab="decisions">Decisions</a>
       <a href="#org" data-tab="org">Directory</a>
@@ -168,6 +169,46 @@
       </div>
       </div>
 
+      <div class="page__view stack-4 conv" id="view-conversation" hidden>
+        <div class="toolbar">
+          <div class="segmented" id="conv-switch" role="group" aria-label="Conversation">
+            <button type="button" class="ms-btn ms-btn--compact" data-conv="thread" aria-pressed="true" id="conv-switch-thread">You and the lead</button>
+            <button type="button" class="ms-btn ms-btn--compact" data-conv="between" aria-pressed="false">Between staff</button>
+          </div>
+          <span class="ms-spacer"></span>
+          <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="conv-fresh" hidden>Start fresh</button>
+        </div>
+
+        <section class="conv__pane" id="conv-thread-pane" aria-label="Your conversation with the lead">
+          <div class="conv__scroll" id="conv-scroll">
+            <ol class="conv__thread" id="conv-thread" aria-live="polite"></ol>
+          </div>
+          <div id="conv-empty"></div>
+          <form class="conv__composer" id="conv-form" hidden>
+            <label for="conv-text" class="ms-sr" id="conv-text-label">Message the lead</label>
+            <textarea class="ms-input conv__text" id="conv-text" name="text" rows="2" maxlength="4000" autocomplete="off"></textarea>
+            <button type="submit" class="ms-btn ms-btn--primary" id="conv-send">Send</button>
+          </form>
+          <p class="ms-meta conv__hint" id="conv-hint" hidden></p>
+        </section>
+
+        <section class="conv__pane stack-3" id="conv-between-pane" aria-label="Between staff" hidden>
+          <p class="lede">Handoffs between your staff, as they happen: reports posted, proposals and decisions, and the orders the lead gives. Newest at the bottom.</p>
+          <div class="toolbar">
+            <div class="chips" id="feed-staff" role="group" aria-label="Show handoffs about"></div>
+            <span class="ms-spacer"></span>
+            <div class="segmented" id="feed-range" role="group" aria-label="Time">
+              <button type="button" class="ms-btn ms-btn--compact" data-range="24h" aria-pressed="false">24 hours</button>
+              <button type="button" class="ms-btn ms-btn--compact" data-range="7d" aria-pressed="true">7 days</button>
+              <button type="button" class="ms-btn ms-btn--compact" data-range="30d" aria-pressed="false">30 days</button>
+            </div>
+          </div>
+          <div class="conv__scroll" id="feed-scroll">
+            <ol class="feed" id="feed-list"></ol>
+          </div>
+        </section>
+      </div>
+
       <div class="page__view stack-3" id="view-proposals" hidden>
         <p class="lede">Changes your staff want made but are not allowed to make themselves. Each one says what to change, how, the risk and how to undo it. Your decision goes back to the floor as a file next to the proposal, where staff can read it. Every decision is kept on the Decisions tab.</p>
         <div class="toolbar">
@@ -219,6 +260,27 @@
               </div>
               <label class="choice" id="site-logo-remove-row" hidden><input type="checkbox" name="removeLogo"> <span>Remove the logo</span></label>
               <p class="ms-field__error" id="site-error" role="alert" hidden></p>
+              <div><button type="submit" class="ms-btn ms-btn--primary">Save</button></div>
+            </form>
+          </section>
+
+          <section class="stack-3" aria-labelledby="set-lead">
+            <h2 class="ms-label section-head" id="set-lead">Lead</h2>
+            <p class="ms-meta">The lead is the one member of staff you talk to on the Conversation tab. It can hand work to other staff. Only staff whose floor sends back their answers can lead.</p>
+            <form id="lead-form" class="stack-4 settings__form">
+              <label class="ms-field"><span class="ms-field__label">Lead</span>
+                <select class="ms-input" name="agentId" id="lead-pick"></select></label>
+              <p class="ms-meta" id="lead-none" hidden>No member of staff can lead yet. A lead's floor has to send back answers: set answersDir in that floor's config.</p>
+              <p class="ms-field__error" id="lead-error" role="alert" hidden></p>
+              <div><button type="submit" class="ms-btn ms-btn--primary">Save</button></div>
+            </form>
+            <form id="applies-form" class="stack-4 settings__form">
+              <fieldset class="choices">
+                <legend class="ms-field__label">Applies changes</legend>
+                <p class="ms-meta">Every order the lead gives to these staff waits for your sign-off, whatever it says. Mark whoever carries out approved proposals, so you choose when a change is applied.</p>
+                <div class="stack-1" id="applies-list"></div>
+              </fieldset>
+              <p class="ms-field__error" id="applies-error" role="alert" hidden></p>
               <div><button type="submit" class="ms-btn ms-btn--primary">Save</button></div>
             </form>
           </section>

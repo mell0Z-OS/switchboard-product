@@ -37,7 +37,7 @@ export class Diagnostics {
     this.q = {
       agents: db.prepare("SELECT id, source FROM agents"),
       users: db.prepare("SELECT count(*) AS n FROM users WHERE disabled_at IS NULL"),
-      open: db.prepare("SELECT count(*) AS n FROM commands WHERE state IN ('pending', 'queued', 'acked')"),
+      open: db.prepare("SELECT count(*) AS n FROM commands WHERE state IN ('pending', 'approved', 'queued', 'acked')"),
       failed: db.prepare("SELECT count(*) AS n FROM commands WHERE state = 'failed' AND created_at > ?"),
       sent: db.prepare("SELECT * FROM diagnostics_sent ORDER BY sent_at DESC LIMIT 10"),
       record: db.prepare("INSERT INTO diagnostics_sent (remote_id, sent_at, sent_by, note, size) VALUES (?, ?, ?, ?, ?)"),

@@ -55,6 +55,48 @@ test("which orders wait for the owner", () => {
   }
 });
 
+test("a lead order to staff who apply changes always waits", () => {
+  const lead = { appliesChanges: true, followUp: false, askerRole: "owner" };
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "Apply x.md", lead }), "applies a change");
+  // Even a plain instruction, and even when the lead was asked by the owner.
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "check network-bot timers", lead }), "applies a change");
+  assert.equal(holdReason({ role: "manager", action: "direct", message: "Apply x.md", lead: { ...lead, askerRole: "manager" } }), "applies a change");
+});
+
+test("a lead order written during a follow-up always waits", () => {
+  const lead = { appliesChanges: false, followUp: true, askerRole: "owner" };
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "check the logs", lead }), "written while summing up results");
+  // Applying a change is named first when both are true.
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "check the logs", lead: { ...lead, appliesChanges: true } }), "applies a change");
+});
+
+test("a lead order the hub could not tie to one reply always waits", () => {
+  const lead = { appliesChanges: false, followUp: false, unsure: true, askerRole: "owner" };
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "check the logs", lead }), "could not tell which reply wrote it");
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "check the logs", lead: { ...lead, followUp: true } }), "written while summing up results");
+});
+
+test("a lead order from a manager's question holds like the manager's", () => {
+  const asked = (message, askerRole) => holdReason({ role: "owner", action: "direct", message, lead: { appliesChanges: false, followUp: false, askerRole } });
+  for (const message of ["deploy the fix", "delete the old logs", "rotate the API key", "check network-bot timers"]) {
+    assert.equal(asked(message, "manager"), holdReason({ role: "manager", action: "direct", message }), message);
+  }
+  // The owner asking does not loosen it: the lead is held as a manager either way.
+  for (const message of ["deploy the fix", "check network-bot timers"]) {
+    assert.equal(asked(message, "owner"), asked(message, "manager"), message);
+  }
+  // Nor does the role passed in, or the kind of order.
+  for (const action of ["stop", "restart", "broadcast"]) {
+    assert.equal(holdReason({ role: "owner", action, lead: { appliesChanges: false, followUp: false, askerRole: "owner" } }), holdReason({ role: "manager", action }), action);
+  }
+});
+
+test("a plain low-risk lead order goes straight out", () => {
+  for (const askerRole of ["owner", "manager", null]) {
+    assert.equal(holdReason({ role: "owner", action: "direct", message: "check network-bot timers", lead: { appliesChanges: false, followUp: false, askerRole } }), null, String(askerRole));
+  }
+});
+
 test("every work order shows who sent it", async () => {
   const h = await hub();
   await h.report({ agents: [BOT] });
@@ -67,7 +109,7 @@ test("every work order shows who sent it", async () => {
   ]);
   // The floor is never told who sent an order, only what to do.
   const sent = await h.delivered();
-  assert.deepEqual(Object.keys(sent[0]).sort(), ["action", "agent", "agentId", "id", "message"]);
+  assert.deepEqual(Object.keys(sent[0]).sort(), ["action", "agent", "agentId", "conversation", "id", "message"]);
 });
 
 test("a manager's risky instruction waits for the owner's sign-off", async () => {

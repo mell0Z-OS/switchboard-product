@@ -163,6 +163,7 @@ const ORDER_ACTIONS = {
 
 const ORDER_STATES = {
   queued: { state: "Waiting", pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" },
+  approved: { state: "Waiting", pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" },
   acked: { state: "In progress", pill: "ms-pill--run", glyph: "ms-glyph--ring", mark: "" },
   done: { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
   failed: { state: "Not done", pill: "ms-pill--fail ms-pill--solid", glyph: "ms-glyph--x", mark: "×" },
@@ -182,6 +183,7 @@ export function workOrder(command, now) {
   const action = ORDER_ACTIONS[command.action] || { label: command.action, to: false, failed: "did not finish" };
   const meta = [command.sentByName || command.sentBy, `${span(now - command.createdAt)} ago`, command.machine === SUBCONTRACTORS ? "off-site" : `floor ${command.machine}`].filter(Boolean);
   if (command.state === "queued") meta.push("starts at the next check-in");
+  if (command.state === "approved") meta.push(`goes when ${command.agentName} is free`);
   if (command.state === "pending") meta.push("waiting for the owner");
   if (command.decidedBy && command.state !== "declined") meta.push(`signed off by ${command.decidedBy}`);
   if (command.state === "done" && command.finishedAt) meta.push(`done in ${span(command.finishedAt - command.createdAt)}`);
@@ -442,7 +444,10 @@ const LEDGER_EVENTS = {
   "order/declined": { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
   "order/done": { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
   "order/failed": { state: "Not done", pill: "ms-pill--fail", glyph: "ms-glyph--x", mark: "×" },
+  "order/ended": { state: "Answered", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
 };
+
+const ENDED_UNANSWERED = { state: "Ended, no answer", pill: "ms-pill--warn", glyph: "ms-glyph--bang", mark: "!" };
 
 // "Today", "Yesterday", or "Mon 24 Nov": the heading a ledger line sits under.
 export function dayOf(at, now) {
@@ -456,7 +461,10 @@ export function dayOf(at, now) {
 export function buildLedger(lines = [], now) {
   const days = [];
   for (const l of lines) {
-    const look = LEDGER_EVENTS[`${l.kind}/${l.event}`] || { state: l.event, pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" };
+    const key = `${l.kind}/${l.event}`;
+    // A run that ended without its answer is no success: no tick.
+    const look = key === "order/ended" && !l.note?.startsWith("answered") ? ENDED_UNANSWERED
+      : LEDGER_EVENTS[key] || { state: l.event, pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" };
     const item = {
       ...look,
       seq: l.seq,
