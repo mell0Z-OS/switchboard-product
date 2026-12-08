@@ -54,6 +54,8 @@ export class Conversation {
       get: db.prepare("SELECT * FROM conversation WHERE id = ?"),
       set: db.prepare("UPDATE conversation SET state = ?, command_id = COALESCE(?, command_id) WHERE id = ?"),
       after: db.prepare("SELECT * FROM conversation WHERE seq > ? ORDER BY seq LIMIT ?"),
+      turnCommands: db.prepare("SELECT command_id FROM conversation WHERE kind IN ('message', 'followup') AND command_id IS NOT NULL"),
+      ordersSince: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND at >= ? ORDER BY seq"),
       openTurns: db.prepare("SELECT * FROM conversation WHERE kind IN ('message', 'followup') AND state IN ('sent', 'held') ORDER BY seq"),
       openOrders: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND state IN ('sent', 'held', 'started') ORDER BY seq"),
       waitingOrders: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND state LIKE 'waiting for %' ORDER BY seq"),
@@ -111,6 +113,25 @@ export class Conversation {
     const items = this.q.after.all(from > 0 ? from : 0, LIST_LIMIT).map((row) => this.#item(row));
     const lead = this.usableLead();
     return { items, lead, busy: Boolean(lead) && this.runs.busy(lead.agentId, now) };
+  }
+
+  // The work orders that are turns to the lead (messages and follow-ups): the
+  // thread shows them, so Between staff does not.
+  turnCommands() {
+    return new Set(this.q.turnCommands.all().map((r) => r.command_id));
+  }
+
+  // The lead's orders written since `since`, for Between staff. lead is the
+  // display name of the lead that was asked (null if its turn is no longer kept).
+  orders(since) {
+    return this.q.ordersSince.all(since).map((row) => {
+      const turn = this.q.get.get(row.parent);
+      const cmd = turn?.command_id ? this.q.command.get(turn.command_id) : null;
+      return {
+        at: row.at, lead: cmd ? this.#nameOf(cmd.agent_id, cmd.agent_name) : null, to: row.who_name,
+        text: row.text, state: row.state, commandId: row.command_id,
+      };
+    });
   }
 
   // After a floor's report: its outbox first (the run that wrote it may have

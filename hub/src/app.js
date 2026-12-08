@@ -18,6 +18,8 @@ import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
 import { Proposals } from "./proposals.js";
+import { Reports } from "./reports.js";
+import { buildHandoffs } from "./handoffs.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
@@ -58,6 +60,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
   const proposals = new Proposals(registry.db, { clock });
+  const reports = new Reports(registry.db);
   const lead = new Lead(registry.db);
   const agentById = (id) => decided.decorate(registry.agents(clock()).agents).find((a) => a.id === id);
   // Why an agent cannot lead, or null if it can: reported, still staff, and its
@@ -75,6 +78,17 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     agents: () => decided.decorate(registry.agents(clock()).agents),
   });
   const ledger = registry.ledger;
+  // The decision log back to `since`, newest first: a page at a time, at most 1000 lines.
+  const ledgerSince = (since) => {
+    const found = [];
+    for (let page = 0, before; page < 10; page++) {
+      const out = ledger.list({ before });
+      found.push(...out.lines);
+      if (!out.more || out.lines.at(-1).at < since) break;
+      before = out.lines.at(-1).seq;
+    }
+    return found;
+  };
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
@@ -324,6 +338,33 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       kind: url.searchParams.get("kind"),
     }))),
 
+    // Between staff: handoffs oldest first, the newest 500. Query: since (ms, default 7 days), staff.
+    "GET /api/handoffs": person((who, request, url) => {
+      const asked = Number.parseInt(url.searchParams.get("since"), 10);
+      const since = Number.isSafeInteger(asked) ? asked : clock() - 7 * 24 * 3600_000;
+      // A message to the lead and its run belong to the conversation, not between staff.
+      const turns = conversation.turnCommands();
+      const items = buildHandoffs({
+        ledgerLines: ledgerSince(since).filter((l) => !turns.has(l.subject)), reports: reports.since(since), conversationOrders: conversation.orders(since),
+        since, staff: url.searchParams.get("staff") || null,
+      });
+      return json({ items: items.slice(-500) });
+    }),
+
+    // The text a handoff's `›` opens. Query: kind (report, proposal or answer) and id:
+    // "<machine>/<staff>/<file>", "<machine>/<file>" or the work order's id.
+    "GET /api/handoffs/text": person((who, request, url) => {
+      const kind = url.searchParams.get("kind");
+      const id = url.searchParams.get("id") || "";
+      const path = id.split("/");
+      let text;
+      if (kind === "report") text = path.length === 3 ? reports.get(...path)?.text ?? null : null;
+      else if (kind === "proposal") text = proposals.text(id);
+      else if (kind === "answer") text = registry.runs.answer(id);
+      else return json({ error: "bad_kind" }, { status: 400 });
+      return text === null ? json({ error: "not_found" }, { status: 404 }) : json({ text });
+    }),
+
     // The hub's lead (who the Conversation tab talks to) and the staff who
     // apply changes. lead is null when none is set or the one set cannot lead now.
     "GET /api/lead": person(() => json({ lead: usableLead(), appliesChanges: lead.appliesChanges() })),
@@ -462,8 +503,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return json({ ok: true });
     }),
 
-    // Body: { agents?, acks?, results?, answers?, outbox?, proposals?, proposalBodies? }.
-    // The reply names every outbox file sent with its result.
+    // Body: { agents?, acks?, results?, answers?, outbox?, reports?, reportBodies?, proposals?, proposalBodies? }.
+    // The reply names every outbox file sent with its result, and wantReports.
     "POST /api/report": async (request) => {
       const machine = auth.floorFor(request);
       if (!machine) return json({ error: "unauthorized" }, { status: 401 });
@@ -474,10 +515,19 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
         const stored = proposals.store(machine, read.body.proposalBodies);
         if (stored.error) return reply(stored);
       }
+      if (read.body.reportBodies !== undefined) {
+        const stored = reports.store(machine, read.body.reportBodies, clock());
+        if (stored.error) return reply(stored);
+      }
       const out = registry.report({ machine, agents, acks, results, answers, now: clock() });
       if (out.error) return reply(out);
       const { outbox } = conversation.afterReport({ machine, ended: out.ended, outbox: read.body.outbox, now: clock() });
-      const body = read.body.outbox === undefined ? out : { ...out, outbox };
+      let body = read.body.outbox === undefined ? out : { ...out, outbox };
+      if (read.body.reports !== undefined) {
+        const listed = reports.sync(machine, read.body.reports);
+        if (listed.error) return reply(listed);
+        body = { ...body, wantReports: listed.want };
+      }
       if (read.body.proposals === undefined) return reply(body);
       const synced = proposals.sync(machine, read.body.proposals);
       return reply(synced.error ? synced : { ...body, proposals: synced });

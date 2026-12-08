@@ -29,7 +29,8 @@ const UNTRUSTED_STOP_MS = 120_000;
 const ANSWER_BYTES = 20 * 1024 + 256;
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
-function cleanAnswer(v) {
+// Floor text kept as written: control characters except newline and tab removed, cut at 20 KB.
+export function cleanAnswer(v) {
   const s = v.replace(CONTROL, "").trim();
   if (Buffer.byteLength(s) <= ANSWER_BYTES) return s;
   // Cutting bytes can split a character; drop the broken tail.
