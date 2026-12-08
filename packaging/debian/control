@@ -4,6 +4,7 @@ Architecture: @ARCH@
 Maintainer: mell0Z.switchboard <releases@switchboard.invalid>
 Installed-Size: @SIZE@
 Depends: ca-certificates, curl, systemd, passwd
+Recommends: python3
 Section: admin
 Priority: optional
 Description: Switchboard: see and direct every agent on your network

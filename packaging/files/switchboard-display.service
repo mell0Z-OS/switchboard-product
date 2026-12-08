@@ -1,0 +1,21 @@
+[Unit]
+Description=Switchboard hub screens
+After=switchboard-hub.service
+Wants=switchboard-hub.service
+
+[Service]
+Type=simple
+User=switchboard
+Group=switchboard
+SupplementaryGroups=i2c gpio
+ExecStart=/usr/bin/python3 -I /opt/switchboard/app/display/switchboard_display.py
+Restart=on-failure
+RestartSec=10
+StateDirectory=switchboard-display
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -44,6 +44,10 @@ for ARCH in amd64 arm64; do
     (cd "$ROOT/$part" && find . -type f ! -path './test/*' ! -path './node_modules/*' ! -path './data/*' ! -name '*.service' -print) |
       while read -r f; do mkdir -p "$APP/$part/$(dirname "$f")"; cp "$ROOT/$part/$f" "$APP/$part/$f"; done
   done
+  # The hub's screen service: Python, nothing to build. Its tests and bytecode stay behind.
+  mkdir -p "$APP/display"
+  (cd "$ROOT/display" && find . -type f ! -path './tests/*' ! -path '*/__pycache__/*' ! -name '*.pyc' -print) |
+    while read -r f; do mkdir -p "$APP/display/$(dirname "$f")"; cp "$ROOT/display/$f" "$APP/display/$f"; done
   echo "$VERSION" > "$APP/VERSION"
   # Writable by root only, whatever the checkout's permissions were.
   chmod -R u=rwX,go=rX "$APP"
@@ -58,7 +62,7 @@ for ARCH in amd64 arm64; do
   install -m 0755 "$HERE/files/switchboard-floor" "$STAGE/usr/bin/switchboard-floor"
   install -m 0755 "$HERE/files/switchboard-open" "$STAGE/usr/bin/switchboard-open"
   install -m 0755 "$HERE/files/switchboard-update" "$STAGE/opt/switchboard/bin/switchboard-update"
-  for unit in switchboard-hub.service switchboard-update.service switchboard-update.timer switchboard-backup.service switchboard-backup.timer; do
+  for unit in switchboard-hub.service switchboard-display.service switchboard-update.service switchboard-update.timer switchboard-backup.service switchboard-backup.timer; do
     install -m 0644 "$HERE/files/$unit" "$STAGE/lib/systemd/system/$unit"
   done
   install -m 0644 "$HERE/files/switchboard-floor.service" "$STAGE/usr/lib/systemd/user/switchboard-floor.service"
