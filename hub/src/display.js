@@ -63,6 +63,9 @@ export class DisplayFeed {
   #statuses = new Map(); // agent id -> status
   #assignments = new Map(); // "agentId|assignmentId" -> status
   #failedOrders = new Set(); // work order ids already seen failed
+  // When each work order failure was noticed, for the strip's count. Kept
+  // apart from the ring, which caps how many events it holds, not how old.
+  #failedAt = [];
   // Failures that stay up until they clear, by "agent_stopped:<agentId>" or
   // "install_issue:<code>". The values are the entries view() lists.
   #active = new Map();
@@ -123,8 +126,6 @@ export class DisplayFeed {
         else idle += 1;
       }
     }
-    // Inclusive at the edge, like the 2-minute order window.
-    const recentOrders = this.#ring.filter((e) => e.sub === "command_failed" && e.at >= now - COMMAND_FAILED_MS).length;
 
     const events = this.#ring.filter((e) => e.seq >= from).map((e) => ({ ...e }));
     return {
@@ -140,7 +141,7 @@ export class DisplayFeed {
       counts: {
         busy,
         idle,
-        failures: this.#active.size + recentOrders,
+        failures: this.#active.size + this.#failedAt.length,
         unknown: agents.filter((a) => a.status === "unknown").length,
         floors: floors.filter((f) => f.revokedAt == null).length,
         floorsQuiet: quiet.length,
@@ -165,6 +166,7 @@ export class DisplayFeed {
   // seq 1 and a restart never replays old news.
   #emit(kind, fields, now) {
     if (!this.#seeded) return;
+    if (fields.sub === "command_failed") this.#failedAt.push(now);
     this.#ring.push({ seq: ++this.#seq, at: now, kind, ...fields });
     if (this.#ring.length > this.#size) this.#ring.splice(0, this.#ring.length - this.#size);
   }
@@ -235,6 +237,8 @@ export class DisplayFeed {
   // when they were made, so the newest failure of an agent is the last event.
   // The set is rebuilt each time, so it drops ids that are an hour old.
   #diffOrders(orders, now) {
+    // Inclusive at the edge, like the 2-minute order window.
+    this.#failedAt = this.#failedAt.filter((at) => at >= now - COMMAND_FAILED_MS);
     const failed = new Set();
     const oldestFirst = [...orders].sort((a, b) => a.finishedAt - b.finishedAt || a.createdAt - b.createdAt);
     for (const c of oldestFirst) {

@@ -551,6 +551,31 @@ test("counts: busy and idle assignments, active failures plus command failures f
   assert.ok(body.events.some((e) => e.sub === "command_failed"), "the event stays in the ring");
 });
 
+test("the 60-minute failure count does not depend on the event ring", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "idle")] })];
+  feed.refresh(clock.now);
+  clock.now += 1_000;
+  const failedAt = clock.now;
+  fx.commands = [failed("c1", "boom")];
+  assert.equal(feed.view(0, clock.now).counts.failures, 1);
+  for (let i = 0; i < 120; i++) {
+    clock.now += 1_000;
+    fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "busy")] })];
+    feed.refresh(clock.now);
+    fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "idle")] })];
+    feed.refresh(clock.now);
+  }
+  const body = feed.view(0, clock.now);
+  assert.equal(body.events.length, 100);
+  assert.ok(!body.events.some((e) => e.sub === "command_failed"), "the failure is long gone from the ring");
+  assert.equal(body.counts.failures, 1, "but it is still inside its hour");
+  clock.now = failedAt + 3_600_000;
+  assert.equal(feed.view(0, clock.now).counts.failures, 1, "exactly 60 minutes old still counts");
+  clock.now = failedAt + 3_600_001;
+  assert.equal(feed.view(0, clock.now).counts.failures, 0, "and goes by age");
+});
+
 test("failures found together are emitted oldest first, by when they finished, then by when they were made", () => {
   const { fx, clock, feed } = rig();
   feed.refresh(clock.now);
