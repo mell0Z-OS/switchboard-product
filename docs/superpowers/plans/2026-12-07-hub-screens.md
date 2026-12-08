@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Drive the supplied hub's three OLEDs with a CRT-terminal-style display of setup progress, agent tasks and failures, fed by the hub itself.
+**Goal:** Drive the supplied hub's three OLEDs as one moving picture: a data stream on the strip, the animated Switchboard mark on Square A, and agent cards on Square B. The cards form from dust and blow into the stream. It is fed by the hub itself.
 
-**Architecture:** The hub gains `DisplayFeed` (`hub/src/display.js`). It diffs the hub's own state (agents, work orders, floors, install run) each time it is read, and keeps a 100-event ring in memory. `GET /api/display` serves that feed on loopback only. A Python 3 stdlib service (`display/`) polls the endpoint every 2 s. It renders a character grid (6x8 text cells, 4x6 art cells) into per-panel framebuffers, runs the animations and the rest rotation, and writes changed pages to the panels through the TCA9548A mux at 400 kHz.
+**Architecture:** The hub gains `DisplayFeed` (`hub/src/display.js`). It diffs the hub's own state (agents, work orders, floors, install run) each time it is read, and keeps a 100-event ring in memory. `GET /api/display` serves that feed on loopback only. A Python 3 stdlib service (`display/`) polls the endpoint every 2 s. At 16 fps it computes both squares, then the strip, so that specks leaving a square enter the strip in the same frame. It runs the rest rotation and writes only the changed column spans to the panels, through the TCA9548A mux at 400 kHz. **Revised 8 December 2026:** Tasks 5–10 follow the spec's "The look" section, which Ethan approved on the glass. The reference sketch is `docs/superpowers/specs/assets/2026-12-08-hub-screens-demo.py`.
 
 **Tech Stack:** Node 22 (`node:test`), Python 3.11+ stdlib only (`unittest`), Debian packaging, systemd, Raspberry Pi 5 i2c-dev.
 
@@ -18,20 +18,22 @@
 - Bus 400 kHz: `dtparam=i2c_arm=on,i2c_arm_baudrate=400000`, `gpio=17=op,dh`, `i2c-dev` in `/etc/modules`.
 - `/api/display` answers only when `info.remoteAddress` is `127.0.0.1`, `::1` or `::ffff:127.0.0.1`. Never trust forwarding headers.
 - Never send to the screens: setup token or link, install codes, floor tokens, passwords, cookies. Failed-order output: first line only, at most 60 characters.
-- Text cell 6x8: a square is 21x8, the strip 5x16. Art cell 4x6: a square is 32x10.
+- Words use only the 6x8 text font, at 1x or 2x; never the 4x6 font. Layout, left to right: Square B (ch7), strip (ch0), Square A (ch4). Exact look values are in the spec's "The look" section; the reference sketch shows them in motion.
 - Rest: 15-minute cycle; strip off minute 0, Square A minute 5, Square B minute 10 (display-off `AE`).
-- Poll every 2 s. About 20 fps while animating. Write nothing when nothing changes.
-- Timings: task card holds 20 s, or 8 s each when queued; more than 3 waiting gives a `+N more` card; `command_failed` shows 10 min; a stop counts as ordered if a `stop`/`restart` order for that agent was created in the last 2 min; floor quiet after 2 min.
-- Art and font are original work. No copied logos.
+- Poll every 2 s. 16 frames a second (one tick = 62.5 ms). Compute A and B before the strip in each tick. Write only changed column spans.
+- Timings: B rotation is materialise 5 s, hold 8 s, dematerialise 5 s, with the next card starting 2 s into the exit; `command_failed` leads the rotation for 10 min; a stop counts as ordered if a `stop`/`restart` order for that agent was created in the last 2 min; floor quiet after 2 min.
+- Hand-off: every speck that leaves a square toward the strip enters the strip in the same tick at row `Y0 + y*K` (`K = 1.31`, `Y0 = 64 - 32*K`), speed times K; nothing else enters the strip from the side.
+- All randomness goes through an injected `random.Random`, so tests can seed it.
+- The font and icons are original work. The mark is Switchboard's own, drawn from the geometry in `hub/public/brand/favicon-animated.svg`.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
 
 1. **The hub restarts or the display service starts on a busy system.** The first feed read must seed silently. Without that, every busy session and old failed order fires as a new event. (Task 1 test `first refresh emits nothing`.)
-2. **A long name or task title, or non-ASCII text (`é`, emoji, CJK).** It must clip or scroll, never crash; unknown characters draw as `?`. (Task 5 test `unknown and long text`.)
-3. **The hub is unreachable or returns garbage JSON.** Show `HUB?` and keep polling; never exit. (Task 8 test `client survives bad responses`.)
-4. **A panel throws I/O errors mid-animation.** Reset the mux, mark the panel down, keep the others animating, retry after 60 s. (Task 8 test `panel failure isolates`.)
-5. **Events arrive faster than cards can show** (an all-staff memo starts 15 sessions). Queue collapses to `+N more`; no unbounded growth. (Task 7 test `burst collapses`.)
+2. **A long name or task title, or non-ASCII text (`é`, emoji, CJK).** It must clip with `…`, never crash; unknown characters draw as `?`. (Task 6 test `unknown and long text`.)
+3. **The hub is unreachable or returns garbage JSON.** The strip slows to a trickle, B shows `waiting for hub`, and it keeps polling; it never exits. (Task 10 test `client survives bad responses`; Task 9 test `hub down`.)
+4. **A panel throws I/O errors mid-animation.** Reset the mux, mark the panel down, keep the others animating, retry after 60 s. Hand-offs into a down strip are simply dropped. (Task 10 test `panel failure isolates`.)
+5. **Events arrive faster than cards can show** (an all-staff memo starts 15 sessions). The rotation holds each agent once and only reorders; the strip's speck count stays bounded during a flood of hand-offs. (Task 8 test `burst reorders, no growth`; Task 7 test `hand-off flood is bounded`.)
 
 ---
 
@@ -45,12 +47,14 @@
 | `display/switchboard_display.py` | Entry point: args, main loop |
 | `display/sbdisplay/bus.py` | `Bus` (i2c-dev + mux + reset), `FakeBus`, panel init and page writes |
 | `display/sbdisplay/fb.py` | `Frame` (landscape) and `PortraitFrame`, dirty-page tracking, contrast |
-| `display/sbdisplay/glyphs.py` | Font sheets, character grid drawing, art loading |
-| `display/sbdisplay/anim.py` | Animation frame generators |
-| `display/sbdisplay/show.py` | `Show`: the state machine (boot, setup, cards, idle, rest, pixel shift) |
+| `display/sbdisplay/glyphs.py` | Font sheets (built) |
+| `display/sbdisplay/draw.py` | Text at 1x/2x, `fit`/`wrap`, pixel icons |
+| `display/sbdisplay/flow.py` | Network level, the strip stream, hand-offs, Square A's mark and calls |
+| `display/sbdisplay/cards.py` | Agent cards, materialise/dematerialise, B's small stream, rotation order |
+| `display/sbdisplay/show.py` | `Show`: composes a tick; boot, setup, rest, pixel shift, CRT warm-up/off, hub down |
 | `display/sbdisplay/client.py` | Polling the hub endpoint |
 | `display/font/text6x8.txt`, `display/font/art4x6.txt` | Glyph sheets |
-| `display/art/{logo,agent,warning}.txt` | Images |
+| `display/art/{busy,idle,warning}.txt` | Pixel icons |
 | `display/tests/test_*.py` | `unittest` suites |
 | `packaging/files/switchboard-display.service` | Unit |
 | `packaging/build.sh`, `packaging/debian/{control,postinst,prerm}`, `provider/install.sh`, `packaging/provision-pi.sh` | Shipping and Pi setup |
@@ -237,105 +241,186 @@ Sheet format, one glyph per block:
 
 ---
 
-### Task 5: Character grid and art (Python)
+### Task 5: Write only changed spans (bus)
+
+The measured limit is the bus, not the CPU: the sketch spent 50.8 ms a frame writing and 2.8 ms computing.
 
 **Files:**
-- Modify: `display/sbdisplay/glyphs.py`
-- Create: `display/art/logo.txt`, `display/art/agent.txt`, `display/art/warning.txt`
-- Test: `display/tests/test_glyphs.py`
+- Modify: `display/sbdisplay/bus.py`, `display/sbdisplay/fb.py`
+- Test: `display/tests/test_bus.py`, `display/tests/test_fb.py`
 
 **Interfaces:**
+- Consumes/changes Task 3's `Frame`, `Bus` and `Panel`.
 - Produces:
   ```python
-  class Grid:                         # a character grid over a Frame
-      def __init__(self, frame, font: Font, ox: int = 0, oy: int = 0)
-      cols: int; rows: int
-      def put(self, col: int, row: int, text: str, scan: bool = False) -> int   # returns chars drawn; clips at cols; scan blanks odd pixel rows
-      def clear_cells(self, col: int, row: int, n: int) -> None
-  def fit(text: str, width: int) -> str            # clip with '…' when longer
-  def load_art(path: str) -> tuple[Font, list[str]]  # first line 'cell 4x6' or 'cell 6x8'; returns the font and the lines
-  def draw_art(frame, art, ox: int = 0, oy: int = 0) -> None
+  # fb.py
+  def dirty_spans(self) -> list[tuple[int, int, int]]   # (page, first_col, last_col) per changed page, against the last mark_clean()
+  # bus.py
+  def command(self, *b: int) -> None                    # now ONE write: 0x00 followed by all bytes
+  # Panel.flush(): for each dirty span: command(0x21, c0, c1, 0x22, p, p) in one transaction, then data(buf[p*W+c0 : p*W+c1+1])
   ```
-  Art sizes: `logo.txt` up to 32x10 art cells; `agent.txt` and `warning.txt` up to 12x10 art cells, so they fit on Square A's left with room for a caption.
+  For the strip, spans are in stored (landscape 128x32) coordinates.
 - [ ] **Step 1: Write the failing tests:**
-  - `Grid(Frame(128,64), TEXT)` has `cols == 21` and `rows == 8`; on the strip's `PortraitFrame`, `cols == 5` and `rows == 16`.
-  - `put(0,0,"Hi")` lights exactly the pixels of glyphs `H` and `i`.
-  - `unknown and long text`: `put(0,0,"Zoë 🤖 漢" * 5)` returns 21 and does not raise; `fit("drafting Q4 summary", 10) == "drafting …"`.
-  - Each art file loads; every line fits its size limit; every character is in its font.
+  - `Frame(128,64)` with `px(10,3)` and `px(40,5)` gives `dirty_spans() == [(0, 10, 40)]`. After `mark_clean()` it gives `[]`. Setting a pixel already on is not dirty.
+  - With `FakeBus`, `flush()` after `px(10,3)` sends one `cmd` record holding the six address bytes `0x21,10,10,0x22,0,0`, then one data write of exactly 1 byte.
+  - `command(0xAE, 0xAF)` gives one write of `b"\x00\xAE\xAF"`. Check it with a fake fd or monkeypatched `os.write`.
 - [ ] **Step 2:** Run. Expect FAIL.
-- [ ] **Step 3:** Implement, and draw the three art files (original).
-- [ ] **Step 4:** Run. Expect PASS.
-- [ ] **Step 5:** Commit: `Add the character grid and the first art`.
+- [ ] **Step 3:** Implement. `dirty_spans` compares against a snapshot taken at `mark_clean()`.
+- [ ] **Step 4:** Run. Expect PASS, including all earlier tests. Update any of Task 3's tests that pinned one write per command byte.
+- [ ] **Step 5:** Commit: `Write only changed spans, one transaction per command`.
 
 ---
 
-### Task 6: Animations (Python)
+### Task 6: Text and icons (pixels)
 
 **Files:**
-- Create: `display/sbdisplay/anim.py`
-- Test: `display/tests/test_anim.py`
+- Create: `display/sbdisplay/draw.py`, `display/art/busy.txt`, `display/art/idle.txt`, `display/art/warning.txt`
+- Test: `display/tests/test_draw.py`
 
 **Interfaces:**
-- Produces generators, each yielding `(frame_contents: Frame, contrast: int)` per step at 20 fps (one step = 50 ms). The caller copies the frame into `panel.frame`.
+- Consumes: `Frame` (Task 3), `TEXT` (Task 4).
+- Produces:
   ```python
-  def warm_up(target: Frame, level: int, steps: int = 10)    # centre line opens out to full; contrast 0 -> level
-  def switch_off(source: Frame, level: int, steps: int = 10) # collapse to centre line, then centre dot, then contrast to 0
-  def type_out(grid_draw, text: str, col: int, row: int, cps: int = 30)  # one char per step-batch; blinking '█' cursor at 2 Hz
-  def dissolve(source: Frame, grid: "Grid", steps_per_shade: int = 2)  # each lit cell: █ ▓ ▒ ░ space
-  def flicker(level: int, dips: int = 3)                      # contrast dips to level//4 for one step each, spaced by 3 steps
+  def text(frame, x: int, y: int, s: str, scale: int = 1, font=TEXT) -> int   # draws 6x8 glyphs at 1x or 2x; returns width in px; clips at the frame edge
+  def fit(s: str, n: int) -> str                    # at most n chars; longer ends with '…'
+  def wrap(s: str, n: int, lines: int) -> list[str] # word-wrap to n columns; the last line ends with '…' if text remains; hard-splits a word longer than n
+  def load_icon(path: str) -> list[str]            # 'size WxH' first line, then H rows of '#'/'.'; ValueError on a bad size
+  def icon(frame, x: int, y: int, rows: list[str]) -> None
   ```
-- [ ] **Step 1: Write the failing tests:** `warm_up` first frame has only the centre row(s) lit and contrast 0; last frame equals the target and contrast equals level; `switch_off` last frame is blank with contrast 0, and the second-to-last has one lit cell area at centre; `type_out("abc")` frames reveal 1, 2, 3 characters in order; `flicker(64)` yields contrasts that include 16 and end at 64; every generator is finite (fewer than 200 steps).
+  The icons follow the spec: `busy.txt` and `idle.txt` are 16x11 figures (filled and outlined); `warning.txt` is a 16x13 triangle with a `!`. The shapes are in the reference sketch's `ICONS`.
+- [ ] **Step 1: Write the failing tests:**
+  - `text(f, 0, 0, "H", 2)` lights exactly the 2x2-scaled pixels of `TEXT.glyph("H")` and returns 12.
+  - `unknown and long text`: `text(Frame(128,64), 0, 0, "Zoë 🤖 漢" * 5)` does not raise. Characters missing from the font draw as `?`. `fit("drafting Q4 summary", 10) == "drafting …"`.
+  - `wrap("drafting the weekly network report", 21, 2) == ["drafting the weekly", "network report"]`. `wrap("a " * 40, 21, 2)[-1].endswith("…")`.
+  - Each icon file loads with its stated size, and every row is only `#` and `.`.
+- [ ] **Step 2:** Run. Expect FAIL.
+- [ ] **Step 3:** Implement, and draw the three icons.
+- [ ] **Step 4:** Run. Expect PASS.
+- [ ] **Step 5:** Commit: `Add pixel text at 1x and 2x, wrapping and the card icons`.
+
+---
+
+### Task 7: The stream, the mark and the hand-off
+
+Read the spec's "The look": "Strip: the main stream", "Square A: the Switchboard mark" and "Hand-off". The reference sketch's `Dust`, `Packet`, `Lane`, `Merge`, `Call` and `ADust` classes show the approved motion. Port them, don't copy them blindly: the sketch is throwaway code with globals.
+
+**Files:**
+- Create: `display/sbdisplay/flow.py`
+- Test: `display/tests/test_flow.py`
+
+**Interfaces:**
+- Consumes: `Frame`, `PortraitFrame` (Task 3).
+- Produces:
+  ```python
+  class Level:                                   # network density
+      def __init__(self, read_bytes, clock)      # read_bytes() -> int (rx+tx); clock() -> seconds
+      def update(self) -> float                  # samples at most every 0.5 s; returns the smoothed level 0..1
+      level: float
+  def target_level(bytes_per_s: float) -> float # clamp((log10(max(b,1)) - 3) / 4, 0, 1)
+  class Handoff:                                 # one speck crossing from a square
+      ya: float; vx: float; vy: float; big: bool; from_left: bool; over: float
+  class Stream:                                  # the strip
+      def __init__(self, rng)
+      def tick(self, level: float, arrivals: list[Handoff], stutter: bool = False, trickle: bool = False) -> None
+      def draw(self, frame) -> None              # frame is the strip's PortraitFrame (32x128)
+      merges: list                               # specks that came in from the side (bounded: oldest dropped beyond 200)
+  class Mark:                                    # Square A
+      def __init__(self, rng, strip_side: str = "left")   # A sits right of the strip, so its flow goes left
+      def tick(self, level: float, extra_call: bool = False) -> list[Handoff]   # specks that left A's strip-side edge this tick
+      def draw(self, frame, shift: tuple[int, int] = (0, 0)) -> None
+  K = 1.31; def strip_row(ya: float) -> float    # Y0 + ya*K, with Y0 = 64 - 32*K
+  ```
+- [ ] **Step 1: Write the failing tests** (seeded `random.Random(1)`):
+  - `target_level(1024) == ~0.0`, `target_level(10_000_000) == 1.0`, `target_level(0) == 0.0`. With `Level`, a step up moves 0.6 of the way per sample and a step down 0.15. Two `update()` calls 0.1 s apart sample once.
+  - `hand-off lands in the same tick`: feed `Stream.tick` one `Handoff(ya=20, vx=4, vy=0, big=True, from_left=False, over=1)`. After that same tick, the drawn strip frame has a lit pixel in column 30 or 31, at row `round(strip_row(20))`, plus or minus 1.
+  - `nothing else enters from the side`: with no arrivals, over 500 ticks no speck spawned by `Stream` starts outside the bottom source band. Check through the merges list and spawn positions.
+  - `mark hands off every exit`: run `Mark` for 400 ticks at level 0.5. Every pulse whose head crosses the strip-side edge, and every loose speck that crosses it, appears exactly once in that tick's returned list. Count by instrumenting the actors, or assert `len(returned) == crossings`.
+  - `hand-off flood is bounded`: 2,000 arrivals in one tick leave `len(stream.merges) <= 200`.
+  - The mark: drawn at shift `(0,0)`, the centre bar's pixels are lit and the frame has a gap at the bottom centre. Everything stays inside 128x64 at any shift in `{0,1}`.
+  - `density scales`: the lit-pixel count on the strip, averaged over 200 ticks, is larger at level 1 than at level 0.
 - [ ] **Step 2:** Run. Expect FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run. Expect PASS.
-- [ ] **Step 5:** Commit: `Add the CRT animations`.
+- [ ] **Step 5:** Commit: `Add the data stream, the animated mark and the hand-off`.
 
 ---
 
-### Task 7: The show (state machine)
+### Task 8: Agent cards and the rotation
+
+Read the spec's "Square B: the agents, one at a time" and the failure and notice rules under "Sequences". The reference sketch's `draw_card`, `card_frame` and `BDust` show the approved motion.
+
+**Files:**
+- Create: `display/sbdisplay/cards.py`
+- Test: `display/tests/test_cards.py`
+
+**Interfaces:**
+- Consumes: `draw.text`, `fit`, `wrap`, `icon` (Task 6); `Handoff` (Task 7); the endpoint body (Task 2).
+- Produces:
+  ```python
+  Card = dict  # {"kind": "busy"|"idle"|"fail"|"info", "name": str, "task": str, "status": str, "key": str}
+  def cards_from(body: dict, now_ms: int) -> list[Card]   # failures first, then busy, then idle (offline left out), then notice cards; during setup, the phase cards
+  def draw_card(frame, card: Card, tick: int, shift=(0, 0)) -> None   # the layout in the spec; the orbit dot, dashes and blink animate on tick
+  class Rotation:
+      def __init__(self, rng, fps: int = 16)
+      def set_cards(self, cards: list[Card], front: str | None = None) -> None   # front: key to show next (task_started)
+      def tick(self) -> list[Handoff]           # advances one tick; specks that left B's right edge this tick
+      def draw(self, frame) -> None
+      showing: str | None                        # key of the card fully held now, else None
+  ```
+  Constants: `TI = 5*fps`, `HO = 8*fps`, `TO = 5*fps`, `OV = 2*fps`. Name at 2x up to 8 characters, else 1x via `fit(name, 17)`. Task title via `wrap(task, 21, 2)`.
+- [ ] **Step 1: Write the failing tests** (seeded rng, fps 16):
+  - `timing`: with two cards, `showing` is `None` during ticks 0–79, is card 1 for ticks 80–207, and the second card's materialise starts at tick `80+128+32 = 240`.
+  - `held card is crisp`: during the hold, the frame equals `draw_card` of that card on a blank frame, plus only B's small-stream specks. Specks never sit on a lit card pixel.
+  - `every speck reaching the edge hands off`: over a full exit, the number of returned `Handoff`s equals the number of card pixels that reached x ≥ 128. Burned-out specks never cross. About 55% burn out (between 40% and 70%).
+  - `burst reorders, no growth`: `set_cards` with 15 busy agents and `front` set to the 15th makes the 15th the next to materialise. The internal queue never holds more than the cards given.
+  - `cards_from`: a body with one active `agent_stopped`, two busy and one idle assignment, and an offline agent gives the order fail, busy, busy, idle. The offline agent is absent. No card text contains `token`, `code` or `password` values from the body's install fields.
+  - The long name `"Researcher-Assistant"` draws at 1x as `fit(...,17)`. A title that wraps beyond 2 lines ends with `…`.
+- [ ] **Step 2:** Run. Expect FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run. Expect PASS.
+- [ ] **Step 5:** Commit: `Add agent cards that form from dust and blow into the stream`.
+
+---
+
+### Task 9: The show
 
 **Files:**
 - Create: `display/sbdisplay/show.py`
 - Test: `display/tests/test_show.py`
 
 **Interfaces:**
-- Consumes: the endpoint body (Task 2), `Panel` (Task 3), `Grid`, `draw_art`, `fit` (Task 5), the animations (Task 6).
+- Consumes: `Panel` (Tasks 3 and 5), `Level`, `Stream`, `Mark` (Task 7), `Rotation`, `cards_from` (Task 8).
 - Produces:
   ```python
   class Show:
-      def __init__(self, panels: dict[str, "Panel"], art_dir: str, clock=time.monotonic, wall=time.time)
+      def __init__(self, panels: dict[str, "Panel"], level: "Level", rng, state_dir: str, wall=time.time, fps: int = 16)
       def update(self, body: dict | None) -> None   # newest feed body; None means the hub is not answering
-      def step(self) -> bool                         # advance one 50 ms tick, draw into panel frames; True if anything changed
+      def tick(self) -> None                         # one frame: A and B first, then the strip with this tick's hand-offs; draws into panel frames
       mode: str                                      # "boot" | "setup" | "running" | "hub_down"
-      def resting(self) -> str | None                # which panel is resting now, by wall-clock minute in the 15-minute cycle
+      def resting(self) -> str | None                # "strip" at minute%15 == 0, "a" at 5, "b" at 10
   ```
-  Behaviour, all from the spec:
-  - **Boot:** warm-up on all panels; A shows the logo; B types `SWITCHBOARD HUB v<version>`, then one line per install phase seen (`> POWER ...... OK` style, `SCAN` shows `<n> DEV`). If `install.complete`, B types the site name and `READY`, then goes to `running`. Otherwise it goes to `setup`. The first boot is the full intro. Later boots, known from a marker file in `$STATE_DIRECTORY` (`welcomed`), skip the per-phase lines.
-  - **Setup:** B shows the phase and the next step: `ready` gives `Open the link on your card`; `enrol` gives `Create the owner account`. Each active `install_issue` becomes a failure card.
-  - **Strip:** heartbeat `♥` toggling once a second while the hub answers; `OK`, `!` (any active failure) or `HUB?`; then `B n`, `I n`, `F n`. During setup it shows the phase name instead of the counts.
-  - **Cards:** `task_started` gives warm-up on A and B, A draws `agent.txt`, B types name / `on <machine>` / title, then a 20 s hold (8 s each when more are queued), then switch-off. With more than 3 queued, the remainder becomes one `+N more` card.
-  - **Failure:** flicker on enter; A draws `warning.txt`; B types what failed and the reason. Persistent ones (from `active`) return after any task card; `command_failed` is shown for 10 min after its event, then only counted. `cleared` gives a short `OK` card (3 s).
-  - **Idle:** squares at contrast 0x08; a drifting site name (B) and a slow `░` drift (A); notices as one dim line on B.
-  - **Rest:** `resting()` is `"strip"` when `(minute % 15) == 0`, `"a"` at 5, `"b"` at 10, otherwise `None`. A resting panel gets `power(False)`. If A rests during a failure, B shows the words; if B rests, A shows the warning with a one-line reason on its bottom text row.
-  - **Pixel shift:** static content offset by `(dx, dy)` in `{0,1}`, changed every 4 minutes.
-  - **Hub down:** strip `HUB?`; squares show a dim `waiting for hub` card.
-- [ ] **Step 1: Write the failing tests**, using fake panels (`FakeBus`) and fake clocks:
-  - `boot to running`: a body with `complete: true`; stepping until the mode changes gives `running` in under 400 steps; B's frame contains the site name somewhere along the way. Check with a helper that renders the grid text back by matching glyphs.
-  - `setup shows next step`: phase `ready` gives B text containing `Open the link on your card`; it never contains the string `token`.
-  - `scanlines on headlines`: `Grid.put(..., scan=True)` leaves every odd pixel row of the cell dark (checked in Task 5's test file).
-  - `task card lifecycle`: one `task_started` event goes through enter, hold for 20 s (400 steps), exit; afterwards A's frame is idle-dim (contrast 0x08).
-  - `burst collapses`: 15 events in one body give 3 cards plus a `+12 more` card; the queue length never exceeds 4.
-  - `failure persists and returns`: an active `agent_stopped` plus a later `task_started` gives the task card, then the failure card again; after `cleared`, the `OK` card and then idle.
-  - `rest rotation`: wall clock at minute 5 gives `resting() == "a"` and A got `power(False)`; at minute 6, A got `power(True)`; at minute 5 with an active failure, B shows the reason.
-  - `hub down`: `update(None)` gives the strip text `HUB?`.
+  Behaviour, from the spec:
+  - **Boot:** CRT warm-up on all three (a centre line opening out while contrast ramps). A shows the mark. B shows a `SWITCHBOARD` / `hub v<version>` card, then the self-test lines in 6x8 (`> SCAN ....... 12 DEV` style), then the site name and `READY`, then the rotation. On later boots (marker file `welcomed` in `state_dir`), skip the self-test lines.
+  - **Setup:** the rotation's cards are the phase cards (`Open the link on your card` at `ready`, `Create the owner account` at `enrol`). An `install_issue` gives a fail card.
+  - **Running:** `Rotation.set_cards(cards_from(body))`. A `task_started` event sets `front` to that agent, and A gets an `extra_call`. A `cleared` event gives one short `OK` card.
+  - **Failure active:** the strip gets `stutter=True`.
+  - **Hub down:** the strip gets `trickle=True`. B shows a single `waiting for hub` card. A keeps the mark.
+  - **Rest:** the resting panel gets a CRT switch-off, then `power(False)`, and the rest of the show keeps running. Hand-offs into a resting strip are dropped. If B rests while a failure is active, A shows the warning icon and a one-line reason in place of the mark.
+  - **Pixel shift:** the mark and the card text shift by `(dx, dy)` in `{0,1}`, changed every 4 minutes.
+- [ ] **Step 1: Write the failing tests** with `FakeBus` panels, a fake `Level` and fake clocks:
+  - `boot to running`: a body with `complete: true` reaches `running` within 40 s of ticks. Somewhere along the way, B's frame has held the site name (check by comparing against `draw.text` of it on a blank frame region).
+  - `setup shows next step`: phase `ready` leads to a held card whose task text is `Open the link on your card`. No frame ever draws the body's setup link or token string.
+  - `same-tick hand-off through the show`: when `Mark.tick` returns a hand-off on tick n, the strip frame on tick n has the speck. Use a stubbed `Mark` that returns one known `Handoff`.
+  - `rest rotation`: the wall clock at minute 5 gives `resting() == "a"` and A got `power(False)`. At minute 6, A got `power(True)`. At minute 10 with an active failure, A's frame shows the warning icon.
+  - `hub down`: `update(None)` gives mode `hub_down`, and the strip was ticked with `trickle=True`.
 - [ ] **Step 2:** Run. Expect FAIL.
 - [ ] **Step 3:** Implement `Show`.
 - [ ] **Step 4:** Run. Expect PASS.
-- [ ] **Step 5:** Commit: `Add the screen show: boot, setup, cards, idle and rest`.
+- [ ] **Step 5:** Commit: `Add the screen show: boot, setup, rotation, rest and hub down`.
 
 ---
 
-### Task 8: Client, main loop, failure isolation, preview
+### Task 10: Client, main loop, failure isolation, preview
 
 **Files:**
 - Create: `display/sbdisplay/client.py`, `display/switchboard_display.py`
@@ -347,26 +432,31 @@ Sheet format, one glyph per block:
   # client.py
   class Client:
       def __init__(self, url: str = "http://127.0.0.1:7420/api/display", timeout: float = 1.5)
-      def poll(self) -> dict | None   # merges events since the last cursor; None on any error (connection, status, JSON)
+      def poll(self) -> dict | None   # merges events since the last cursor; resets the cursor when next < since (hub restarted); None on any error
   # switchboard_display.py
   def run(bus, show_factory, client, clock, sleep, max_ticks: int | None = None) -> int
-  def main(argv: list[str]) -> int    # flags: --preview DIR (write PNG frames, no hardware), --preview-art, --url
+  def main(argv: list[str]) -> int    # flags: --preview DIR (write PNG frames, no hardware), --seconds N, --url
   ```
-  Main loop: poll every 2 s (40 ticks); `show.step()` every 50 ms; flush only changed panels. If the mux is absent at start, log one line `no screens: mux 0x70 not found` and return 0. On `OSError` from a panel: `bus.reset_mux()`, `panel.up = False`, log it; retry `init()` 60 s later. Other panels keep running.
-  `--preview` writes PNGs with `zlib` and `struct` (stdlib), one per changed frame, all three panels side by side.
+  The main loop:
+  - Poll every 2 s (32 ticks). Tick at 16 fps against a deadline; when late, skip the sleep but don't skip ticks.
+  - Flush every panel that's up.
+  - At start, wait up to 30 s for `/dev/i2c-1`. If the mux is absent, log `no screens: mux 0x70 not found` and return 0.
+  - Strip contrast is `0x8F`; the squares use `0x40`.
+  - On an `OSError` from a panel: call `bus.reset_mux()` (logging a non-zero exit), set `panel.up = False`, and log it. Retry `init()` 60 s later. The other panels keep running.
+  - Log a late-frame count once a minute.
+  - `--preview` writes PNGs, all three panels side by side in physical order (B, strip, A), using `zlib` and `struct`.
 - [ ] **Step 1: Write the failing tests:**
-  - `client survives bad responses`: a local `http.server` on a free port, returning in turn 500, `not json`, a timeout, and a valid body. `poll()` gives `None`, `None`, `None`, then a dict; the cursor advances only on the valid body.
+  - `client survives bad responses`: a local `http.server` returns, in turn, 500, `not json`, a timeout and a valid body. `poll()` gives `None`, `None`, `None`, then a dict. The cursor advances only on the valid body. A later body with `next` below the cursor resets it.
   - `no mux exits 0`: `FakeBus(mux=False)` makes `run()` return 0 and touch no panel.
-  - `panel failure isolates`: `FakeBus(raise_on={7})` after tick 10; A and the strip keep getting writes; ch7 is retried after 1200 ticks.
-  - `idle writes nothing`: with a steady body and the show idle, 100 ticks give zero `data` writes once the drift step is excluded. Use a show stub that returns `False` from `step()`.
+  - `panel failure isolates`: `FakeBus(raise_on={7})` after tick 10. A and the strip keep getting writes, and ch7 is retried after 960 ticks.
 - [ ] **Step 2:** Run. Expect FAIL.
 - [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the whole Python suite and `npm test` from the root. Expect all PASS. Then `python3 display/switchboard_display.py --preview /tmp/claude-preview --url http://127.0.0.1:1` (hub down) writes PNGs showing `HUB?`.
+- [ ] **Step 4:** Run the whole Python suite and `npm test` from the root. Expect all PASS. Then run `python3 display/switchboard_display.py --preview <scratch>/preview --seconds 20 --url http://127.0.0.1:1` (hub down). It should write PNGs showing the trickle, the mark and `waiting for hub`.
 - [ ] **Step 5:** Commit: `Run the screen show against the hub, with preview and panel isolation`.
 
 ---
 
-### Task 9: Packaging and provisioning
+### Task 11: Packaging and provisioning
 
 **Files:**
 - Create: `packaging/files/switchboard-display.service`
@@ -404,12 +494,12 @@ WantedBy=multi-user.target
 
 ---
 
-### Task 10: Bench install and on-Pi check (tenant-seeder-1)
+### Task 12: Bench install and on-Pi check (tenant-seeder-1)
 
 The Pi has `switchboard 0.1.6` installed, `/etc/switchboard/role`, and the hub unit disabled. It has no clone of `mellonbot/switchboard` (private repo).
 
 - [ ] **Step 1 (ask Ethan first: adds a key to GitHub):** on the Pi, `ssh-keygen -t ed25519 -f ~/.ssh/switchboard_deploy -N ""`; from HQ, `gh repo deploy-key add - --repo mellonbot/switchboard --title tenant-seeder-1-ro` with the public key (read-only). In the Pi's `~/.ssh/config`, add `Host github-switchboard` with `HostName github.com` and `IdentityFile ~/.ssh/switchboard_deploy`. Then `git clone git@github-switchboard:mellonbot/switchboard.git ~/Projects/switchboard` and check out the feature branch.
 - [ ] **Step 2:** On the Pi (`hostname` gives `tenant-seeder-1`): `packaging/build.sh 0.9.0` builds arm64 and amd64; `sudo dpkg -i packaging/dist/switchboard_0.9.0_arm64.deb`; check `cat /etc/switchboard/role` gives `hub`; `sudo systemctl disable --now tenant-seeder-oled.service`; `sudo systemctl enable --now switchboard-hub.service switchboard-display.service`.
 - [ ] **Step 3:** `curl -s 127.0.0.1:7420/api/display | head -c 300` gives the JSON body; `curl -s -o /dev/null -w '%{http_code}' http://192.168.0.240:7420/api/display` from HQ gives `403`.
-- [ ] **Step 4:** Ethan watches and confirms on the glass: the boot sequence; the setup step text; a task card (run a Claude Code session on a floor, or post a fake floor report from the Pi with a floor token); a failure card (`systemctl stop` an agent on a floor); a pulled strip VCC jumper (the other two keep going; the strip comes back within 60 s of reconnecting); `systemctl stop switchboard-hub` (`HUB?`). Leave it 30 minutes to see both rest rotations.
+- [ ] **Step 4:** Ethan watches and confirms on the glass: the boot sequence; the setup step text; the agent rotation and the hand-offs into the strip; a task started (run a Claude Code session on a floor) jumping to the front; a failure card (`systemctl stop` an agent on a floor) and the strip's stutter; the density rising under load (push data at the Pi from HQ); a pulled strip VCC jumper (the other two keep going; the strip comes back within 60 s of reconnecting); `systemctl stop switchboard-hub` (trickle and `waiting for hub`). Check `journalctl -u switchboard-display` for the late-frame count during a full rotation. Leave it 30 minutes to see both rest rotations.
 - [ ] **Step 5:** Record what was seen in the spec's Status line and in `tenant-seeder/CLAUDE.md`; commit both.
