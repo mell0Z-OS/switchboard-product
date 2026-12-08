@@ -347,3 +347,60 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 }
 @keyframes wall-line { from { opacity: 0; transform: translateY(6px); background: var(--accent-soft); } to { opacity: 1; transform: none; background: transparent; } }
 .ms-cmd__actions:has(.proposal__note) { align-items: flex-end; }
+
+/* Conversation: the thread with the lead and Between staff. A chat column
+   that scrolls on its own, with the composer under it. */
+.conv__pane { display: flex; flex-direction: column; gap: var(--space-3); max-width: 960px; width: 100%; }
+.conv__scroll { max-height: min(64vh, 720px); overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.conv__thread, .feed { list-style: none; margin: 0; padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.conv__line { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.conv__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; }
+.conv__who { font-weight: 600; }
+.conv__body { overflow-wrap: anywhere; line-height: 1.5; }
+.conv__plain { white-space: pre-wrap; }
+.conv__line--mine { padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--accent-soft); align-self: flex-end; max-width: min(80%, 640px); }
+.conv__line--followup { padding: var(--space-1) var(--space-3); border-left: 2px solid var(--line-strong); color: var(--muted); font-size: 13px; }
+.conv__line--followup .conv__who { font-weight: 400; }
+.conv__line--reply.is-fail .conv__body { color: var(--status-fail); }
+.conv__line--card, .conv__line--result { padding-left: var(--space-6); }
+.conv__p { margin: 0; }
+.conv__body > * + * { margin-top: var(--space-2); }
+.conv__list { margin: 0; padding-left: var(--space-6); }
+.conv__code { margin: 0; white-space: pre; overflow-x: auto; }
+.conv__file { font-family: var(--font-mono); font-size: 0.92em; overflow-wrap: anywhere; }
+.conv__status { display: inline-flex; align-items: center; gap: var(--space-1); font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.conv__label { font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.conv__status.is-busy { color: var(--ink); }
+.is-ok.conv__label { color: var(--status-ok); }
+.is-warn.conv__label, .is-warn.conv__status { color: var(--status-warn); }
+.is-fail.conv__label, .is-fail.conv__status { color: var(--status-fail); }
+.conv__card { grid-template-columns: minmax(0, 1fr) auto; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.conv__cardhead { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.conv__why > summary { cursor: pointer; }
+.conv__why > .conv__p { margin-top: var(--space-1); }
+.conv__actions { align-self: end; }
+.conv__first { min-width: 0; overflow-wrap: anywhere; }
+.conv__more { font-family: var(--font-mono); padding-inline: var(--space-2); }
+.conv__more[aria-expanded="true"] { transform: rotate(90deg); }
+.conv__ref { margin-top: var(--space-1); padding: var(--space-3); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-md); max-height: 480px; overflow: auto; overflow-wrap: anywhere; line-height: 1.5; }
+.conv__ref > * + * { margin-top: var(--space-2); }
+.conv__divider { flex-direction: row; align-items: center; gap: var(--space-3); }
+.conv__divider::before, .conv__divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line-strong); }
+.conv__composer { display: flex; gap: var(--space-2); align-items: flex-end; }
+.conv__text { flex: 1; min-height: 44px; max-height: 240px; resize: vertical; font: inherit; line-height: 1.5; }
+.conv__hint { margin: 0; }
+.feed { gap: var(--space-1); }
+.feed__line { display: flex; flex-direction: column; min-width: 0; padding: var(--space-1) 0; border-bottom: 1px solid var(--line); }
+.feed__line:last-child { border-bottom: 0; }
+.feed__row { display: grid; grid-template-columns: minmax(8em, 11em) minmax(0, 1fr) auto auto 2.25rem; align-items: baseline; gap: var(--space-3); }
+.feed__who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed__what { min-width: 0; overflow-wrap: anywhere; }
+.feed__verb { color: var(--accent); }
+.feed__time { white-space: nowrap; }
+.feed__empty { list-style: none; }
+@media (max-width: 640px) {
+  .feed__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .feed__what { grid-column: 1 / -1; grid-row: 2; }
+  .conv__line--card, .conv__line--result { padding-left: var(--space-2); }
+  .conv__line--mine { max-width: 100%; }
+}

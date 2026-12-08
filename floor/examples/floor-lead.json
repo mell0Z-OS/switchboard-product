@@ -1,0 +1,20 @@
+{
+  "machine": "hq",
+  "endpoint": "http://REPLACE-WITH-HUB-HOST:7420/api/report",
+  "intervalSec": 15,
+  "tokenFile": "~/.config/switchboard/token",
+  "proposalsDir": "~/switchboard-team/proposals",
+  "answersDir": "~/switchboard-team/answers",
+  "outboxDir": "~/switchboard-team/outbox",
+  "reportsDir": "~/switchboard-team/reports",
+  "agents": [
+    {
+      "name": "chief-of-staff",
+      "hooks": { "direct": ["/home/REPLACE-WITH-USER/switchboard-team/bin/dispatch", "chief-of-staff"] }
+    },
+    {
+      "name": "fleet-steward",
+      "hooks": { "direct": ["/home/REPLACE-WITH-USER/switchboard-team/bin/dispatch", "fleet-steward"] }
+    }
+  ]
+}

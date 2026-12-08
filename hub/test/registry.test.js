@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { migrate, openDb } from "../src/db.js";
+import { Registry } from "../src/registry.js";
 import { ACK_TIMEOUT_MS, ONLINE_MS, STALE_MS, createRegistry } from "../src/registry.js";
 
 const agent = (name, extra = {}) => ({ name, status: "running", version: "1.2.3", playgroundUrl: "http://mellonbot.tailnet:3000/file-keeper/playground", logs: ["hello"], ...extra });
@@ -143,4 +146,42 @@ test("at most eight queued commands come back until they are acked", async () =>
   await reg.report({ machine: "mellonbot", acks: page.commands.map((c) => c.id), now: 2_100 });
   const rest = await reg.report({ machine: "mellonbot", now: 2_200 });
   assert.equal(rest.commands.length, 2);
+});
+
+test("the schema has conversation, reports, answers and outbox_seen", () => {
+  const db = openDb(":memory:");
+  for (const t of ["conversation", "reports", "answers", "outbox_seen"])
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = ?").get(t), t);
+  const cols = db.prepare("PRAGMA table_info(commands)").all().map((c) => c.name);
+  for (const c of ["conversation", "from_lead", "ended_at", "end_note", "stopped_at", "seen_running"]) assert.ok(cols.includes(c), c);
+  const agentCols = db.prepare("PRAGMA table_info(agents)").all().map((c) => c.name);
+  assert.ok(agentCols.includes("answers"), "agents.answers");
+});
+
+test("upgrading a v11 hub marks its finished work orders ended, so the first report writes no ended lines", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, 11);
+  const add = db.prepare("INSERT INTO commands (id, machine, agent_id, agent_name, action, message, state, created_at, finished_at, ok, output) VALUES (?, 'hq', 'hq/sentinel', 'sentinel', 'direct', 'hi', ?, ?, ?, ?, ?)");
+  const T0 = 1_700_000_000_000;
+  add.run("cmd_done", "done", T0, T0 + 5, 1, "started");
+  add.run("cmd_failed", "failed", T0, T0 + 6, 0, "hook refused");
+  add.run("cmd_open", "queued", T0, null, null, null);
+  migrate(db);
+  const rows = Object.fromEntries(db.prepare("SELECT id, ended_at, end_note FROM commands").all().map((r) => [r.id, [r.ended_at, r.end_note]]));
+  assert.deepEqual(rows, { cmd_done: [T0 + 5, null], cmd_failed: [T0 + 6, null], cmd_open: [null, null] });
+
+  // Hours later the staff member reports, with answers: nothing old is ended now.
+  const reg = new Registry(db);
+  reg.report({ machine: "hq", agents: [{ name: "sentinel", status: "stopped", answers: true }], now: T0 + 3 * 3600_000 });
+  reg.report({ machine: "hq", agents: [{ name: "sentinel", status: "stopped", answers: true }], now: T0 + 4 * 3600_000 });
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ledger WHERE event = 'ended'").get().n, 0);
+});
+
+test("the conversation's child lookups use an index on parent and kind", () => {
+  const db = openDb(":memory:");
+  assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'conversation_parent'").get());
+  const plan = db.prepare(
+    "EXPLAIN QUERY PLAN SELECT 1 FROM conversation o WHERE o.parent = ? AND o.kind IN ('order', 'refusal')",
+  ).all().map((r) => r.detail).join(" ");
+  assert.match(plan, /conversation_parent/);
 });

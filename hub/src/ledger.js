@@ -4,19 +4,27 @@
 //
 //   proposal  proposed, changed, approved, declined, status, withdrawn
 //             subject "<machine>/<file>"; sha is the text the event was about
-//   order     sent, held, signed-off, declined, done, failed
-//             subject the work order id (or its all-staff memo batch)
+//   order     sent, held, signed-off, declined, done, failed, ended
+//             subject the work order id (or its all-staff memo batch);
+//             ended is the real end of a run: answered, ended without an
+//             answer, or no answer after 2 hours (the note says which)
 //
 // staff is the member of staff the line is about (a proposal's author, an
 // order's recipient), so the page can show one person's history.
 
 const EVENTS = {
   proposal: new Set(["proposed", "changed", "approved", "declined", "status", "withdrawn"]),
-  order: new Set(["sent", "held", "signed-off", "declined", "done", "failed"]),
+  order: new Set(["sent", "held", "signed-off", "declined", "done", "failed", "ended"]),
 };
 const PAGE = 100;
+
+// One ledger title per work order: what was asked, in the Staff page's words.
+const ORDER_TITLES = { stop: "Stop", restart: "Start over", direct: "Instructions", broadcast: "All-staff memo" };
+export const orderTitle = (row) => [ORDER_TITLES[row.action] || row.action, row.message].filter(Boolean).join(": ");
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
 const text = (v, n) => (typeof v === "string" ? v.replace(CONTROL, "").trim().slice(0, n) || null : null);
+// A line's title as the log keeps it; Between staff shows an order not yet logged the same way.
+export const cleanTitle = (v) => text(v, 300);
 
 function publicLine(row) {
   return {
@@ -51,7 +59,7 @@ export class Ledger {
   // by is { username, displayName } for a person, or null for a floor.
   record({ at, kind, event, subject, title, staff = null, machine = null, by = null, note = null, sha = null }) {
     if (!EVENTS[kind]?.has(event)) throw new Error(`unknown ledger event ${kind}/${event}`);
-    this.q.add.run(at, kind, event, subject, text(title, 300) || subject, text(staff, 64), text(machine, 32),
+    this.q.add.run(at, kind, event, subject, cleanTitle(title) || subject, text(staff, 64), text(machine, 32),
       by?.username ?? null, by ? by.displayName || by.username : null, text(note, 1000), sha);
   }
 
