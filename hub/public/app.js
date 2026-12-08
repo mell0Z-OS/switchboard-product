@@ -2,7 +2,7 @@
 // staff.js decides what to show; this file draws it and talks to the hub.
 
 import { buildView, buildDirectory, buildLedger, buildProposals, initials, livePanel, liveRun, RISKS, span } from "/staff.js";
-import { buildThread, formatText, buildHandoffLines } from "/conversation.js";
+import { buildThread, formatText, buildHandoffLines, textKept } from "/conversation.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
@@ -1377,7 +1377,8 @@ $("view-conversation").addEventListener("click", async (event) => {
     return drawConversation();
   }
   openTexts.add(key);
-  if (texts.get(key)?.state !== "ok") {
+  // Only an answer is kept; a report or proposal may have a newer version.
+  if (texts.get(key)?.state !== "ok" || !textKept(ref)) {
     texts.set(key, { state: "loading" });
     drawConversation();
     try {

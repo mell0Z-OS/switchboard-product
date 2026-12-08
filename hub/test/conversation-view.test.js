@@ -1,7 +1,7 @@
 // The Conversation tab's view logic (public/conversation.js), which has no DOM in it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildHandoffLines, buildThread, formatText } from "../public/conversation.js";
+import { buildHandoffLines, buildThread, formatText, textKept } from "../public/conversation.js";
 
 const NOW = 10_000_000;
 const LEAD = "chief-of-staff";
@@ -322,4 +322,11 @@ test("a message or order signed off while its recipient is busy says it waits fo
   const status = one(item("message", { text: "hi", state: "sent", commandId: "cmd_1", command: cmd({ state: "approved" }) })).status;
   assert.equal(status, `waiting for ${LEAD}`);
   assert.equal(one(order("waiting for fleet-steward", { command: cmd({ state: "approved" }) })).card.label, "waiting for fleet-steward");
+});
+
+test("only a run's answer is kept once read; a report or proposal is read again each time it is opened", () => {
+  assert.equal(textKept({ kind: "answer", id: "cmd_1" }), true);
+  assert.equal(textKept({ kind: "report", id: "hq/sentinel/a.md" }), false);
+  assert.equal(textKept({ kind: "proposal", id: "hq/a.md" }), false);
+  assert.equal(textKept(null), false);
 });

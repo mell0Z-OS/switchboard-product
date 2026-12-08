@@ -174,6 +174,11 @@ export function formatText(text) {
 
 // ---- Between staff ----
 
+// Whether a text opened with `›` may be kept for the session once read. A
+// run's answer never changes; a report or proposal can be rewritten under the
+// same name, so it is read again each time it is opened.
+export const textKept = (ref) => ref?.kind === "answer";
+
 // A handoff's state in the thread's words: a run that answered is done, an order
 // held waits for sign-off, one that failed never started.
 const HANDOFF_STATES = { answered: "done", held: "waiting for sign-off", failed: "could not start" };
