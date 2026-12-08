@@ -260,9 +260,9 @@ const MIGRATIONS = [
 
   -- Reports staff write as files on a floor, kept in step with its folder.
   CREATE TABLE reports (
-    machine    TEXT,
-    staff      TEXT,
-    file       TEXT,
+    machine    TEXT NOT NULL,
+    staff      TEXT NOT NULL,
+    file       TEXT NOT NULL,
     title      TEXT,
     mtime      INTEGER,
     sha        TEXT,
@@ -280,8 +280,8 @@ const MIGRATIONS = [
 
   -- Outbox files the hub has already handled, and what came of each.
   CREATE TABLE outbox_seen (
-    machine TEXT,
-    file    TEXT,
+    machine TEXT NOT NULL,
+    file    TEXT NOT NULL,
     at      INTEGER,
     result  TEXT,
     reason  TEXT,
