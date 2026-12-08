@@ -11,6 +11,7 @@
 //
 //   - an order to staff who apply changes always waits
 //   - an order written while summing up results always waits
+//   - an order the hub could not tie to one reply (`unsure`) always waits
 //
 // `askerRole` is recorded in the ledger note only; it changes nothing here.
 //
@@ -37,6 +38,7 @@ export function holdReason({ role, action, message, lead = null }) {
   if (lead) {
     if (lead.appliesChanges) return "applies a change";
     if (lead.followUp) return "written while summing up results";
+    if (lead.unsure) return "could not tell which reply wrote it";
     role = "manager";
   }
   if (role === "owner") return null;

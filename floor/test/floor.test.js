@@ -589,6 +589,27 @@ test("outbox text and why are cut, without splitting a surrogate pair", async ()
   }
 });
 
+test("an outbox file's command (the work order that wrote it) is passed on, cut; one that is not a string goes as null, for the hub to refuse", async () => {
+  const f = await teamFixture({
+    outbox: {
+      "o1.json": JSON.stringify({ to: "sentinel", text: "audit", command: "cmd_0b5a2a7e-1c1f-4d6e-9d0a-2f4b8b1c9e11" }),
+      "o2.json": JSON.stringify({ to: "sentinel", text: "audit", command: `cmd_${"x".repeat(300)}` }),
+      "o3.json": JSON.stringify({ to: "sentinel", text: "audit", command: 7 }),
+      "o4.json": JSON.stringify({ to: "sentinel", text: "audit" }),
+    },
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    const [o1, o2, o3, o4] = [...f.bodies[0].outbox].sort((a, b) => (a.file < b.file ? -1 : 1));
+    assert.equal(o1.command, "cmd_0b5a2a7e-1c1f-4d6e-9d0a-2f4b8b1c9e11");
+    assert.equal(o2.command.length, 100);
+    assert.equal(o3.command, null);
+    assert.equal("command" in o4, false);
+  } finally {
+    await f.close();
+  }
+});
+
 test("at most 20 outbox files go in a report, oldest first, and the rest follow once those are renamed", async () => {
   const outbox = {};
   for (let i = 0; i < 25; i++) outbox[`o${String(i).padStart(2, "0")}.json`] = order("sentinel", `order ${i}`, "why");

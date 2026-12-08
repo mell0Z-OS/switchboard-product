@@ -22,6 +22,9 @@
 //     it is never let through more easily than a manager's
 //   - one turn to the lead at a time; at most 5 orders per reply; one
 //     follow-up per person's message
+//   - an outbox file is tied to the reply that wrote it: the one its
+//     `command` names, else the one running or just ended, never one still
+//     queued; if two could have written it, its order is held
 //
 // The hub calls pump() after every floor report and sign-off. It reads the
 // work orders' own state, so a missed report cannot strand a line.
@@ -59,7 +62,7 @@ export class Conversation {
     this.agents = agents;
     this.isStaff = isStaff;
     this.q = {
-      add: db.prepare("INSERT INTO conversation (id, at, kind, who, who_name, text, command_id, parent, state, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+      add: db.prepare("INSERT INTO conversation (id, at, kind, who, who_name, text, command_id, parent, state, note, unsure) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
       get: db.prepare("SELECT * FROM conversation WHERE id = ?"),
       set: db.prepare("UPDATE conversation SET state = ?, command_id = COALESCE(?, command_id) WHERE id = ?"),
       after: db.prepare("SELECT * FROM conversation WHERE seq > ? ORDER BY seq LIMIT ?"),
@@ -88,14 +91,21 @@ export class Conversation {
           "AND (r.kind = 'divider' OR (r.kind = 'message' AND r.command_id IS NOT NULL AND (c.state IS NULL OR c.state NOT IN ('declined', 'failed')))) " +
           "ORDER BY r.seq DESC LIMIT 1",
       ),
-      // The turn the lead is answering: one still running, else the one that
-      // ended last, if within the outbox's age limit (the floor may send the
-      // answer before the outbox files written during the same run).
-      current: db.prepare(
+      // The turns that could have written an outbox file: the lead's run
+      // picked them up (acked, or started and not ended) or ended within the
+      // outbox's age limit (the floor may send the answer before the files
+      // written during the same run). Never one still queued: its run has not
+      // begun. Running first, then the latest to end.
+      candidates: db.prepare(
         "SELECT r.* FROM conversation r JOIN commands c ON c.id = r.command_id " +
           "WHERE r.kind IN ('message', 'followup') AND r.state IN ('sent', 'answered', 'failed') AND c.agent_id = ? " +
-          "AND c.state IN ('queued', 'acked', 'done') AND (c.ended_at IS NULL OR ? - c.ended_at < ?) " +
-          "ORDER BY (c.ended_at IS NULL) DESC, c.ended_at DESC, r.seq DESC LIMIT 1",
+          "AND c.state IN ('acked', 'done') AND (c.ended_at IS NULL OR ? - c.ended_at < ?) " +
+          "ORDER BY (c.ended_at IS NULL) DESC, c.ended_at DESC, r.seq DESC LIMIT 2",
+      ),
+      // The turn an outbox file names by its work order's id.
+      turnOf: db.prepare(
+        "SELECT r.*, c.agent_id AS c_agent, c.machine AS c_machine, c.state AS c_state, c.ended_at AS c_ended " +
+          "FROM conversation r JOIN commands c ON c.id = r.command_id WHERE r.command_id = ? AND r.kind IN ('message', 'followup')",
       ),
       accepted: db.prepare("SELECT COUNT(*) AS n FROM conversation WHERE parent = ? AND kind = 'order'"),
       delegated: db.prepare("SELECT * FROM conversation WHERE parent = ? AND kind IN ('order', 'refusal') ORDER BY seq"),
@@ -209,9 +219,9 @@ export class Conversation {
     });
   }
 
-  #add({ now, kind, who, whoName = null, text = null, commandId = null, parent = null, state = null, note = null }) {
+  #add({ now, kind, who, whoName = null, text = null, commandId = null, parent = null, state = null, note = null, unsure = false }) {
     const id = `cv_${randomUUID()}`;
-    this.q.add.run(id, now, kind, who, whoName, text, commandId, parent, state, note);
+    this.q.add.run(id, now, kind, who, whoName, text, commandId, parent, state, note, unsure ? 1 : null);
     return id;
   }
 
@@ -238,10 +248,31 @@ export class Conversation {
     return turn.kind === "followup" ? this.q.get.get(turn.parent) : turn;
   }
 
+  // Which of the lead's turns wrote an outbox entry. An entry naming its work
+  // order (`command`, from the hook's SWITCHBOARD_COMMAND_ID) is bound to
+  // exactly that turn or refused. Otherwise the turn running or the latest to
+  // end; unsure when another could have written it too, and the order is then
+  // held. Returns { turn, unsure } or { refusal }.
+  #turnFor(lead, machine, entry, now) {
+    if (entry.command !== undefined) {
+      if (typeof entry.command !== "string" || !entry.command) return { refusal: "command is not a work order id" };
+      const row = this.q.turnOf.get(entry.command);
+      if (!row || row.c_agent !== lead.agentId || row.c_machine !== machine) return { refusal: `${entry.command.slice(0, 100)} is not a message to the lead` };
+      if (!["acked", "done"].includes(row.c_state) || (row.c_ended !== null && now - row.c_ended >= OUTBOX_MAX_AGE_MS)) {
+        return { turn: row, refusal: "that reply is not running and did not just end" };
+      }
+      return { turn: row, unsure: false };
+    }
+    const [turn, other] = this.q.candidates.all(lead.agentId, now, OUTBOX_MAX_AGE_MS);
+    if (!turn) return { refusal: "the lead is not answering a message" };
+    return { turn, unsure: Boolean(other) };
+  }
+
   #takeOrder(machine, entry, now) {
     const lead = this.usableLead();
     if (!lead || lead.machine !== machine) return { result: "refused", reason: "not the lead's floor" };
-    const turn = this.q.current.get(lead.agentId, now, OUTBOX_MAX_AGE_MS);
+    const found = this.#turnFor(lead, machine, entry, now);
+    const turn = found.turn ?? null;
     const to = str(entry.to);
     const text = str(entry.text);
     const refuse = (reason, result = "refused") => {
@@ -251,7 +282,7 @@ export class Conversation {
     if (entry.error === "bad_json") return refuse("not valid JSON");
     if (!Number.isSafeInteger(entry.mtime) || now - entry.mtime > OUTBOX_MAX_AGE_MS) return refuse("older than 10 minutes", "expired");
     if (!to || !text) return refuse("needs to and text");
-    if (!turn) return refuse("the lead is not answering a message");
+    if (found.refusal) return refuse(found.refusal);
     const named = this.agents().filter((a) => a.displayName === to);
     if (!named.length) return refuse(`no member of staff named ${to}`);
     if (named.length > 1) return refuse(`more than one member of staff named ${to}`);
@@ -262,7 +293,7 @@ export class Conversation {
 
     const id = this.#add({
       now, kind: "order", who: target.id, whoName: target.displayName, text: text.slice(0, MAX_TEXT), parent: turn.id,
-      state: `waiting for ${target.displayName}`, note: str(entry.why) || null,
+      state: `waiting for ${target.displayName}`, note: str(entry.why) || null, unsure: found.unsure,
     });
     if (!this.runs.busy(target.id, now)) {
       const error = this.#sendOrder(this.q.get.get(id), now);
@@ -272,8 +303,9 @@ export class Conversation {
   }
 
   // Never without `lead`: an order from the lead is held at least as a
-  // manager's would be, always for staff who apply changes, and always while
-  // the lead is summing up. Returns an error string if it could not be queued.
+  // manager's would be, always for staff who apply changes, always while the
+  // lead is summing up, and always when the hub could not tell which reply
+  // wrote it. Returns an error string if it could not be queued.
   #sendOrder(order, now) {
     const turn = this.q.get.get(order.parent);
     const leadId = turn?.command_id ? this.q.command.get(turn.command_id)?.agent_id : null;
@@ -285,7 +317,7 @@ export class Conversation {
     const askerRole = this.#roleOf(this.#root(turn).who);
     const hold = holdReason({
       role: askerRole, action: "direct", message: order.text,
-      lead: { appliesChanges: this.lead.appliesChanges().includes(order.who), followUp: turn.kind === "followup", askerRole },
+      lead: { appliesChanges: this.lead.appliesChanges().includes(order.who), followUp: turn.kind === "followup", unsure: order.unsure === 1, askerRole },
     });
     const out = this.registry.enqueue({
       action: "direct", agentId: order.who, message: order.text, now, takesOrders: this.isStaff, hold, fromLead: turn.id,

@@ -438,7 +438,13 @@ function orderEntry(file, mtime, text) {
     o = null;
   }
   if (!o || typeof o !== "object" || Array.isArray(o)) return { file, error: "bad_json", mtime };
-  return { file, to: clip(o.to, 200), text: clip(o.text, 4000), why: clip(o.why, 1000), mtime };
+  // command: the work order whose run wrote the file (the hook's
+  // SWITCHBOARD_COMMAND_ID), so the hub can tie it to that reply. Not a
+  // string, it goes as null and the hub refuses the file.
+  return {
+    file, to: clip(o.to, 200), text: clip(o.text, 4000), why: clip(o.why, 1000), mtime,
+    ...(o.command !== undefined && { command: clip(o.command, 100) }),
+  };
 }
 
 async function readOutbox(dir) {

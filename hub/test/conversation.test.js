@@ -671,3 +671,69 @@ test("an ordinary Staff-page order signed off while its member of staff is busy 
   assert.equal(out.state, "queued");
   assert.equal(lastTo("hq/sentinel").state, "queued");
 });
+
+// The first message's delegation has run its course and the lead has summed
+// up; a second message is then asked. Returns both turns' rows.
+async function afterFollowUp(h) {
+  const { asked, floor, order, start, answer, say, owner, lastTo, items } = h;
+  const msg = await asked();
+  await floor({ outbox: [order("o1.json", "fleet-steward", "Check the timers")] });
+  await answer(msg.commandId, "Asking fleet-steward.");
+  const steward = lastTo("hq/fleet-steward");
+  await start(steward.id);
+  await answer(steward.id, "Ran.");
+  const follow = lastTo("hq/chief-of-staff");
+  assert.equal(follow.conversation, "followup");
+  await start(follow.id);
+  await answer(follow.id, "All fine.");
+  const second = (await say(owner, "How are the backups?")).item;
+  const followRow = (await items()).find((i) => i.kind === "followup");
+  return { msg, follow: followRow, second };
+}
+
+test("a late outbox file from a follow-up is not taken as the next message's order: it is held, and the next message's cap is untouched", async () => {
+  const h = await setup();
+  const { follow, second } = await afterFollowUp(h);
+  // The next message is queued, not yet picked up; then the follow-up's file arrives.
+  assert.equal(h.lastTo("hq/chief-of-staff").state, "queued");
+  await h.floor({ outbox: [h.order("late.json", "sentinel", "Check the firewall")] });
+  const cmd = h.lastTo("hq/sentinel");
+  assert.deepEqual([cmd.state, cmd.risk, cmd.from_lead], ["pending", "written while summing up results", follow.id]);
+  const line = (await h.items()).find((i) => i.kind === "order" && i.whoName === "sentinel");
+  assert.equal(line.parent, follow.id);
+  assert.equal((await h.items()).filter((i) => i.kind === "order" && i.parent === second.id).length, 0);
+});
+
+test("an outbox file that could have come from either of two replies is held", async () => {
+  const h = await setup();
+  const { second } = await afterFollowUp(h);
+  await h.start(second.commandId);
+  await h.floor({ outbox: [h.order("which.json", "sentinel", "Check the firewall")] });
+  const cmd = h.lastTo("hq/sentinel");
+  assert.deepEqual([cmd.state, cmd.risk], ["pending", "could not tell which reply wrote it"]);
+});
+
+test("an outbox file naming its command is bound to exactly that reply, and one naming another is refused", async () => {
+  const h = await setup();
+  const { follow, second } = await afterFollowUp(h);
+  await h.start(second.commandId);
+  let out = await h.floor({ outbox: [h.order("mine.json", "sentinel", "Check the firewall", { command: second.commandId })] });
+  assert.deepEqual(out.outbox, [{ file: "mine.json", result: "sent" }]);
+  const cmd = h.lastTo("hq/sentinel");
+  assert.deepEqual([cmd.state, cmd.risk, cmd.from_lead], ["queued", null, second.id]);
+
+  out = await h.floor({ outbox: [h.order("summing.json", "auditor", "Check the logs", { command: follow.commandId })] });
+  assert.deepEqual(out.outbox, [{ file: "summing.json", result: "sent" }]);
+  assert.deepEqual([h.lastTo("hq/auditor").state, h.lastTo("hq/auditor").risk], ["pending", "written while summing up results"]);
+
+  const steward = h.lastTo("hq/fleet-steward");
+  out = await h.floor({
+    outbox: [
+      h.order("other.json", "operator", "Check", { command: steward.id }),
+      h.order("ghost.json", "operator", "Check", { command: "cmd_nope" }),
+      h.order("num.json", "operator", "Check", { command: 7 }),
+    ],
+  });
+  assert.deepEqual(out.outbox.map((r) => [r.file, r.result]), [["other.json", "refused"], ["ghost.json", "refused"], ["num.json", "refused"]]);
+  assert.equal(h.commandsTo("hq/operator").length, 0);
+});

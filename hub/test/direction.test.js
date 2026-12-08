@@ -70,6 +70,12 @@ test("a lead order written during a follow-up always waits", () => {
   assert.equal(holdReason({ role: "owner", action: "direct", message: "check the logs", lead: { ...lead, appliesChanges: true } }), "applies a change");
 });
 
+test("a lead order the hub could not tie to one reply always waits", () => {
+  const lead = { appliesChanges: false, followUp: false, unsure: true, askerRole: "owner" };
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "check the logs", lead }), "could not tell which reply wrote it");
+  assert.equal(holdReason({ role: "owner", action: "direct", message: "check the logs", lead: { ...lead, followUp: true } }), "written while summing up results");
+});
+
 test("a lead order from a manager's question holds like the manager's", () => {
   const asked = (message, askerRole) => holdReason({ role: "owner", action: "direct", message, lead: { appliesChanges: false, followUp: false, askerRole } });
   for (const message of ["deploy the fix", "delete the old logs", "rotate the API key", "check network-bot timers"]) {

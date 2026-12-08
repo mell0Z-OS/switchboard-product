@@ -303,6 +303,9 @@ const MIGRATIONS = [
   -- A line's children (the orders, refusals and follow-up of a message) are
   -- looked up on every pump.
   CREATE INDEX conversation_parent ON conversation (parent, kind);
+  -- 1 on an order the hub could not tie to one of the lead's replies (more
+  -- than one could have written it); such an order always waits for sign-off.
+  ALTER TABLE conversation ADD COLUMN unsure INTEGER;
   `,
 ];
 
