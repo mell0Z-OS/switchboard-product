@@ -317,3 +317,9 @@ test("a lead order that failed with no work order reads as the thread says it", 
   const [line] = buildHandoffLines([{ at: NOW, who: "chief-of-staff (lead)", verb: "→ operator", title: "Instructions: x", state: "failed", ref: null }], { now: NOW });
   assert.equal(line.state, "could not start");
 });
+
+test("a message or order signed off while its recipient is busy says it waits for them", () => {
+  const status = one(item("message", { text: "hi", state: "sent", commandId: "cmd_1", command: cmd({ state: "approved" }) })).status;
+  assert.equal(status, `waiting for ${LEAD}`);
+  assert.equal(one(order("waiting for fleet-steward", { command: cmd({ state: "approved" }) })).card.label, "waiting for fleet-steward");
+});

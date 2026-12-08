@@ -163,6 +163,7 @@ const ORDER_ACTIONS = {
 
 const ORDER_STATES = {
   queued: { state: "Waiting", pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" },
+  approved: { state: "Waiting", pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" },
   acked: { state: "In progress", pill: "ms-pill--run", glyph: "ms-glyph--ring", mark: "" },
   done: { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
   failed: { state: "Not done", pill: "ms-pill--fail ms-pill--solid", glyph: "ms-glyph--x", mark: "×" },
@@ -182,6 +183,7 @@ export function workOrder(command, now) {
   const action = ORDER_ACTIONS[command.action] || { label: command.action, to: false, failed: "did not finish" };
   const meta = [command.sentByName || command.sentBy, `${span(now - command.createdAt)} ago`, command.machine === SUBCONTRACTORS ? "off-site" : `floor ${command.machine}`].filter(Boolean);
   if (command.state === "queued") meta.push("starts at the next check-in");
+  if (command.state === "approved") meta.push(`goes when ${command.agentName} is free`);
   if (command.state === "pending") meta.push("waiting for the owner");
   if (command.decidedBy && command.state !== "declined") meta.push(`signed off by ${command.decidedBy}`);
   if (command.state === "done" && command.finishedAt) meta.push(`done in ${span(command.finishedAt - command.createdAt)}`);

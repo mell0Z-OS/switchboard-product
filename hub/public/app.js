@@ -881,15 +881,20 @@ const syncDeciding = (id) => {
 
 // Sign off or decline a held order: on the Staff page and in the conversation.
 // said is the flash wording for { yes, no }; an order's by default.
-async function signoff(button, said = { yes: "Signed off. It starts at the next check-in.", no: "Declined. It will not be carried out." }) {
+async function signoff(button, said = {
+  yes: "Signed off. It starts at the next check-in.",
+  waits: "Signed off. It goes as soon as that member of staff is free.",
+  no: "Declined. It will not be carried out.",
+}) {
   const id = button.dataset.signoff;
   if (deciding.has(id)) return;
   const approve = button.dataset.approve === "yes";
   deciding.add(id);
   syncDeciding(id);
   try {
-    await api("/api/signoff", { id, approve });
-    flash(approve ? said.yes : said.no);
+    const out = await api("/api/signoff", { id, approve });
+    // Conversation work signed off while its member of staff is busy waits in the hub.
+    flash(!approve ? said.no : out?.state === "approved" ? said.waits : said.yes);
   } catch (err) {
     flash(err.status === 409 ? ORDER_ERRORS.not_pending : err.status === 403 ? ORDER_ERRORS.owner_only : "The hub did not take that. Try again.", true);
   } finally {
@@ -1354,7 +1359,7 @@ $("view-conversation").addEventListener("click", async (event) => {
     // A held message goes to the lead; a held order to the member of staff.
     const lead = conv.lead?.name || "the lead";
     await signoff(decide, decide.closest(".conv__line--mine")
-      ? { yes: `Sent to ${lead}.`, no: `Declined. It will not be sent to ${lead}.` }
+      ? { yes: `Sent to ${lead}.`, waits: `Signed off. It goes to ${lead} once ${lead} is free.`, no: `Declined. It will not be sent to ${lead}.` }
       : undefined);
     return pollConversation();
   }

@@ -9,7 +9,9 @@
 //   reply     the lead's answer, or how its run ended; parent the message or follow-up
 //   order     an order the lead wrote; who is the member of staff, note the
 //             lead's why, parent the message or follow-up it was answering.
-//             state: waiting for <name>, sent, held, started, ended, failed or declined
+//             state: waiting for <name>, sent, held, started, ended, failed or declined.
+//             waiting for <name> with a work order: signed off, and waiting in
+//             the hub until that member of staff is free
 //   refusal   an outbox order not sent; who_name the name the lead wrote,
 //             note the reason. state: refused or expired
 //   result    how a delegated order's run ended; parent the order, state its end note
@@ -65,8 +67,14 @@ export class Conversation {
       turnCommands: db.prepare("SELECT command_id FROM conversation WHERE kind IN ('message', 'followup') AND command_id IS NOT NULL"),
       ordersSince: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND at >= ? ORDER BY seq"),
       openTurns: db.prepare("SELECT * FROM conversation WHERE kind IN ('message', 'followup') AND state IN ('sent', 'held') ORDER BY seq"),
-      openOrders: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND state IN ('sent', 'held', 'started') ORDER BY seq"),
-      waitingOrders: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND state LIKE 'waiting for %' ORDER BY seq"),
+      // An order with a work order is open until it ends; one waiting for a
+      // busy member of staff has no work order yet (or a signed-off one that
+      // waits in the hub, which release() sends).
+      openOrders: db.prepare(
+        "SELECT * FROM conversation WHERE kind = 'order' AND command_id IS NOT NULL " +
+          "AND (state IN ('sent', 'held', 'started') OR state LIKE 'waiting for %') ORDER BY seq",
+      ),
+      waitingOrders: db.prepare("SELECT * FROM conversation WHERE kind = 'order' AND command_id IS NULL AND state LIKE 'waiting for %' ORDER BY seq"),
       nextTurn: db.prepare("SELECT * FROM conversation WHERE kind IN ('message', 'followup') AND state = 'waiting' ORDER BY seq LIMIT 1"),
       midRun: db.prepare(
         "SELECT 1 FROM conversation r JOIN commands c ON c.id = r.command_id " +
@@ -189,6 +197,8 @@ export class Conversation {
       const lastLogs = new Map(ended.map((e) => [e.commandId, e.lastLog]));
       // The two-hour limit, so a floor gone quiet cannot hold up the conversation.
       for (const e of this.runs.sweep(now)) lastLogs.set(e.commandId, null);
+      // Signed-off work whose member of staff is free goes before anything new.
+      this.registry.release((agentId) => this.runs.busy(agentId, now));
       this.#settleTurns(now, lastLogs);
       this.#settleOrders(now, lastLogs);
       for (const order of this.q.waitingOrders.all()) {
@@ -317,6 +327,7 @@ export class Conversation {
       let state = order.state;
       if (!cmd) state = "failed";
       else if (cmd.state === "pending") state = "held";
+      else if (cmd.state === "approved") state = `waiting for ${order.who_name}`;
       else if (cmd.state === "declined") state = "declined";
       else if (cmd.state === "failed") {
         state = "failed";

@@ -12,6 +12,11 @@
 // Commands stay queued until the floor acks them, then acked until a result
 // arrives. An ack with no result for 10 minutes becomes failed. A late result
 // still closes the row. Delivery is at-least-once until ack; the floor dedupes.
+//
+// A work order from the Conversation tab (a turn to the lead, or the lead's
+// order) that the owner signs off becomes approved, not queued: it waits in
+// the hub until its member of staff is free, then release() queues it. Orders
+// from the Staff page are queued at once, as before.
 
 import { randomUUID } from "node:crypto";
 import { openDb, tx } from "./db.js";
@@ -217,7 +222,12 @@ export class Registry {
         "DELETE FROM commands WHERE seq IN (SELECT seq FROM commands WHERE state IN ('done', 'failed', 'declined') ORDER BY seq LIMIT ?)",
       ),
       pending: db.prepare("SELECT * FROM commands WHERE state = 'pending' ORDER BY seq LIMIT 100"),
-      approve: db.prepare("UPDATE commands SET state = 'queued', decided_by = ?, decided_at = ? WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))"),
+      approve: db.prepare(
+        "UPDATE commands SET state = CASE WHEN conversation IS NOT NULL OR from_lead IS NOT NULL THEN 'approved' ELSE 'queued' END, " +
+          "decided_by = ?, decided_at = ? WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))",
+      ),
+      approved: db.prepare("SELECT id, agent_id FROM commands WHERE state = 'approved' ORDER BY seq"),
+      release: db.prepare("UPDATE commands SET state = 'queued' WHERE id = ? AND state = 'approved'"),
       decline: db.prepare(
         "UPDATE commands SET state = 'declined', ok = 0, output = ?, finished_at = ?, decided_by = ?, decided_at = ? " +
           "WHERE state = 'pending' AND (id = ? OR (batch IS NOT NULL AND batch = ?))",
@@ -294,7 +304,20 @@ export class Registry {
         staff: cmd.batch ? null : cmd.agent_name, machine: cmd.batch ? null : cmd.machine, by,
         note: [cmd.risk, cmd.sent_by_name ? `sent by ${cmd.sent_by_name}` : null].filter(Boolean).join(" · ") || null,
       });
-      return { ok: true, decided: n, state: approve ? "queued" : "declined" };
+      const state = approve ? this.q.command.get(cmd.id).state : "declined";
+      return { ok: true, decided: n, state };
+    });
+  }
+
+  stateOf(id) {
+    return this.q.command.get(id)?.state ?? null;
+  }
+
+  // Signed-off conversation work goes out once its member of staff is free,
+  // oldest first. busy(agentId) is Runs.busy at the caller's time.
+  release(busy) {
+    tx(this.db, () => {
+      for (const row of this.q.approved.all()) if (!busy(row.agent_id)) this.q.release.run(row.id);
     });
   }
 
@@ -366,8 +389,9 @@ export class Registry {
       if (!raw || typeof raw !== "object" || typeof raw.id !== "string") continue;
       const cmd = this.q.command.get(raw.id);
       if (!cmd || cmd.machine !== machine || cmd.state === "done") continue;
-      // A floor is never sent an order that is waiting for sign-off or was declined.
-      if (cmd.state === "pending" || cmd.state === "declined") continue;
+      // A floor is never sent an order that is waiting for sign-off, was
+      // declined, or is signed off but still waiting in the hub.
+      if (cmd.state === "pending" || cmd.state === "declined" || cmd.state === "approved") continue;
       const ok = raw.ok === true;
       const output = clip(raw.output, 2000) || (ok ? "ok" : "failed");
       this.q.finish.run(ok ? "done" : "failed", ok ? 1 : 0, output, now, now, raw.id);

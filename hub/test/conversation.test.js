@@ -614,3 +614,60 @@ test("with many refused orders, the follow-up keeps every sent order and counts 
   assert.ok(shown > 0 && shown < 30);
   assert.match(follow.text, new RegExp(`- and ${30 - shown} more not sent \\(refused or expired\\)$`));
 });
+
+test("a held message signed off while the lead is busy waits in the hub, then goes when the lead is free", async () => {
+  const { owner, sam, say, start, answer, items, floor, commandsTo } = await setup();
+  const risky = (await say(sam, "Delete the old logs")).item;
+  const next = (await say(owner, "How are the timers?")).item;
+  await start(next.commandId);
+  const out = await (await owner.post("/api/signoff", { id: risky.commandId, approve: true })).json();
+  assert.equal(out.state, "approved");
+  const held = commandsTo("hq/chief-of-staff").find((c) => c.id === risky.commandId);
+  assert.equal(held.state, "approved");
+  // The floor is not given it while the lead's run goes on.
+  assert.deepEqual((await floor({})).commands.map((c) => c.id), []);
+  let row = (await items()).find((i) => i.id === risky.id);
+  assert.deepEqual([row.state, row.command.state], ["sent", "approved"]);
+
+  await answer(next.commandId, "Fine.");
+  assert.equal(commandsTo("hq/chief-of-staff").find((c) => c.id === risky.commandId).state, "queued");
+  assert.deepEqual((await floor({})).commands.map((c) => c.id), [risky.commandId]);
+  row = (await items()).find((i) => i.id === risky.id);
+  assert.deepEqual([row.state, row.command.state], ["sent", "queued"]);
+});
+
+test("a held lead order signed off while its member of staff is busy waits for them, and says so", async () => {
+  const { owner, asked, floor, order, start, answer, items, lastTo, commandsTo } = await setup();
+  const stateOf = (id) => commandsTo("hq/operator").find((c) => c.id === id).state;
+  await owner.post("/api/settings/applies-changes", { agentIds: ["hq/operator"] });
+  await asked();
+  await floor({ outbox: [order("o1.json", "operator", "Apply the fix")] });
+  const held = lastTo("hq/operator");
+  assert.equal(held.state, "pending");
+  // While it waits for sign-off, the owner gives operator other work.
+  await owner.post("/api/commands", { action: "direct", agentId: "hq/operator", message: "Check the disks" });
+  const busyWith = lastTo("hq/operator");
+  await start(busyWith.id);
+  await owner.post("/api/signoff", { id: held.id, approve: true });
+  assert.equal(stateOf(held.id), "approved");
+  let line = (await items()).find((i) => i.kind === "order");
+  assert.equal(line.state, "waiting for operator");
+
+  await answer(busyWith.id, "Disks fine.");
+  assert.equal(stateOf(held.id), "queued");
+  line = (await items()).find((i) => i.kind === "order");
+  assert.equal(line.state, "sent");
+  assert.deepEqual((await floor({})).commands.map((c) => c.id), [held.id]);
+});
+
+test("an ordinary Staff-page order signed off while its member of staff is busy is delivered at once", async () => {
+  const { owner, sam, start, lastTo } = await setup();
+  await owner.post("/api/commands", { action: "direct", agentId: "hq/sentinel", message: "Audit the firewall" });
+  await start(lastTo("hq/sentinel").id);
+  await sam.post("/api/commands", { action: "direct", agentId: "hq/sentinel", message: "Delete the old logs" });
+  const risky = lastTo("hq/sentinel");
+  assert.equal(risky.state, "pending");
+  const out = await (await owner.post("/api/signoff", { id: risky.id, approve: true })).json();
+  assert.equal(out.state, "queued");
+  assert.equal(lastTo("hq/sentinel").state, "queued");
+});

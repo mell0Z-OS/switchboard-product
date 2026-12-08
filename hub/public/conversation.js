@@ -21,7 +21,8 @@ const PICKED_UP = new Set(["acked", "done"]);
 function turnStatus(item, lead) {
   switch (item.state) {
     case "waiting": return `waiting for ${lead}`;
-    case "sent": return PICKED_UP.has(item.command?.state) ? "thinking…" : "sent";
+    // Signed off, it waits in the hub until the lead is free.
+    case "sent": return PICKED_UP.has(item.command?.state) ? "thinking…" : item.command?.state === "approved" ? `waiting for ${lead}` : "sent";
     case "held": return heldLabel(item);
     case "not sent": return item.note ? `not sent: ${item.note}` : "not sent";
     default: return undefined;

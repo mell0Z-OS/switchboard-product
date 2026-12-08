@@ -315,8 +315,11 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       if (read.error) return read.error;
       if (typeof read.body.approve !== "boolean") return json({ error: "approve_required" }, { status: 400 });
       const out = registry.decide({ id: read.body.id, approve: read.body.approve, by: who, now: clock() });
-      if (!out.error) conversation.pump(clock());
-      return reply(out);
+      if (out.error) return reply(out);
+      // Conversation work signed off waits in the hub (approved) until its
+      // member of staff is free; the pump sends it now if they are.
+      conversation.pump(clock());
+      return reply(out.state === "approved" ? { ...out, state: registry.stateOf(read.body.id) } : out);
     }),
 
     // Action proposals from every floor, newest first, with any decision.
