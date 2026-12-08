@@ -167,8 +167,8 @@ export class Conversation {
       const turn = this.q.get.get(row.parent);
       const cmd = turn?.command_id ? this.q.command.get(turn.command_id) : null;
       return {
-        at: row.at, lead: cmd ? this.#nameOf(cmd.agent_id, cmd.agent_name) : null, to: row.who_name,
-        text: row.text, state: row.state, commandId: row.command_id,
+        at: row.at, lead: cmd ? this.#nameOf(cmd.agent_id, cmd.agent_name) : null, leadId: cmd?.agent_id ?? null,
+        to: row.who_name, toId: row.who, text: row.text, state: row.state, commandId: row.command_id,
       };
     });
   }

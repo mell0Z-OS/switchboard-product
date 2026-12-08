@@ -488,3 +488,30 @@ test("a waiting lead order's title is cut and cleaned by the log's own rule", ()
   assert.ok(item.title.startsWith("Instructions: Check the timers\nxxx"));
   assert.ok(!item.title.includes("\u0007"));
 });
+
+test("a renamed member of staff is filtered by their agent id and shown by their display name everywhere", async () => {
+  const { owner, floor, feed, lines, start, commandsTo, asked, order, tick, now } = await setup();
+  await owner.post("/api/profile", { id: "hq/sentinel", kind: "staff", displayName: "Security" });
+  await owner.post("/api/commands", { action: "direct", agentId: "hq/sentinel", message: "Audit the firewall" });
+  await start(commandsTo("hq/sentinel")[0].id);
+  tick(1000);
+  await floor({ reportBodies: [report("sentinel", "2026-12-08-ufw.md", "UFW audit", "x", now())] });
+  tick(1000);
+  await asked();
+  await floor({ outbox: [order("o1.json", "Security", "Check the ports")] });
+  tick(1000);
+  await floor({ reportBodies: [report("auditor", "2026-12-08-logs.md", "Log review", "y", now())] });
+
+  const expected = [
+    ["Ethan", "→ Security", "Instructions: Audit the firewall"],
+    ["Security", "started", "Instructions: Audit the firewall"],
+    ["Security", "posted a report", "UFW audit"],
+    ["chief-of-staff (lead)", "→ Security", "Instructions: Check the ports"],
+  ];
+  assert.deepEqual(lines(await feed("?staff=hq%2Fsentinel")), expected);
+  // A display name still finds them.
+  assert.deepEqual(lines(await feed("?staff=Security")), expected);
+  assert.deepEqual(lines(await feed("?staff=hq%2Fauditor")), [["auditor", "posted a report", "Log review"]]);
+  // The lead is on both ends of what it ordered.
+  assert.deepEqual(lines(await feed("?staff=hq%2Fchief-of-staff")), [["chief-of-staff (lead)", "→ Security", "Instructions: Check the ports"]]);
+});

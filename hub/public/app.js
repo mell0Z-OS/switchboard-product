@@ -1127,7 +1127,7 @@ $("profile-form").addEventListener("submit", async (event) => {
 
 const CONV_MS = 3000;
 const RANGES = { "24h": 24 * 3600_000, "7d": 7 * 24 * 3600_000, "30d": 30 * 24 * 3600_000 };
-const conv = { view: "thread", staff: "", range: "7d", items: null, lead: null, busy: false, feed: null, timer: null, seq: 0, forceBottom: false };
+const conv = { view: "thread", staff: "", staffName: "", range: "7d", items: null, lead: null, busy: false, feed: null, timer: null, seq: 0, forceBottom: false };
 const openWhy = new Set(); // order cards whose "why" is open
 const openTexts = new Set(); // `${kind}:${id}` of texts opened with ›
 const texts = new Map(); // `${kind}:${id}` → { state: "loading" | "ok" | "gone" | "error", text? }
@@ -1293,9 +1293,12 @@ function drawConversation() {
 }
 
 function drawFeed(now) {
-  const names = (data?.agents || []).filter((a) => a.kind === "staff").map((a) => a.displayName || a.name).sort((a, b) => a.localeCompare(b));
-  if (conv.staff && !names.includes(conv.staff)) names.push(conv.staff);
-  patch($("feed-staff"), [["", "Everyone"], ...names.map((n) => [n, n])].map(([id, label]) =>
+  // The filter is an agent id, so a renamed member of staff keeps their lines;
+  // the chip shows their display name.
+  const members = (data?.agents || []).filter((a) => a.kind === "staff").map((a) => [a.id, a.displayName || a.name]).sort((a, b) => a[1].localeCompare(b[1]));
+  if (conv.staff && !members.some(([id]) => id === conv.staff)) members.push([conv.staff, conv.staffName || conv.staff]);
+  const chosen = members.find(([id]) => id === conv.staff)?.[1] ?? conv.staff;
+  patch($("feed-staff"), [["", "Everyone"], ...members].map(([id, label]) =>
     h("button", { type: "button", class: "ms-btn ms-btn--compact chip", "data-feed-staff": id, "aria-pressed": String(conv.staff === id) }, label)));
   for (const b of $("feed-range").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.range === conv.range));
   const lines = buildHandoffLines(conv.feed, { now });
@@ -1317,7 +1320,7 @@ function drawFeed(now) {
   });
   keepBottom($("feed-scroll"), () => patch($("feed-list"), rows.length ? rows
     : [h("li", { class: "feed__empty" }, empty("Nothing handed off", conv.staff
-      ? `Nothing about ${conv.staff} in this time. Choose Everyone or a longer time.`
+      ? `Nothing about ${chosen} in this time. Choose Everyone or a longer time.`
       : "Reports, proposals, decisions and the lead's orders show up here as they happen."))]));
 }
 
@@ -1334,6 +1337,8 @@ $("feed-staff").addEventListener("click", (event) => {
   const b = event.target.closest("[data-feed-staff]");
   if (!b) return;
   conv.staff = b.dataset.feedStaff;
+  // Kept so the chip keeps its label if that member of staff drops out of the list.
+  conv.staffName = b.textContent;
   conv.forceBottom = true;
   pollConversation();
 });

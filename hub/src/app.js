@@ -341,7 +341,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       kind: url.searchParams.get("kind"),
     }))),
 
-    // Between staff: handoffs oldest first, the newest 500. Query: since (ms, default 7 days), staff.
+    // Between staff: handoffs oldest first, the newest 500. Query: since (ms,
+    // default 7 days), staff (an agent id; a name is also understood).
     "GET /api/handoffs": person((who, request, url) => {
       const asked = Number.parseInt(url.searchParams.get("since"), 10);
       const since = Number.isSafeInteger(asked) ? asked : clock() - 7 * 24 * 3600_000;
@@ -349,7 +350,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       const turns = conversation.turnCommands();
       const items = buildHandoffs({
         ledgerLines: ledgerSince(since).filter((l) => !turns.has(l.subject)), reports: reports.since(since), conversationOrders: conversation.orders(since),
-        staffNames: decided.decorate(registry.agents(clock()).agents).filter(isStaff).map((a) => a.displayName),
+        members: decided.decorate(registry.agents(clock()).agents).filter(isStaff)
+          .map((a) => ({ id: a.id, machine: a.machine, name: a.name, displayName: a.displayName })),
         since, staff: url.searchParams.get("staff") || null,
       });
       return json({ items: items.slice(-500) });
