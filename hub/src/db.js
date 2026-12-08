@@ -226,6 +226,68 @@ const MIGRATIONS = [
   ALTER TABLE proposals ADD COLUMN decided_sha TEXT;
   ALTER TABLE proposals ADD COLUMN risk TEXT;
   `,
+  `
+  -- The Conversation tab. A work order can now be a turn in a conversation
+  -- (conversation: message, fresh or followup; from_lead the message that
+  -- produced it) and records how its run really ended: ended_at and end_note
+  -- ('answered', 'ended without an answer', 'no answer after 2 hours').
+  -- stopped_at is the first time the agent was seen stopped after the order
+  -- started; seen_running that it was seen running at all. agents.answers
+  -- counts the answers a member of staff has given.
+  ALTER TABLE commands ADD COLUMN conversation TEXT;
+  ALTER TABLE commands ADD COLUMN from_lead TEXT;
+  ALTER TABLE commands ADD COLUMN ended_at INTEGER;
+  ALTER TABLE commands ADD COLUMN end_note TEXT;
+  ALTER TABLE commands ADD COLUMN stopped_at INTEGER;
+  ALTER TABLE commands ADD COLUMN seen_running INTEGER;
+  ALTER TABLE agents ADD COLUMN answers INTEGER NOT NULL DEFAULT 0;
+
+  -- The conversation itself, append only. kind is message, reply, order,
+  -- result, followup, divider or refusal. state is for a message: waiting,
+  -- sent, held, answered, failed or not sent.
+  CREATE TABLE conversation (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         TEXT UNIQUE NOT NULL,
+    at         INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    who        TEXT NOT NULL,
+    who_name   TEXT,
+    text       TEXT,
+    command_id TEXT,
+    parent     TEXT,
+    state      TEXT
+  ) STRICT;
+
+  -- Reports staff write as files on a floor, kept in step with its folder.
+  CREATE TABLE reports (
+    machine    TEXT,
+    staff      TEXT,
+    file       TEXT,
+    title      TEXT,
+    mtime      INTEGER,
+    sha        TEXT,
+    text       TEXT,
+    first_seen INTEGER,
+    PRIMARY KEY (machine, staff, file)
+  ) STRICT;
+
+  -- What a run answered, by work order.
+  CREATE TABLE answers (
+    command_id TEXT PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    text       TEXT NOT NULL
+  ) STRICT;
+
+  -- Outbox files the hub has already handled, and what came of each.
+  CREATE TABLE outbox_seen (
+    machine TEXT,
+    file    TEXT,
+    at      INTEGER,
+    result  TEXT,
+    reason  TEXT,
+    PRIMARY KEY (machine, file)
+  ) STRICT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

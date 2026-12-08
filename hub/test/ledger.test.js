@@ -68,3 +68,9 @@ test("the ledger pages newest first", () => {
   const rest = ledger.list({ before: first.lines.at(-1).seq });
   assert.deepEqual([rest.lines.length, rest.more], [5, false]);
 });
+
+test("the ledger accepts order/ended", () => {
+  const l = new Ledger(openDb(":memory:"));
+  l.record({ at: 1, kind: "order", event: "ended", subject: "cmd_1", title: "Instructions: x", note: "answered" });
+  assert.equal(l.list().lines[0].event, "ended");
+});

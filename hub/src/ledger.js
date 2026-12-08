@@ -4,15 +4,17 @@
 //
 //   proposal  proposed, changed, approved, declined, status, withdrawn
 //             subject "<machine>/<file>"; sha is the text the event was about
-//   order     sent, held, signed-off, declined, done, failed
-//             subject the work order id (or its all-staff memo batch)
+//   order     sent, held, signed-off, declined, done, failed, ended
+//             subject the work order id (or its all-staff memo batch);
+//             ended is the real end of a run: answered, ended without an
+//             answer, or no answer after 2 hours (the note says which)
 //
 // staff is the member of staff the line is about (a proposal's author, an
 // order's recipient), so the page can show one person's history.
 
 const EVENTS = {
   proposal: new Set(["proposed", "changed", "approved", "declined", "status", "withdrawn"]),
-  order: new Set(["sent", "held", "signed-off", "declined", "done", "failed"]),
+  order: new Set(["sent", "held", "signed-off", "declined", "done", "failed", "ended"]),
 };
 const PAGE = 100;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;

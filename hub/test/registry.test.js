@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { openDb } from "../src/db.js";
 import { ACK_TIMEOUT_MS, ONLINE_MS, STALE_MS, createRegistry } from "../src/registry.js";
 
 const agent = (name, extra = {}) => ({ name, status: "running", version: "1.2.3", playgroundUrl: "http://mellonbot.tailnet:3000/file-keeper/playground", logs: ["hello"], ...extra });
@@ -143,4 +144,14 @@ test("at most eight queued commands come back until they are acked", async () =>
   await reg.report({ machine: "mellonbot", acks: page.commands.map((c) => c.id), now: 2_100 });
   const rest = await reg.report({ machine: "mellonbot", now: 2_200 });
   assert.equal(rest.commands.length, 2);
+});
+
+test("the schema has conversation, reports, answers and outbox_seen", () => {
+  const db = openDb(":memory:");
+  for (const t of ["conversation", "reports", "answers", "outbox_seen"])
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = ?").get(t), t);
+  const cols = db.prepare("PRAGMA table_info(commands)").all().map((c) => c.name);
+  for (const c of ["conversation", "from_lead", "ended_at", "end_note", "stopped_at", "seen_running"]) assert.ok(cols.includes(c), c);
+  const agentCols = db.prepare("PRAGMA table_info(agents)").all().map((c) => c.name);
+  assert.ok(agentCols.includes("answers"), "agents.answers");
 });
