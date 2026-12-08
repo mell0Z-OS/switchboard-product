@@ -346,6 +346,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       const turns = conversation.turnCommands();
       const items = buildHandoffs({
         ledgerLines: ledgerSince(since).filter((l) => !turns.has(l.subject)), reports: reports.since(since), conversationOrders: conversation.orders(since),
+        staffNames: decided.decorate(registry.agents(clock()).agents).filter(isStaff).map((a) => a.displayName),
         since, staff: url.searchParams.get("staff") || null,
       });
       return json({ items: items.slice(-500) });

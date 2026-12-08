@@ -17,7 +17,9 @@ const STAFF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}\.md$/;
 const SHA = /^[a-f0-9]{64}$/;
 const NEWEST = 500;
-const valid = (r) => Boolean(r) && STAFF.test(r.staff) && FILE.test(r.file) && SHA.test(r.sha);
+// RegExp.test turns anything into a string, so the types are checked first.
+const matches = (re, v) => typeof v === "string" && re.test(v);
+const valid = (r) => Boolean(r) && matches(STAFF, r.staff) && matches(FILE, r.file) && matches(SHA, r.sha);
 
 export class Reports {
   constructor(db) {

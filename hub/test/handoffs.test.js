@@ -335,6 +335,61 @@ test("handoff text: an unknown kind is a bad request and a missing text is not f
   }
 });
 
+test("a status note reads as 'applied' only when it says so, and is spoken by the member of staff it names", async () => {
+  const { feed, lines, proposed } = await setup();
+  await proposed("sentinel-2026-11-25-ufw.md", "# Close ufw\n", "Applied 2026-11-26T10:02 by operator");
+  await proposed("sentinel-2026-11-26-ssh.md", "# Tighten ssh\n", "Not applied yet.");
+  await proposed("sentinel-2026-11-27-dns.md", "# Move dns\n", "Applied 2026-11-27T09:00 by someone-else");
+  assert.deepEqual(lines(await feed()), [
+    ["sentinel", "proposed", "Close ufw"],
+    ["operator", "applied", "Applied 2026-11-26T10:02 by operator"],
+    ["sentinel", "proposed", "Tighten ssh"],
+    ["sentinel", "updated the status", "Not applied yet."],
+    ["sentinel", "proposed", "Move dns"],
+    ["sentinel", "applied", "Applied 2026-11-27T09:00 by someone-else"],
+  ]);
+});
+
+test("a report entry with a missing or non-string staff, file or sha is skipped, never a 500", async () => {
+  const { floor, feed, now } = await setup();
+  const r = report("sentinel", "2026-12-08-ok.md", "Fine", "fine", now());
+  const bad = [
+    { file: r.file, sha: r.sha },
+    { staff: ["sentinel"], file: r.file, sha: r.sha },
+    { staff: 5, file: r.file, sha: r.sha },
+    { staff: "sentinel", sha: r.sha },
+    { staff: "sentinel", file: [r.file], sha: r.sha },
+    { staff: "sentinel", file: r.file },
+    { staff: "sentinel", file: r.file, sha: [r.sha] },
+  ];
+  const listedOut = await floor({ reports: [...bad, listed(r)] });
+  assert.deepEqual(listedOut.wantReports, [{ staff: "sentinel", file: r.file }]);
+  assert.equal((await floor({ reportBodies: bad.map((b) => ({ ...b, title: "T", mtime: now(), text: "x" })) })).ok, true);
+  assert.deepEqual(await feed(), []);
+  assert.deepEqual((await floor({ reports: [listed(r)] })).wantReports, [{ staff: "sentinel", file: r.file }]);
+});
+
+test("a waiting lead order's title is cleaned and cut like the log's, and is the same once it is sent", async () => {
+  const { floor, feed, asked, order, commandsTo, start, tick } = await setup();
+  await asked();
+  await floor({ outbox: [order("o1.json", "fleet-steward", "Check the timers")] });
+  const [first] = commandsTo("hq/fleet-steward");
+  await start(first.id);
+  const text = `Check the journal\u0007 too\n${"y".repeat(1500)}\nlast line`;
+  await floor({ outbox: [order("o2.json", "fleet-steward", text)] });
+
+  const waiting = (await feed()).find((i) => i.state === "waiting for fleet-steward");
+  assert.ok(waiting.title.length <= 300, `${waiting.title.length} characters`);
+  assert.ok(waiting.title.startsWith("Instructions: Check the journal too\nyyy"), JSON.stringify(waiting.title.slice(0, 50)));
+  assert.ok(!waiting.title.includes("\u0007"));
+
+  tick(1000);
+  await floor({ answers: [{ id: first.id, text: "The timers ran." }] });
+  const sent = (await feed()).filter((i) => i.verb === "→ fleet-steward" && i.state === "sent");
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].title, waiting.title);
+});
+
 // ---- the pure builder ----
 
 let seq = 0;
@@ -403,4 +458,33 @@ test("the builder drops what is older than since, sorts by time then log order, 
     ["sentinel", "started", undefined],
     ["chief-of-staff (lead)", "→ operator", "waiting for operator"],
   ]);
+});
+
+test("a status line reads 'applied' only when the text starts with Applied, and names who by its ending", () => {
+  const staffNames = ["operator", "fleet-steward"];
+  const status = (note, names = staffNames) => {
+    const [item] = buildHandoffs({
+      ledgerLines: [line({ kind: "proposal", event: "status", subject: "hq/sentinel-2026-11-25-ufw.md", title: "Close port 7420", staff: "sentinel", by: null, byName: null, note })],
+      staffNames: names,
+    });
+    return [item.who, item.verb, item.title];
+  };
+  assert.deepEqual(status("Applied 2026-11-26T10:02 by operator"), ["operator", "applied", "Applied 2026-11-26T10:02 by operator"]);
+  assert.deepEqual(status("applied by Fleet-Steward."), ["fleet-steward", "applied", "applied by Fleet-Steward."]);
+  assert.deepEqual(status("APPLIED 2026-11-26T10:02 by operator\nlog follows"), ["operator", "applied", "APPLIED 2026-11-26T10:02 by operator"]);
+  // Not a known member of staff: the proposal's author speaks.
+  assert.deepEqual(status("Applied 2026-11-26T10:02 by someone-else"), ["sentinel", "applied", "Applied 2026-11-26T10:02 by someone-else"]);
+  assert.deepEqual(status("Applied 2026-11-26T10:02 by operator", []), ["sentinel", "applied", "Applied 2026-11-26T10:02 by operator"]);
+  // Anything else is a status update, spoken the same way.
+  assert.deepEqual(status("Not applied yet."), ["sentinel", "updated the status", "Not applied yet."]);
+  assert.deepEqual(status("Could not apply it, stopped by operator"), ["operator", "updated the status", "Could not apply it, stopped by operator"]);
+  assert.deepEqual(status("Reapplied by operator"), ["operator", "updated the status", "Reapplied by operator"]);
+});
+
+test("a waiting lead order's title is cut and cleaned by the log's own rule", () => {
+  const text = `Check the timers\u0007\n${"x".repeat(4000)}`;
+  const [item] = buildHandoffs({ conversationOrders: [{ at: T, lead: "chief-of-staff", to: "operator", text, state: "waiting for operator", commandId: null }] });
+  assert.equal(item.title.length, 300);
+  assert.ok(item.title.startsWith("Instructions: Check the timers\nxxx"));
+  assert.ok(!item.title.includes("\u0007"));
 });
