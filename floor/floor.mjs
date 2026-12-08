@@ -112,6 +112,8 @@ export function loadConfig(text, home = process.env.HOME || "") {
 export function runCaptured(argv, { input = "", timeoutMs = 20_000, maxBytes = 4000, spawnImpl = spawn, env } = {}) {
   return new Promise((resolve) => {
     let settled = false;
+    // Declared before finish can run: a spawn that throws finishes before any timer is set.
+    let timer = null;
     const finish = (row) => {
       if (settled) return;
       settled = true;
@@ -132,7 +134,7 @@ export function runCaptured(argv, { input = "", timeoutMs = 20_000, maxBytes = 4
       out += buf.toString();
       if (out.length > maxBytes) out = out.slice(0, maxBytes);
     };
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timed = true;
       child.kill("SIGKILL");
     }, timeoutMs);
@@ -372,6 +374,15 @@ function cutText(buf) {
 // renamed <command id>.md.sent only once the hub has taken it.
 const ANSWER_FILE = /^cmd_[A-Za-z0-9-]{1,80}\.md$/;
 
+// Only regular files are read from the answers, outbox and reports folders:
+// reading a FIFO would never finish (and stop the heartbeat), and a link may
+// lead anywhere.
+// Its stats if it is one, else null.
+async function regularFile(path) {
+  const st = await lstat(path);
+  return st.isFile() ? st : null;
+}
+
 async function syncAnswers(cfg, token, fetchImpl) {
   let names;
   try {
@@ -383,6 +394,7 @@ async function syncAnswers(cfg, token, fetchImpl) {
   for (const file of names) {
     const id = file.slice(0, -3);
     try {
+      if (!(await regularFile(join(cfg.answersDir, file)))) continue;
       const text = cutText(await readFile(join(cfg.answersDir, file)));
       await postReport(cfg.endpoint, token, { answers: [{ id, text }] }, fetchImpl);
       await rename(join(cfg.answersDir, file), join(cfg.answersDir, `${file}.sent`));
@@ -451,9 +463,8 @@ async function readOutbox(dir) {
   const found = [];
   for (const file of (await readdir(dir)).filter((f) => OUTBOX_FILE.test(f))) {
     try {
-      // Only regular files: reading a FIFO would never finish, and a link may lead anywhere.
-      const st = await lstat(join(dir, file));
-      if (st.isFile()) found.push({ file, mtime: Math.floor(st.mtimeMs) });
+      const st = await regularFile(join(dir, file));
+      if (st) found.push({ file, mtime: Math.floor(st.mtimeMs) });
     } catch (err) {
       console.error(`outbox file ${file} unreadable: ${err.message}`);
     }
@@ -508,8 +519,8 @@ async function readReports(dir) {
     }
     for (const file of files) {
       try {
-        const st = await lstat(join(dir, staff, file));
-        if (st.isFile()) found.push({ staff, file, mtime: Math.floor(st.mtimeMs) });
+        const st = await regularFile(join(dir, staff, file));
+        if (st) found.push({ staff, file, mtime: Math.floor(st.mtimeMs) });
       } catch (err) {
         console.error(`report ${staff}/${file} unreadable: ${err.message}`);
       }

@@ -11,6 +11,7 @@ import {
   executeCommand,
   loadConfig,
   loadState,
+  runCaptured,
   snapshot,
   tick,
 } from "../floor.mjs";
@@ -376,6 +377,25 @@ test("a non-ASCII answer is cut at 20 KB of bytes, between characters", async ()
     assert.match(cjk, /cut short/);
     assert.equal(short, "日本語");
   } finally {
+    await f.close();
+  }
+});
+
+test("an answer that is not a regular file is skipped, quietly: a pipe cannot stop the floor", async () => {
+  const f = await answersFixture({ "cmd_a.md": "The timers ran." });
+  const logged = mock.method(console, "error", () => {});
+  try {
+    namedPipe(join(f.answersDir, "cmd_pipe.md"));
+    await mkdir(join(f.answersDir, "cmd_dir.md"));
+    await symlink(join(f.answersDir, "cmd_a.md"), join(f.answersDir, "cmd_link.md"));
+    const started = Date.now();
+    await tick(f.cfg, TOKEN, f.state);
+    assert.ok(Date.now() - started < 1500, "the pipe was opened");
+    assert.deepEqual(answerPosts(f.bodies).map((b) => b.answers[0].id), ["cmd_a"]);
+    assert.deepEqual((await readdir(f.answersDir)).sort(), ["cmd_a.md.sent", "cmd_dir.md", "cmd_link.md", "cmd_pipe.md"]);
+    assert.equal(logged.mock.calls.length, 0);
+  } finally {
+    logged.mock.restore();
     await f.close();
   }
 });
@@ -914,4 +934,9 @@ test("when the rest of the heartbeat is already over the target, neither list is
   } finally {
     await f.close();
   }
+});
+
+test("a command that cannot even be spawned is a failed result, not a thrown error", async () => {
+  const out = await runCaptured(["systemctl", "--user", "list-units"], { spawnImpl: () => { throw new Error("spawn EACCES"); } });
+  assert.deepEqual(out, { ok: false, output: "spawn EACCES" });
 });
