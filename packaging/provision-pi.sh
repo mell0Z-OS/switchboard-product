@@ -138,11 +138,24 @@ CONFIG=$1 MODULES=$2
 [ -f "$CONFIG" ] || { echo "   no $CONFIG" >&2; exit 1; }
 NEW=$(mktemp)
 trap 'rm -f "$NEW"' EXIT
-# 400 kHz on the ARM I2C bus, replacing any i2c_arm line already there.
+# A line in config.txt only applies where its section does: lines before the first
+# [filter], and lines under [all], apply to every board; the rest only to the
+# boards the filter names (an i2c_arm line under [pi4] is no use on a Pi 5).
+# 400 kHz on the ARM I2C bus, replacing any i2c_arm line in an unconditional
+# section. Lines under other filters are left alone.
 BUS=dtparam=i2c_arm=on,i2c_arm_baudrate=400000
-if grep -q '^dtparam=i2c_arm=' "$CONFIG"; then sed "s/^dtparam=i2c_arm=.*/$BUS/" "$CONFIG" > "$NEW"; else cp "$CONFIG" "$NEW"; fi
+awk -v bus="$BUS" 'BEGIN { all = 1 }
+  /^\[/ { h = $0; sub(/[ \t\r]+$/, "", h); all = (h == "[all]") }
+  all && /^dtparam=i2c_arm=/ { print bus; next }
+  { print }' "$CONFIG" > "$NEW"
+present() { # is this exact line in an unconditional section of $NEW?
+  awk -v want="$1" 'BEGIN { all = 1 }
+    /^\[/ { h = $0; sub(/[ \t\r]+$/, "", h); all = (h == "[all]"); next }
+    all && $0 == want { found = 1 }
+    END { exit !found }' "$NEW"
+}
 add() { # a line at the end of the file, under [all] and not under whatever filter the file ends in
-  grep -qx "$1" "$NEW" && return 0
+  present "$1" && return 0
   [ -z "$(tail -c1 "$NEW")" ] || echo >> "$NEW"
   [ "$(grep '^\[' "$NEW" | tail -n 1)" = "[all]" ] || echo "[all]" >> "$NEW"
   echo "$1" >> "$NEW"
