@@ -50,7 +50,7 @@ TASK_Y, TASK_STEP = 26, 10
 STATUS_X, STATUS_Y = 2, 55
 DASH_Y = 58                        # the marching dashes after a busy status
 ORBIT = (10, 5, 7, 5)              # centre x, centre y, radius x, radius y of the dot round a busy head
-BLINK_TICKS = 3                    # the `!` is off for 3 ticks and on for 3: about 3 blinks a second at 16 fps
+BLINK_TICKS = 6                    # the `!` is on for 6 ticks, then off for 6, as in the approved sketch
 # The `!` in display/art/warning.txt: these rows, in these columns, hold nothing but its pixels.
 BANG_ROWS, BANG_COLS = (3, 4, 5, 6, 7, 9, 10), range(6, 10)
 
@@ -66,8 +66,10 @@ PHASE_WORDS = {
     "reach": "Reaching Switchboard",
     "ready": "Open the link on your card",
     "enrol": "Create the owner account",
-    "owner": "Checking the last items",
 }
+# From these phases on the hub is in service: a later blocking issue can step the phase back from `complete`
+# to `owner` (hub/src/install-run.js), and that must not hide the agents behind a setup card.
+IN_SERVICE_PHASES = ("owner", "complete")
 
 Card = dict
 
@@ -128,14 +130,14 @@ def cards_from(body: dict, now_ms: int) -> list[Card]:
     """The cards for one endpoint body, in the order Square B shows them.
 
     Active failures first, then busy agents, then idle ones (offline agents left out; an agent with an active
-    failure is not repeated), then a short card for each notice. While setup is not complete the agents give
-    way to one card for the install phase. `agent_unknown` notices have no card of their own: the agent's
-    card says `unknown`.
+    failure is not repeated), then a short card for each notice. While setup is open, in a phase before `owner`,
+    the agents give way to one card for the install phase. `agent_unknown` notices have no card of their own:
+    the agent's card says `unknown`.
     """
     failures = [_fail_card(e, now_ms) for e in body.get("active", [])]
     install = body.get("install", {})
-    if not install.get("complete", True):
-        phase = install.get("phase", "")
+    phase = install.get("phase", "")
+    if not install.get("complete", True) and phase not in IN_SERVICE_PHASES:
         words = PHASE_WORDS.get(phase, phase.replace("_", " ").capitalize())
         return failures + [{"kind": "info", "name": "Setup", "task": words, "status": "setting up", "key": f"setup:{phase}"}]
 

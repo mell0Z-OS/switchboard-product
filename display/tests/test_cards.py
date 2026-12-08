@@ -199,11 +199,11 @@ class SetupCardsTests(unittest.TestCase):
 
     def test_every_other_phase_is_plain_words_and_changes_the_key(self):
         tasks = {}
-        for phase in ["power", "link", "scan", "reach", "owner"]:
+        for phase in ["power", "link", "scan", "reach"]:
             (c,) = cards_from(self.setup_body(phase), NOW)
             self.assertTrue(c["task"] and c["task"][0].isupper() and "_" not in c["task"], phase)
             tasks[phase] = c["task"]
-        self.assertEqual(len(set(tasks.values())), 5)
+        self.assertEqual(len(set(tasks.values())), 4)
         keys = {cards_from(self.setup_body(p), NOW)[0]["key"] for p in ["power", "link", "ready"]}
         self.assertEqual(len(keys), 3)
 
@@ -214,6 +214,17 @@ class SetupCardsTests(unittest.TestCase):
         self.assertEqual([c["kind"] for c in cards], ["fail", "info"])
         self.assertEqual(cards[0]["task"], "The hub has an address but no default gateway.")
         self.assertNotIn("Scout", json.dumps(cards))
+
+    def test_from_the_owner_phase_on_a_hub_in_service_shows_its_agents_even_though_setup_is_not_complete(self):
+        # A later blocking issue (disk full, provider unreachable) steps the phase back from complete to owner.
+        issue = {"kind": "failure", "sub": "install_issue", "code": "provider_unreachable", "reason": "The hub cannot reach the provider.", "since": NOW - MIN}
+        for phase in ("owner", "complete"):
+            b = self.setup_body(phase, active=[issue], agents=[agent("Scout", assignments=[work("drafting", "busy", NOW - 4 * MIN)])])
+            cards = cards_from(b, NOW)
+            self.assertEqual([(c["kind"], c["name"]) for c in cards], [("fail", "Hub"), ("busy", "Scout")], phase)
+        owner_idle = self.setup_body("owner", agents=[agent("Scout")], notices=[{"sub": "mdns_quiet", "text": "t"}])
+        self.assertEqual([c["kind"] for c in cards_from(owner_idle, NOW)], ["idle", "info"])
+        self.assertNotIn("Setup", json.dumps(cards_from(owner_idle, NOW)))
 
 
 # ---------------------------------------------------------------- drawing a card
@@ -293,17 +304,20 @@ class DrawCardTests(unittest.TestCase):
         c = card()
         self.assertEqual(lit(rendered(c, 0)), lit(rendered(c, 5)))
 
-    def test_the_bang_on_a_failure_card_blinks_about_three_times_a_second(self):
+    def test_the_bang_on_a_failure_card_blinks_every_six_ticks_as_in_the_approved_sketch(self):
         c = card(kind="fail", name="Indexer", task="stopped on its own", status="failed 2m ago")
         rows = art("warning.txt")
         bang = {(2 + col, 3 + r) for r in (3, 4, 5, 6, 7, 9, 10) for col in (7, 8) if rows[r][col] == "#"}
-        on, off = lit(rendered(c, 0)), lit(rendered(c, 3))
+        on, off = lit(rendered(c, 0)), lit(rendered(c, 6))
         self.assertTrue(bang)
         self.assertEqual(on - off, bang)
         self.assertEqual(off - on, set())
-        self.assertEqual(lit(rendered(c, 2)), on)
-        self.assertEqual(lit(rendered(c, 5)), off)
-        self.assertEqual(lit(rendered(c, 6)), on, "a full blink every 6 ticks, 16 ticks a second")
+        for t in range(0, 6):
+            self.assertEqual(lit(rendered(c, t)), on, t)
+        for t in range(6, 12):
+            self.assertEqual(lit(rendered(c, t)), off, t)
+        for t in range(12, 18):
+            self.assertEqual(lit(rendered(c, t)), on, t)
 
     def test_an_info_card_has_no_icon_and_the_name_starts_at_the_left(self):
         c = card(kind="info", name="laptop", task="floor has not reported", status="quiet 5m")
