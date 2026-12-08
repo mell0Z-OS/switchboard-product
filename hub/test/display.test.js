@@ -467,6 +467,48 @@ test("view carries the site, version and install progress, with a device count a
   for (const secret of ["study-pc", "192.168.1.20", "192.168.1.30", '"hp"']) assert.ok(!text.includes(secret), secret);
 });
 
+test("agents lists each agent's name, machine, status, presence and assignments, and nothing else", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [
+    agent("Researcher", "service-bot", {
+      detail: "internal detail",
+      currentTask: "Working on 2 assignments.",
+      playgroundUrl: "https://example.com/play",
+      logs: [{ at: 1, line: "secret log line" }],
+      lastSeen: 12345,
+      version: "2.1.325",
+      assignments: [
+        { id: "s1", title: "drafting Q4 summary", status: "busy", startedAt: 1_000, updatedAt: 940_000, where: "/home/u/secret-project" },
+        { id: "s2", title: "waiting", status: "idle", startedAt: 2_000, updatedAt: null, where: null },
+      ],
+    }),
+    agent("Writer", "laptop", { presence: "offline", status: "stopped" }),
+  ];
+  const { agents } = feed.view(0, clock.now);
+  assert.deepEqual(agents, [
+    {
+      name: "Researcher",
+      machine: "service-bot",
+      status: "running",
+      presence: "online",
+      assignments: [
+        { title: "drafting Q4 summary", status: "busy", since: 940_000 },
+        { title: "waiting", status: "idle", since: null },
+      ],
+    },
+    { name: "Writer", machine: "laptop", status: "stopped", presence: "offline", assignments: [] },
+  ]);
+  const text = JSON.stringify(agents);
+  for (const secret of ["internal detail", "Working on 2", "example.com", "secret log line", "secret-project", "service-bot/researcher", "12345", "2.1.325"]) {
+    assert.ok(!text.includes(secret), secret);
+  }
+});
+
+test("agents is an empty list when there are no agents", () => {
+  const { clock, feed } = rig();
+  assert.deepEqual(feed.view(0, clock.now).agents, []);
+});
+
 test("a site with no name gives null", () => {
   const { fx, clock, feed } = rig();
   fx.site = null;
@@ -610,7 +652,7 @@ const PASSWORD = "correct horse battery";
 const LOCAL = { remoteAddress: "127.0.0.1" };
 const LAN = { remoteAddress: "192.168.1.50" };
 const JSON_TYPE = { "content-type": "application/json" };
-const BODY_KEYS = ["active", "counts", "events", "install", "next", "notices", "site", "version"];
+const BODY_KEYS = ["active", "agents", "counts", "events", "install", "next", "notices", "site", "version"];
 
 // owner: false leaves the hub un-set-up, for the test that walks the wizard.
 async function hub({ owner = true } = {}) {

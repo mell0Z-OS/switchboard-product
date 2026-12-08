@@ -142,6 +142,15 @@ export class DisplayFeed {
         floorsQuiet: quiet.length,
       },
       active: [...this.#active.values()].map((e) => ({ ...e })),
+      // Square B's cards. Offline agents stay in the list: the screens leave them out themselves.
+      // `since` is when the assignment's status last changed, so for a busy one it is how long it has been busy.
+      agents: agents.map((a) => ({
+        name: a.name,
+        machine: a.machine,
+        status: a.status,
+        presence: a.presence,
+        assignments: a.assignments.map((s) => ({ title: s.title, status: s.status, since: s.updatedAt ?? null })),
+      })),
       notices,
       events,
       next: this.#seq + 1,

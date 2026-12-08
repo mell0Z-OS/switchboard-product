@@ -175,6 +175,8 @@ provider.
   "counts": { "busy": 2, "idle": 5, "failures": 0, "unknown": 0, "floors": 3, "floorsQuiet": 1 },
   "active": [ { "kind": "failure", "sub": "agent_stopped", "agent": "Indexer", "machine": "pc", "since": 1765100000000 } ],
   "notices": [ { "sub": "floor_quiet", "machine": "laptop", "since": 1765090000000 } ],
+  "agents": [ { "name": "Researcher", "machine": "service-bot", "status": "running", "presence": "online",
+                "assignments": [ { "title": "drafting Q4 summary", "status": "busy", "since": 1765099760000 } ] } ],
   "events": [ { "seq": 41, "at": 1765100000000, "kind": "task_started",
                 "agent": "Researcher", "machine": "service-bot", "task": "drafting Q4 summary" } ],
   "next": 42
@@ -185,6 +187,9 @@ provider.
   or `::1`. The hub listens on the LAN on 7420, so this check is what keeps
   the endpoint private. Do not trust `X-Forwarded-For` or similar headers.
 - It needs no sign-in, because it is loopback only.
+- `agents` is Square B's card list: each agent's name, machine, status, presence and
+  assignments (title, status, and `since`, when its status last changed). Offline
+  agents are listed; the screens leave them out. Nothing else about an agent goes out.
 - It never includes tokens, the setup link, codes, or log contents beyond the
   first line of a failed order's output, truncated to 60 characters.
 - The screen service polls it every 2 seconds.
