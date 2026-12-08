@@ -1,0 +1,49 @@
+/* Mockup-only styles for the tenant home page. Tokens only, no new colours. */
+
+/* Fonts, so the file opens straight from disk (app.css points at /fonts). */
+@font-face { font-family: "Instrument Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url("../../hub/public/fonts/instrument-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Instrument Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url("../../hub/public/fonts/instrument-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-style: normal; font-display: swap; src: url("../../hub/public/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 600; font-style: normal; font-display: swap; src: url("../../hub/public/fonts/jetbrains-mono-latin-600-normal.woff2") format("woff2"); }
+
+/* Shell: sidebar beside the page. */
+.shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); align-items: start; }
+.shell__side { position: sticky; top: 0; align-self: start; max-height: 100vh; min-height: 100vh; overflow-y: auto; padding: var(--space-6) var(--space-4) var(--space-12); border-right: 1px solid var(--line); background: var(--surface); }
+.shell__main { padding: var(--space-8) var(--space-6) var(--space-12); min-width: 0; }
+@media (max-width: 900px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell { display: flex; flex-direction: column; }
+  .shell__side { order: 2; position: static; max-height: none; min-height: 0; border-right: 0; border-top: 1px solid var(--line); }
+  .shell__main { order: 1; }
+  .shell__main { padding: var(--space-6) var(--space-4) var(--space-12); }
+}
+
+/* Sidebar folders. */
+.side { display: flex; flex-direction: column; gap: var(--space-4); }
+.side__group { display: flex; flex-direction: column; gap: 2px; }
+.side__cap { margin: 0 0 var(--space-1); padding: 0 var(--space-2); color: var(--muted); }
+.side__item { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-2); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 13px; color: var(--muted); text-decoration: none; }
+.side__item:hover { background: var(--raised); color: var(--ink); }
+.side__item[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.side__item .ms-spacer { min-width: var(--space-2); }
+.side__tally { font-family: var(--font-mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.side__folder > summary { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-2); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; list-style: none; }
+.side__folder > summary::-webkit-details-marker { display: none; }
+.side__folder > summary:hover { background: var(--raised); }
+.side__caret { flex: none; width: 10px; color: var(--muted); transition: transform var(--ms-fast) var(--ms-ease); }
+.side__folder[open] > summary .side__caret { transform: rotate(90deg); }
+.side__kids { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 var(--space-2); padding-left: var(--space-4); border-left: 1px solid var(--line); margin-left: var(--space-3); }
+.side__kids .side__item { font-size: 12px; }
+.side__folder--sub > summary { font-weight: 400; font-size: 12px; color: var(--muted); }
+.side__folder--sub > summary:hover { color: var(--ink); }
+
+/* Home page blocks. */
+.home { max-width: 1060px; display: flex; flex-direction: column; gap: var(--space-8); }
+.home__sec { display: flex; flex-direction: column; gap: var(--space-3); }
+.home__sub { margin: 0; color: var(--muted); }
+.sub-head { margin: var(--space-2) 0 0; font-size: 15px; font-weight: 600; }
+.ask { max-width: none; }
+.ask .conv__scroll { max-height: 640px; }
+.ask__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-6); align-items: start; }
+.mock-note { max-width: 44rem; padding: var(--space-3) var(--space-4); border: 1px dashed var(--line-strong); border-radius: var(--radius-md); background: var(--raised); }

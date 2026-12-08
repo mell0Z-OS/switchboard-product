@@ -1,0 +1,236 @@
+/* The Home tab — the hub screens' look, carried onto the web page.
+   Same vocabulary as display/: 1-bit pixel icons, mono type, dotted rules,
+   a typed cursor, agent cards on the glass. Colours still come from the
+   design system's tokens, so the tenant accent and light/dark keep working.
+   The "glass" panels stay dark in both themes, because that is what the
+   OLEDs in the closet are. */
+
+:root {
+  --glass: #0b0e10;          /* the panel, unlit */
+  --phos: #e9edef;           /* a lit pixel */
+  --phos-dim: #7e878d;
+  --phos-line: #232a2e;
+  --glass-fail: #ff6b6b;     /* 6.98:1 on the glass, where --status-fail is 2.6:1 */
+}
+
+/* ── terminal type, only while Home is the tab ───────────────── */
+.term { font-family: var(--font-mono); font-size: 14px; line-height: 1.6; }
+.term h2, .term h3 { font-family: var(--font-mono); }
+body[data-tab="home"] .page__title { font-family: var(--font-mono); font-size: 26px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+body[data-tab="home"] #summary { font-family: var(--font-mono); text-transform: uppercase; }
+.term .conv__who { letter-spacing: .06em; text-transform: uppercase; font-size: 12px; }
+.term .conv__body, .term .ms-cmd__what, .term .home__sub { font-family: var(--font-mono); font-size: 14px; }
+/* The brand lockup is not part of the terminal treatment. */
+.ms-bar__brand, .powered { font-family: var(--font-sans); text-transform: none; letter-spacing: normal; }
+
+/* ── the bar's product chip: Switchboard as chrome, on the right ── */
+.ms-bar__sep { width: 1px; align-self: stretch; margin: var(--space-2) var(--space-1); background: var(--line); }
+.ms-bar__product { display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--font-sans); font-size: 13px; color: var(--muted); }
+.ms-bar__product > span { display: none; }               /* the mark alone when the bar is tight */
+@container (min-width: 1500px) { .ms-bar__product > span { display: inline; } }
+.logo-anim { display: block; border-radius: var(--radius-sm); }
+
+/* ── the page's own furniture ────────────────────────────────── */
+.home { display: grid; grid-template-columns: 64px minmax(0, 1fr) 300px; align-items: start; gap: var(--space-6); }
+.home__main { grid-column: 2; grid-row: 1; min-width: 0; max-width: 1020px; display: flex; flex-direction: column; gap: var(--space-8); }
+.home__sec { display: flex; flex-direction: column; gap: var(--space-3); }
+.home__sub { margin: 0; color: var(--muted); }
+.sub-head { margin: var(--space-2) 0 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.home__none { margin: 0; color: var(--muted); font-size: 13px; }
+
+/* a dotted rule: the every-other-pixel line the cards draw */
+.rule { height: 1px; background-image: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 2px); opacity: .45; }
+.term .section-head { border-bottom: 0; padding-bottom: var(--space-1); }
+.term .section-head + .rule { margin-bottom: var(--space-1); }
+
+/* dotted leaders: FLOORS ...... 4 of 4 open */
+.leader { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); font-size: 14px; }
+.leader__fill { flex: 1; margin: 0 2px; height: 1px; align-self: center; background-image: repeating-linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px 4px); }
+.leader__val { color: var(--ink); }
+.leaders { max-width: 520px; display: flex; flex-direction: column; gap: 6px; }
+
+/* blinking block cursor */
+.caret { display: inline-block; width: .55em; height: 1.05em; margin-left: 1px; background: currentColor; vertical-align: -.17em; }
+@media (prefers-reduced-motion: no-preference) { .caret { animation: caret 1.06s steps(1) infinite; } }
+@keyframes caret { 50% { opacity: 0; } }
+/* WCAG 2.2.2: four cycles, about 5s, then it holds solid. */
+@media (prefers-reduced-motion: no-preference) { .blink { animation: caret 1.25s steps(1) 4; } }
+
+/* pixel glyphs, straight from display/art/*.txt */
+.px { display: block; fill: currentColor; shape-rendering: crispEdges; }
+.px--sm { width: 16px; height: 11px; }
+.px--md { width: 32px; height: 22px; }
+.px--fail.px--sm { height: 13px; }
+.px--fail.px--md { height: 26px; }
+.px--fail { color: var(--glass-fail); }
+.pxwrap { position: relative; flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .pxwrap--busy .orbit { position: absolute; inset: -5px 0 auto 0; height: 22px; transform: scaleY(.72); }
+  .pxwrap--busy .orbit i { position: absolute; inset: 0; animation: orbit 2.6s linear infinite; }
+  .pxwrap--busy .orbit i::before { content: ""; position: absolute; left: -2px; top: calc(50% - 1px); width: 2px; height: 2px; background: currentColor; }
+  .orbit--sm { inset: -3px 0 auto 0; height: 12px; }
+  .orbit--sm i::before { width: 1px; height: 1px; }
+}
+@keyframes orbit { to { transform: rotate(360deg); } }
+
+/* ── the strip, as it reads in the closet ────────────────────── */
+.strip { grid-column: 1; grid-row: 1; position: sticky; top: var(--space-4); display: flex; flex-direction: column; align-items: center; gap: var(--space-4); padding: var(--space-4) 0; background: var(--glass); color: var(--phos); border-radius: var(--radius-sm); font-family: var(--font-mono); }
+.strip__beat { font-size: 15px; line-height: 1; }
+@media (prefers-reduced-motion: no-preference) { .strip__beat { animation: beat 1.9s ease-in-out infinite; } }
+@keyframes beat { 0%, 100% { opacity: .35; transform: scale(1); } 12% { opacity: 1; transform: scale(1.18); } 30% { opacity: .55; transform: scale(1); } 42% { opacity: 1; transform: scale(1.12); } }
+.strip__ok { font-size: 12px; font-weight: 600; letter-spacing: .1em; }
+.strip__ok.is-fail { color: var(--glass-fail); }
+.strip__counts { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; }
+.strip__count { display: flex; justify-content: center; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.strip__count b { color: var(--phos); font-weight: 600; }
+.strip__count span { color: var(--phos-dim); }
+.strip__rule { width: 28px; height: 1px; background-image: repeating-linear-gradient(90deg, var(--phos-line) 0 1px, transparent 1px 2px); }
+
+/* ── the glass card: Square B, on the web ────────────────────── */
+.glass { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); padding: var(--space-3); background: var(--glass); color: var(--phos); border-radius: var(--radius-sm); font-family: var(--font-mono); box-shadow: inset 0 0 0 1px var(--phos-line); }
+.glass__name { grid-column: 2; align-self: center; margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.glass__rule { grid-column: 1 / -1; height: 1px; background-image: repeating-linear-gradient(90deg, var(--phos) 0 1px, transparent 1px 2px); opacity: .5; }
+.glass__task { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 1.5; }
+.glass__foot { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--phos-dim); }
+.glass__foot b { color: var(--phos); font-weight: 400; }
+.glass--fail { box-shadow: inset 0 0 0 1px var(--glass-fail); }
+.glass--fail .glass__foot b { color: var(--glass-fail); }
+.glass--wide { grid-template-columns: auto minmax(0, 1fr) auto; }
+.glass__act { grid-row: 1; grid-column: 3; display: flex; gap: var(--space-2); }
+.glass .ms-btn--secondary { background: transparent; border-color: var(--phos-dim); color: var(--phos); }
+.glass .ms-btn--secondary:hover { background: #1a2024; border-color: var(--phos); }
+.glass .ms-btn--quiet { color: var(--phos-dim); }
+.glass .ms-btn--quiet:hover { background: #1a2024; color: var(--phos); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 236px), 1fr)); gap: var(--space-3); }
+.dashes { flex: 1; height: 2px; background-image: repeating-linear-gradient(90deg, var(--phos-dim) 0 3px, transparent 3px 6px); background-size: 6px 2px; }
+@media (prefers-reduced-motion: no-preference) { .dashes { animation: march .9s linear infinite; } }
+@keyframes march { to { background-position-x: -6px; } }
+
+/* the stream the cards arrive on */
+.stream { height: 10px; background-image: radial-gradient(circle, var(--line-strong) 1px, transparent 1px); background-size: 7px 10px; opacity: .7; }
+@media (prefers-reduced-motion: no-preference) { .stream { animation: drift 2.4s linear infinite; } }
+@keyframes drift { to { background-position-x: 7px; } }
+
+/* ── the thread ──────────────────────────────────────────────── */
+.ask .conv__scroll { max-height: 640px; background: var(--surface); }
+.ask__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.term .conv__composer .ms-input { font-family: var(--font-mono); font-size: 14px; }
+.feed--home { max-height: 240px; }
+
+/* ── the roster rail: the glass, as a list ───────────────────── */
+.rost { grid-column: 3; grid-row: 1; position: sticky; top: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); font-family: var(--font-mono); }
+.rost__cap { margin: 0; }
+.rost__sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-3); font-size: 12px; color: var(--muted); }
+.rost__sum .quiet { font-size: inherit; }
+.rost__sum .is-fail { color: var(--status-fail); }
+.rost__list { list-style: none; margin: 0; display: flex; flex-direction: column; gap: 1px; background: var(--glass); border-radius: var(--radius-sm); padding: var(--space-2); }
+.rost__row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px var(--space-2); padding: var(--space-2) var(--space-1); color: var(--phos); }
+.rost__row + .rost__row { border-top: 1px solid var(--phos-line); }
+.rost__row .pxwrap { grid-row: 1 / span 2; align-self: start; padding-top: 2px; }
+.rost__name { font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rost__task { grid-column: 2; font-size: 13px; color: var(--phos-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.rost__stat { grid-column: 2; display: flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--phos-dim); }
+.rost__row--fail, .rost__row--fail .rost__task, .rost__row--fail .rost__stat { color: var(--glass-fail); }
+.rost__idle { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-1); border-top: 1px solid var(--phos-line); color: var(--phos-dim); }
+.rost__idle-cap { font-size: 12px; letter-spacing: .08em; }
+.rost__idle-names { font-size: 13px; line-height: 1.6; }
+.rost__foot { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+
+/* ── narrower ────────────────────────────────────────────────── */
+@media (max-width: 1200px) {
+  .home { grid-template-columns: 64px minmax(0, 1fr); }
+  .rost { display: none; }
+}
+
+
+/* ── the page head, inside the grid ──────────────────────────── */
+/* The head joins the grid so the title, the sections and the sub-heads share
+   one left edge, instead of the title sitting a column further out. */
+.home--fixed { grid-template-areas: "strip head rail" "strip main rail"; grid-template-rows: auto 1fr; gap: 0 var(--space-6); }
+.home--fixed .home__head { grid-area: head; padding-bottom: var(--space-4); }
+.home--fixed .home__main { grid-area: main; }
+.home--fixed .strip { grid-area: strip; }
+.home--fixed .rost { grid-area: rail; }
+.strip--full { align-self: stretch; }
+.home__head { display: flex; align-items: flex-start; gap: var(--space-4); }
+.home__head .page__title { font-family: var(--font-mono); font-size: 26px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.home__head .ms-meta { text-transform: uppercase; }
+/* An empty state here is one quiet line, not a full-width bordered box. */
+.quiet { margin: 0; padding: var(--space-2) 0; color: var(--muted); font-size: 13px; }
+.conv__scroll--short { max-height: 320px; background: var(--surface); }
+
+/* ── the decision queue ──────────────────────────────────────── */
+.q { display: flex; flex-direction: column; gap: var(--space-2); }
+.q__row { background: var(--glass); color: var(--phos); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--phos-line); font-family: var(--font-mono); }
+.q__row--fail { box-shadow: inset 0 0 0 1px var(--glass-fail); }
+/* A sign-off is lit, not broken: a bright rail down the left edge, while a
+   failure keeps the red ring. The two never read the same at a glance. */
+.q__row--hold { box-shadow: inset 2px 0 0 0 var(--phos), inset 0 0 0 1px var(--phos-line); }
+.q__row--hold .q__kind { color: var(--phos); }
+.q__row:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+.q__top { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3); }
+.q__col { min-width: 0; }
+.q__kind { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--phos-dim); }
+.q__what { margin: 2px 0; font-size: 14px; line-height: 1.5; }
+.q__meta { font-size: 12px; color: var(--phos-dim); }
+.q__row--fail .q__meta, .q__row--fail .q__kind { color: var(--glass-fail); }
+.q__act { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
+.q__rule { height: 1px; margin: 0 var(--space-3); background-image: repeating-linear-gradient(90deg, var(--phos) 0 1px, transparent 1px 2px); opacity: .4; }
+.q__more { padding: var(--space-3); }
+.q__ev { margin: 0; padding: var(--space-3); background: #11161a; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 13px; line-height: 1.6; color: var(--phos); white-space: pre-wrap; overflow-x: auto; }
+.q__keys { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; font-size: 12px; color: var(--muted); }
+kbd { font-family: var(--font-mono); font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); color: var(--ink); }
+.q__row .ms-btn--secondary { background: transparent; border-color: var(--phos-dim); color: var(--phos); }
+.q__row .ms-btn--secondary:hover { background: #1a2024; border-color: var(--phos); }
+.q__row .ms-btn--quiet { color: var(--phos-dim); }
+.q__row .ms-btn--quiet:hover { background: #1a2024; color: var(--phos); }
+
+/* ── the peek drawer ─────────────────────────────────────────── */
+/* A <dialog>, so Esc closes it and focus stays inside while it is open. */
+dialog.drawer { width: min(560px, 100%); max-width: 100%; height: 100%; max-height: 100%; margin: 0 0 0 auto; padding: var(--space-5); border: 0; border-left: 1px solid var(--line); background: var(--surface); color: var(--ink); display: none; flex-direction: column; gap: var(--space-3); overflow-y: auto; }
+dialog.drawer[open] { display: flex; }
+dialog.drawer::backdrop { background: rgba(8, 11, 13, .45); }
+.drawer__top { display: flex; align-items: center; gap: var(--space-3); }
+.drawer__cap { font-family: var(--font-mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+dialog.drawer h2 { margin: 0; font-family: var(--font-mono); font-size: 19px; }
+.drawer__body { font-family: var(--font-mono); font-size: 13px; line-height: 1.65; }
+.drawer__body pre { margin: 0; padding: var(--space-3); background: var(--glass); color: var(--phos); border-radius: var(--radius-sm); font-size: 12.5px; white-space: pre-wrap; overflow-x: auto; }
+.drawer__act { position: sticky; bottom: 0; display: flex; align-items: center; gap: var(--space-2); margin-top: auto; padding: var(--space-3) 0 0; background: var(--surface); border-top: 1px solid var(--line); }
+
+/* ── ask the lead from anywhere ──────────────────────────────── */
+dialog.palette { width: min(760px, calc(100% - 64px)); margin: 96px auto; padding: var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px rgba(8, 11, 13, .28); }
+dialog.palette::backdrop { background: rgba(8, 11, 13, .35); }
+.palette__cap { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); font-family: var(--font-mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+dialog.palette .ms-input { width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: 15px; }
+.palette__hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-2) 0 0; font-size: 12px; color: var(--muted); }
+
+/* ── the lead's reply, wherever you are ──────────────────────── */
+.dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-6); background: var(--glass); color: var(--phos); border-top: 1px solid var(--phos-line); font-family: var(--font-mono); font-size: 13px; }
+.dock__who { font-size: 11px; letter-spacing: .1em; color: var(--phos-dim); white-space: nowrap; padding-top: 2px; }
+.dock__text { margin: 0; flex: 1; }
+.dock__act { display: flex; gap: var(--space-2); }
+.dock .ms-btn--secondary { background: transparent; border-color: var(--phos-dim); color: var(--phos); }
+.dock .ms-btn--quiet { color: var(--phos-dim); }
+/* Nothing focused may sit under the dock (WCAG 2.4.11). */
+body.has-dock .page { padding-bottom: 96px; }
+
+/* ── narrow screens ──────────────────────────────────────────── */
+/* Last in the file so these win over the desktop rules above. */
+@media (max-width: 760px) {
+  .home { display: flex; flex-direction: column; gap: var(--space-4); }
+  .home__main { order: 1; }
+  .strip { order: 2; position: static; flex-direction: row; justify-content: flex-start; padding: var(--space-2) var(--space-4); }
+  .strip__counts { flex-direction: row; width: auto; gap: var(--space-3); }
+  .strip__rule { display: none; }
+  .term { font-size: 15px; }
+  .term .conv__body, .glass__task, .home__sub { font-size: 15px; }
+  /* On a narrow screen the head wraps and a queue row stacks: the words get
+     the width, and the buttons sit under them rather than squeezing the text
+     into one word a line. */
+  .home__head { flex-wrap: wrap; }
+  .home__head .ms-spacer { display: none; }
+  .q__top { grid-template-columns: 22px minmax(0, 1fr); }
+  .q__act { grid-column: 2; justify-content: flex-start; }
+}
+/* No keyboard, no key hints. */
+@media (pointer: coarse) { .q__keys { display: none; } }

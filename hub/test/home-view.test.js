@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildView } from "../public/staff.js";
-import { buildHome } from "../public/home.js";
+import { buildHome, buildQueue } from "../public/home.js";
 
 const NOW = 10_000_000;
 const agent = (extra = {}) => ({
@@ -15,38 +15,53 @@ const held = (extra = {}) => ({
   message: "apply the proposal", ...extra,
 });
 const home = (parts = {}, opts = {}) => buildHome({
-  view: buildView({ now: NOW, filter: "all", query: "", ...parts }), now: NOW, ...opts,
+  view: buildView({ now: NOW, filter: "all", query: "", ...parts }),
+  proposals: parts.proposals || [], now: NOW, ...opts,
 });
 
 test("a fresh hub needs nothing and says so", () => {
   const out = home();
-  assert.deepEqual(out.needs, []);
+  assert.deepEqual(out.queue, []);
   assert.deepEqual(out.strip, { mark: "OK", busy: 0, idle: 0, failed: 0 });
   assert.equal(out.roster.counts.busy, 0);
   assert.match(out.roster.note, /no floors/i);
 });
 
-test("an order held for sign-off is the first thing needing you", () => {
+test("an order held for sign-off is the first row, and it carries its own evidence", () => {
   const out = home({ agents: [agent()], pending: [held()] }, { role: "owner" });
-  assert.equal(out.needs[0].kind, "signoff");
-  assert.equal(out.needs[0].canDecide, true);
-  assert.match(out.needs[0].meta, /writes files/);
+  const first = out.queue[0];
+  assert.equal(first.kind, "signoff");
+  assert.match(first.cap, /^Sign-off · waiting /);
+  assert.match(first.meta, /writes files/);
+  assert.equal(first.evidence, "apply the proposal");
+  assert.deepEqual(first.actions.map((a) => [a.label, a.kind]), [["Send", "signoff"], ["Decline", "signoff"]]);
 });
 
-test("a manager sees the sign-off but cannot decide it", () => {
+test("a manager sees the sign-off but is offered no way to decide it", () => {
   const out = home({ agents: [agent()], pending: [held()] }, { role: "manager" });
-  assert.equal(out.needs[0].canDecide, false);
+  assert.deepEqual(out.queue[0].actions.map((a) => a.kind), ["none"]);
 });
 
-test("waiting proposals and things to review follow the sign-offs", () => {
-  const proposals = [{ id: "p1", author: "sentinel", updatedAt: NOW - 3_600_000 }];
+test("the queue runs sign-offs, then proposals riskiest first, then review, then failures", () => {
+  const prop = (id, risk, age) => ({ id, machine: "hq", file: `${id}.md`, author: "sentinel", title: `Do ${id}`, risk, body: "# x", updatedAt: NOW - age });
   const out = home({
     agents: [agent(), agent({ id: "a2", name: "unknown-unit", kind: "review" })],
-    pending: [held()], proposals,
+    pending: [held()], commands: [held({ id: "cmd_2", state: "failed" })],
+    proposals: [prop("p-low", "low", 10_000), prop("p-high", "high", 1_000)],
   }, { role: "owner" });
-  assert.deepEqual(out.needs.map((n) => n.kind), ["signoff", "proposals", "review"]);
-  assert.equal(out.needs[2].href, "#staff");
-  assert.match(out.needs[2].text, /1 thing found/);
+  assert.deepEqual(out.queue.map((r) => r.kind), ["signoff", "proposal", "proposal", "review", "failed"]);
+  assert.deepEqual(out.queue.filter((r) => r.kind === "proposal").map((r) => r.id), ["p-high", "p-low"]);
+  assert.deepEqual(out.queue[1].ref, { kind: "proposal", id: "p-high" });
+  assert.equal(out.queue[3].actions[0].value, "#staff");
+});
+
+test("a proposal row offers Read it to anyone and decisions only to the owner", () => {
+  const proposals = [{ id: "p1", machine: "hq", file: "p1.md", author: "sentinel", title: "Close port 7420", risk: "medium", body: "# x", updatedAt: NOW - 3_600_000 }];
+  const asOwner = buildQueue({ view: { attention: [], review: [], floors: [] }, proposals, role: "owner", now: NOW });
+  const asManager = buildQueue({ view: { attention: [], review: [], floors: [] }, proposals, role: "manager", now: NOW });
+  assert.deepEqual(asOwner[0].actions.map((a) => a.kind), ["decide", "decide", "peek"]);
+  assert.deepEqual(asManager[0].actions.map((a) => a.kind), ["peek"]);
+  assert.equal(asOwner[0].actions[0].value, "p1:yes");
 });
 
 test("the roster splits busy from idle and keeps each task", () => {
@@ -57,6 +72,17 @@ test("the roster splits busy from idle and keeps each task", () => {
   assert.equal(out.roster.counts.busy, 1);
   assert.equal(out.roster.busy[0].task, "summing the day");
   assert.deepEqual(out.roster.idle.map((m) => m.name), ["sentinel"]);
+});
+
+test("staff who have not checked in are counted out, not left out of the rail", () => {
+  const out = home({ agents: [
+    agent({ presence: "offline", lastSeen: NOW - 86_400_000, status: "stopped" }),
+    agent({ id: "a2", name: "sentinel", presence: "offline", lastSeen: NOW - 86_400_000, status: "stopped" }),
+  ] });
+  assert.equal(out.roster.counts.busy, 0);
+  assert.equal(out.roster.counts.idle, 0);
+  assert.equal(out.roster.counts.out, 2);
+  assert.deepEqual(out.roster.out.map((m) => m.name), ["operator", "sentinel"]);
 });
 
 test("a failed order of the day is a red row and the strip's F count", () => {

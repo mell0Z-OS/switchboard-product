@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup — tenant home (roster)</title>
+<link rel="stylesheet" href="../../hub/public/ds/tokens.css">
+<link rel="stylesheet" href="../../hub/public/ds/components.css">
+<link rel="stylesheet" href="../../hub/public/app.css">
+<link rel="stylesheet" href="tenant-home.css">
+</head>
+<body class="ms-root term">
+<svg class="px-defs" aria-hidden="true" focusable="false" width="0" height="0"><symbol id="px-busy" viewBox="0 0 16 11"><rect x="6" y="0" width="4" height="1"/><rect x="5" y="1" width="6" height="1"/><rect x="5" y="2" width="6" height="1"/><rect x="5" y="3" width="6" height="1"/><rect x="6" y="4" width="4" height="1"/><rect x="7" y="5" width="2" height="1"/><rect x="3" y="6" width="10" height="1"/><rect x="2" y="7" width="12" height="1"/><rect x="1" y="8" width="14" height="1"/><rect x="1" y="9" width="14" height="1"/><rect x="1" y="10" width="14" height="1"/></symbol><symbol id="px-idle" viewBox="0 0 16 11"><rect x="6" y="0" width="4" height="1"/><rect x="5" y="1" width="1" height="1"/><rect x="10" y="1" width="1" height="1"/><rect x="5" y="2" width="1" height="1"/><rect x="10" y="2" width="1" height="1"/><rect x="5" y="3" width="1" height="1"/><rect x="10" y="3" width="1" height="1"/><rect x="6" y="4" width="4" height="1"/><rect x="7" y="5" width="2" height="1"/><rect x="3" y="6" width="10" height="1"/><rect x="2" y="7" width="1" height="1"/><rect x="13" y="7" width="1" height="1"/><rect x="1" y="8" width="1" height="1"/><rect x="14" y="8" width="1" height="1"/><rect x="1" y="9" width="1" height="1"/><rect x="14" y="9" width="1" height="1"/><rect x="1" y="10" width="14" height="1"/></symbol><symbol id="px-fail" viewBox="0 0 16 13"><rect x="7" y="0" width="2" height="1"/><rect x="6" y="1" width="4" height="1"/><rect x="6" y="2" width="1" height="1"/><rect x="9" y="2" width="1" height="1"/><rect x="5" y="3" width="1" height="1"/><rect x="7" y="3" width="2" height="1"/><rect x="10" y="3" width="1" height="1"/><rect x="5" y="4" width="1" height="1"/><rect x="7" y="4" width="2" height="1"/><rect x="10" y="4" width="1" height="1"/><rect x="4" y="5" width="1" height="1"/><rect x="7" y="5" width="2" height="1"/><rect x="11" y="5" width="1" height="1"/><rect x="4" y="6" width="1" height="1"/><rect x="7" y="6" width="2" height="1"/><rect x="11" y="6" width="1" height="1"/><rect x="3" y="7" width="1" height="1"/><rect x="7" y="7" width="2" height="1"/><rect x="12" y="7" width="1" height="1"/><rect x="3" y="8" width="1" height="1"/><rect x="12" y="8" width="1" height="1"/><rect x="2" y="9" width="1" height="1"/><rect x="7" y="9" width="2" height="1"/><rect x="13" y="9" width="1" height="1"/><rect x="2" y="10" width="1" height="1"/><rect x="7" y="10" width="2" height="1"/><rect x="13" y="10" width="1" height="1"/><rect x="1" y="11" width="1" height="1"/><rect x="14" y="11" width="1" height="1"/><rect x="1" y="12" width="14" height="1"/></symbol></svg>
+
+<header class="ms-bar">
+  <span class="ms-bar__brand">
+    <span class="ms-bar__logo" aria-hidden="true">MH</span>
+    <span>Mellon Household</span>
+  </span>
+    <nav class="ms-bar__nav topnav" aria-label="Pages">
+      <a href="#" aria-current="page">Home</a>
+      <a href="#">Conversation</a>
+      <a href="#">Staff <span class="side__tally">11</span></a>
+      <a href="#">Decisions <span class="ms-count">3</span></a>
+      <a href="#">Reports</a>
+      <a href="#">Directory</a>
+      <a href="#">Settings</a>
+    </nav>
+  <span class="ms-spacer"></span>
+  <span class="ms-bar__who"><span class="ms-avatar" aria-hidden="true">ET</span><span class="ms-bar__who-name">ethan · owner</span></span>
+  <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Theme: auto</button>
+  <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Sign out</button>
+  <span class="ms-bar__sep" aria-hidden="true"></span>
+  <span class="ms-bar__product" title="Switchboard"><img class="logo-anim" src="../../hub/public/brand/favicon-animated.svg" width="20" height="20" alt="" aria-hidden="true"><span>Switchboard</span></span>
+</header>
+
+<div class="shell shell--roster">
+
+  <!-- the strip, as it reads on the hub in the closet -->
+  <aside class="strip" aria-label="Hub status">
+    <span class="strip__beat" aria-hidden="true">&#9829;</span>
+    <span class="ms-sr">Hub answering</span>
+    <span class="strip__ok">OK</span>
+    <span class="strip__rule" aria-hidden="true"></span>
+    <div class="strip__counts">
+      <span class="strip__count"><span>B</span><b>3</b></span>
+      <span class="strip__count"><span>I</span><b>6</b></span>
+      <span class="strip__count"><span>F</span><b>0</b></span>
+    </div>
+    <span class="strip__rule" aria-hidden="true"></span>
+    <span class="strip__foot">v0.6.1</span>
+  </aside>
+
+  <!-- ─────────────── main column ─────────────── -->
+  <main class="shell__main">
+    <div class="home">
+
+      <section class="page__head">
+        <div class="page__side">
+          <div class="page__heading">
+            <h1 class="page__title">Mellon Household</h1>
+            <span class="ms-meta">11 STAFF · 4 FLOORS · 3 BUSY · HUB 0.6.1 ON REINFORCE-BOT · LAST CHECK-IN 12s<span class="caret" aria-hidden="true"></span></span>
+          </div>
+          <div class="page__stack">
+            <button type="button" class="ms-btn ms-btn--secondary">All-staff memo…</button>
+            <button type="button" class="ms-btn ms-btn--secondary">Add a floor</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1. Needs you -->
+      <section class="home__sec" aria-labelledby="h-needs">
+        <h2 class="ms-label section-head" id="h-needs">Needs you · 3</h2>
+        <div class="rule" aria-hidden="true"></div>
+        <p class="home__sub">Nothing here moves until you decide.</p>
+
+        <div class="glass glass--wide glass--fail">
+          <span class="pxwrap"><svg class="px px--md px--fail blink"><use href="#px-fail"/></svg></span>
+          <h3 class="glass__name">Sign-off</h3>
+          <div class="glass__act">
+            <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Send</button>
+            <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Decline</button>
+          </div>
+          <div class="glass__rule" aria-hidden="true"></div>
+          <p class="glass__task">chief-of-staff (lead) &rarr; operator: apply sentinel-2026-12-07-ufw.md on network-bot</p>
+          <div class="glass__foot"><b>held: operator applies changes</b><span>· asked 09:14</span></div>
+        </div>
+
+        <div class="ms-cmds">
+          <div class="ms-cmd">
+            <span class="ms-pill ms-pill--warn"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>Proposal</span>
+            <div class="ms-cmd__body">
+              <p class="ms-cmd__what" style="margin:0">sentinel · <b>Close port 7420 on network-bot</b></p>
+              <span class="ms-meta">medium risk · reversible · posted yesterday 22:40</span>
+            </div>
+            <div class="ms-cmd__actions"><button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Read it</button></div>
+          </div>
+          <div class="ms-cmd">
+            <span class="ms-pill ms-pill--off"><span class="ms-glyph ms-glyph--dashed" aria-hidden="true"></span>Review</span>
+            <div class="ms-cmd__body">
+              <p class="ms-cmd__what" style="margin:0">2 new services on <b>service-bot</b> · staff or equipment?</p>
+              <span class="ms-meta">mell0z-digest.service, hailo-vision.service · found 06:02</span>
+            </div>
+            <div class="ms-cmd__actions"><button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Decide</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. The chat -->
+      <section class="home__sec" aria-labelledby="h-ask">
+        <h2 class="ms-label section-head" id="h-ask">Ask chief-of-staff</h2>
+        <div class="rule" aria-hidden="true"></div>
+        <p class="home__sub">Your lead. Ask it anything, or say what you want done and it hands the work out. One running conversation — it remembers this morning.</p>
+
+        <div class="conv__pane ask">
+          <div class="conv__scroll">
+            <ol class="conv__thread">
+              <li class="conv__line conv__line--mine">
+                <div class="conv__head"><span class="conv__who">You</span><span class="ms-meta">09:12</span></div>
+                <div class="conv__body conv__plain">Why did network-bot's timers skip last night?</div>
+              </li>
+              <li class="conv__line conv__line--reply">
+                <div class="conv__head"><span class="conv__who">chief-of-staff</span><span class="ms-meta">09:12</span></div>
+                <div class="conv__body"><p class="conv__p">Not sure yet — the brief said they skipped, but I have not seen the journal. Asking fleet-steward, and I will get sentinel's UFW change applied while we are in there.</p></div>
+              </li>
+
+              <li class="conv__line conv__line--card">
+                <div class="stream" aria-hidden="true"></div>
+                <div class="glass glass--wide" style="margin-top:8px">
+                  <span class="pxwrap pxwrap--busy"><svg class="px px--md"><use href="#px-busy"/></svg><span class="orbit" aria-hidden="true"><i></i></span></span>
+                  <h3 class="glass__name">fleet-steward</h3>
+                  <div class="glass__act"><span class="glass__foot" style="color:var(--phos)">sent 09:13</span></div>
+                  <div class="glass__rule" aria-hidden="true"></div>
+                  <p class="glass__task">Check network-bot's timers since the 12:06 reboot. Report what ran and what did not.</p>
+                  <div class="glass__foot"><b>busy 2m</b><span class="dashes" aria-hidden="true"></span></div>
+                </div>
+              </li>
+
+              <li class="conv__line conv__line--card">
+                <div class="glass glass--wide glass--fail">
+                  <span class="pxwrap"><svg class="px px--md px--fail blink"><use href="#px-fail"/></svg></span>
+                  <h3 class="glass__name">operator</h3>
+                  <div class="glass__act">
+                    <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Send</button>
+                    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Decline</button>
+                  </div>
+                  <div class="glass__rule" aria-hidden="true"></div>
+                  <p class="glass__task">Apply sentinel-2026-12-07-ufw.md on network-bot.</p>
+                  <div class="glass__foot"><b>waiting: applies a change</b></div>
+                </div>
+              </li>
+
+              <li class="conv__line conv__line--result">
+                <div class="conv__head"><span class="conv__who">fleet-steward</span><span class="conv__status is-ok">answered</span><span class="ms-meta">09:15</span></div>
+                <div class="conv__body conv__plain">Both timers ran: 02:00 and 03:00, exit 0. <button type="button" class="ms-btn ms-btn--quiet ms-btn--row conv__more">&rsaquo;</button></div>
+              </li>
+              <li class="conv__line conv__line--followup">
+                <div class="conv__head"><span class="conv__who">results sent to chief-of-staff</span><span class="ms-meta">09:15</span></div>
+                <div class="conv__body conv__plain">1 of 2 orders ended · 1 waiting on you</div>
+              </li>
+              <li class="conv__line conv__line--reply">
+                <div class="conv__head"><span class="conv__who">chief-of-staff</span><span class="ms-meta">09:16</span></div>
+                <div class="conv__body"><p class="conv__p">They ran. The brief was stale — it read the log before the reboot finished. Nothing to fix on network-bot. The UFW change is still waiting on your sign-off above.<span class="caret" aria-hidden="true"></span></p></div>
+              </li>
+            </ol>
+          </div>
+          <form class="conv__composer">
+            <label class="ms-sr" for="ask">Message chief-of-staff</label>
+            <textarea class="ms-input conv__text" id="ask" rows="2" placeholder="&gt; ask or tell chief-of-staff…"></textarea>
+            <button type="submit" class="ms-btn ms-btn--primary">Send</button>
+          </form>
+          <div class="ask__foot">
+            <span class="ms-meta">last 7 lines of 112</span>
+            <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#">Open the whole conversation &rsaquo;</a>
+            <span class="ms-spacer"></span>
+            <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Start fresh</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. What is happening -->
+      <section class="home__sec" aria-labelledby="h-now">
+        <h2 class="ms-label section-head" id="h-now">What is happening</h2>
+        <div class="rule" aria-hidden="true"></div>
+
+        <h3 class="sub-head">On the glass right now</h3>
+        <div class="stream" aria-hidden="true"></div>
+        <div class="cards">
+          <div class="glass">
+            <span class="pxwrap pxwrap--busy"><svg class="px px--md"><use href="#px-busy"/></svg><span class="orbit" aria-hidden="true"><i></i></span></span>
+            <h3 class="glass__name">chief-of-staff</h3>
+            <div class="glass__rule" aria-hidden="true"></div>
+            <p class="glass__task">summing up the timer results</p>
+            <div class="glass__foot"><b>busy 4m</b><span class="dashes" aria-hidden="true"></span></div>
+          </div>
+          <div class="glass">
+            <span class="pxwrap pxwrap--busy"><svg class="px px--md"><use href="#px-busy"/></svg><span class="orbit" aria-hidden="true"><i></i></span></span>
+            <h3 class="glass__name">operator</h3>
+            <div class="glass__rule" aria-hidden="true"></div>
+            <p class="glass__task">applying registrar-2026-12-06-names.md</p>
+            <div class="glass__foot"><b>busy 12m</b><span class="dashes" aria-hidden="true"></span></div>
+          </div>
+          <div class="glass">
+            <span class="pxwrap"><svg class="px px--md"><use href="#px-idle"/></svg></span>
+            <h3 class="glass__name">sentinel</h3>
+            <div class="glass__rule" aria-hidden="true"></div>
+            <p class="glass__task">waiting for work</p>
+            <div class="glass__foot"><b>idle</b></div>
+          </div>
+        </div>
+
+        <h3 class="sub-head">Between staff · last few handoffs</h3>
+        <div class="conv__scroll" style="max-height:240px">
+          <ol class="feed">
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">sentinel</span><span class="conv__label">posted a report</span><span class="ms-meta">UFW audit on HQ · 22:31</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">sentinel</span><span class="conv__label is-warn">proposed</span><span class="ms-meta">Close port 7420 on network-bot · medium · 22:40</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">chief-of-staff</span><span class="conv__label">&rarr; fleet-steward</span><span class="ms-meta">network-bot timers since the reboot · sent 09:13</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">fleet-steward</span><span class="conv__label is-ok">answered</span><span class="ms-meta">Both timers ran, exit 0 · 09:15</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">registrar</span><span class="conv__label">posted a report</span><span class="ms-meta">Stale names after the wardroom rename · 07:48</span></div></li>
+          </ol>
+        </div>
+        <div class="ask__foot"><a class="ms-btn ms-btn--quiet ms-btn--compact" href="#">Open Between staff &rsaquo;</a></div>
+
+        <h3 class="sub-head">This hub</h3>
+        <div style="max-width:520px;display:flex;flex-direction:column;gap:6px">
+          <p class="leader"><span>HUB</span><span class="leader__fill"></span><span class="leader__val">0.6.1 · pilot</span></p>
+          <p class="leader"><span>FLOORS</span><span class="leader__fill"></span><span class="leader__val">4 reporting</span></p>
+          <p class="leader"><span>PROVIDER</span><span class="leader__fill"></span><span class="leader__val">linked 12s ago</span></p>
+          <p class="leader"><span>BACKUP</span><span class="leader__fill"></span><span class="leader__val">last night 03:00</span></p>
+          <p class="leader"><span>SCREENS</span><span class="leader__fill"></span><span class="leader__val">3 drawing</span></p>
+        </div>
+      </section>
+
+      <footer class="page__foot">
+        <span class="ms-meta">mockup · not wired to anything</span>
+        <span class="ms-meta"><span class="powered"><img class="powered__mark logo-anim" src="../../hub/public/brand/favicon-animated.svg" width="16" height="16" alt="" aria-hidden="true">Powered by Switchboard</span></span>
+      </footer>
+
+    </div>
+  </main>
+  <aside class="shell__side rost" aria-label="Staff right now">
+    <h2 class="ms-label side__cap rost__cap">Staff right now</h2>
+    <div class="rost__sum"><span>3 busy</span><span>7 idle</span><span class="is-fail">1 failed</span></div>
+    <div class="stream" aria-hidden="true"></div>
+    <ol class="rost__list">
+        <li class="rost__row rost__row--busy">
+          <span class="pxwrap pxwrap--busy"><svg class="px px--sm"><use href="#px-busy"/></svg><span class="orbit orbit--sm" aria-hidden="true"><i></i></span></span>
+          <span class="rost__name">chief-of-staff</span>
+          <span class="rost__task">summing up the timer results</span>
+          <span class="rost__stat">busy 4m<span class="dashes" aria-hidden="true"></span></span>
+        </li>
+        <li class="rost__row rost__row--busy">
+          <span class="pxwrap pxwrap--busy"><svg class="px px--sm"><use href="#px-busy"/></svg><span class="orbit orbit--sm" aria-hidden="true"><i></i></span></span>
+          <span class="rost__name">operator</span>
+          <span class="rost__task" title="applying registrar-2026-12-06-names.md">applying registrar-2026-12-06-names.md</span>
+          <span class="rost__stat">busy 12m<span class="dashes" aria-hidden="true"></span></span>
+        </li>
+        <li class="rost__row rost__row--busy">
+          <span class="pxwrap pxwrap--busy"><svg class="px px--sm"><use href="#px-busy"/></svg><span class="orbit orbit--sm" aria-hidden="true"><i></i></span></span>
+          <span class="rost__name">lab-ops</span>
+          <span class="rost__task">nightly image pull</span>
+          <span class="rost__stat">busy 1m<span class="dashes" aria-hidden="true"></span></span>
+        </li>
+        <li class="rost__idle">
+          <span class="rost__idle-cap">IDLE · 7</span>
+          <span class="rost__idle-names">fleet-steward · sentinel · registrar · switchboard-lead · night-runner · wardroom-dev · vision-watch</span>
+        </li>
+        <li class="rost__row rost__row--fail">
+          <span class="pxwrap"><svg class="px px--sm px--fail"><use href="#px-fail"/></svg></span>
+          <span class="rost__name">mell0z-digest</span>
+          <span class="rost__task">stopped on its own</span>
+          <span class="rost__stat">failed 2m ago</span>
+        </li>
+    </ol>
+    <div class="rost__foot">
+      <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#">Open Staff &rsaquo;</a>
+      <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#">Add a floor…</a>
+    </div>
+  </aside>
+
+</div>
+<script src="tenant-home.js" defer></script>
+<script src="tenant-home-demo.js" defer></script>
+</body>
+</html>

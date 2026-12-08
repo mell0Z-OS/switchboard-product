@@ -2,38 +2,88 @@
 //
 // Home re-derives nothing. buildView (staff.js) already works out who is busy,
 // what waits for a decision and what was found on the floors; this turns that
-// into the four regions of the page: what needs you, the roster rail, the
-// strip the hub's own screens draw, and the few true facts about this hub.
+// into the four regions of the page: the queue of things that need you, the
+// roster rail, the strip the hub's own screens draw, and the few true facts
+// about this hub.
+
+import { buildProposals, span } from "./staff.js";
 
 const PROVIDER = { connected: "linked to mell0Z", revoked: "link revoked", none: "not linked" };
 
-const reviewText = (n) => `${n} ${n === 1 ? "thing" : "things"} found on your floors to review`;
-
-const names = (list) => (list.length > 2
-  ? `${list.slice(0, 2).join(", ")} +${list.length - 2}`
-  : list.join(", "));
+const names = (list) => (list.length > 2 ? `${list.slice(0, 2).join(", ")} +${list.length - 2}` : list.join(", "));
 
 // Every card in the rail is the same shape, busy or failed.
 const card = (m) => ({ id: m.id, name: m.name, task: m.task, state: m.state, meta: m.checkin });
 
-export function buildHome({ view, lead = null, provider = null, version = null, role = null, now = Date.now() } = {}) {
-  const attention = view.attention || [];
-  const owner = role === "owner";
+// One row of the queue. `actions` are what this person can really do from here:
+// decide (the hub's sign-off or proposal routes), peek (open it in the drawer),
+// or go (a link to the page that holds the rest).
+const row = (r) => ({ evidence: null, ref: null, tone: "", actions: [], ...r });
 
-  // Only what cannot move without a decision. Failures are the rail's job, and
-  // a member who stopped checking in is the roster's.
-  const needs = [
-    ...attention.filter((a) => a.kind === "signoff").map((a) => ({
-      kind: "signoff", id: a.id, text: a.text, meta: a.meta, canDecide: owner, href: null,
-    })),
-    ...attention.filter((a) => a.kind === "proposals").map((a) => ({
-      kind: "proposals", id: "proposals", text: a.text, meta: a.meta, canDecide: false, href: "#proposals",
-    })),
-    ...(view.review?.length ? [{
-      kind: "review", id: "review", text: reviewText(view.review.length),
-      meta: names(view.review.map((r) => r.name)), canDecide: false, href: "#staff",
-    }] : []),
-  ];
+const act = (label, kind, value, tone = "quiet") => ({ label, kind, value, tone });
+
+// What needs a person, newest blocking thing first within each kind: sign-offs
+// (oldest first, they are already waiting), then proposals (riskiest, then
+// oldest), then what was found on the floors, then today's failures.
+export function buildQueue({ view, proposals = [], role = null, now = Date.now() }) {
+  const owner = role === "owner";
+  const attention = view.attention || [];
+  const out = [];
+
+  for (const a of attention.filter((i) => i.kind === "signoff")) {
+    out.push(row({
+      id: a.id, kind: "signoff", tone: "hold",
+      cap: `Sign-off · waiting ${a.order.waiting}`,
+      text: a.text,
+      meta: [a.order.risk, a.order.meta].filter(Boolean).join(" · "),
+      evidence: a.order.message || null,
+      actions: owner
+        ? [act("Send", "signoff", `${a.id}:yes`, "secondary"), act("Decline", "signoff", `${a.id}:no`)]
+        : [act("The owner decides", "none", null)],
+    }));
+  }
+
+  const waiting = buildProposals(proposals).needs;
+  for (const p of waiting) {
+    out.push(row({
+      id: p.id, kind: "proposal",
+      cap: `Proposal · ${p.author || "unsigned"} · ${p.risk ? `${p.risk} risk` : "risk not stated"}`,
+      text: p.title,
+      meta: `floor ${p.machine} · written ${span(now - p.updatedAt)} ago${p.stage === "changed" ? " · rewritten since you decided" : ""}`,
+      ref: { kind: "proposal", id: p.id },
+      actions: owner
+        ? [act("Approve", "decide", `${p.id}:yes`, "secondary"), act("Decline", "decide", `${p.id}:no`), act("Read it", "peek", p.id)]
+        : [act("Read it", "peek", p.id, "secondary")],
+    }));
+  }
+
+  if (view.review?.length) {
+    out.push(row({
+      id: "review", kind: "review",
+      cap: `Review · found on your floors`,
+      text: `${view.review.length} ${view.review.length === 1 ? "thing" : "things"} nobody has decided about`,
+      meta: names(view.review.map((r) => r.name)),
+      actions: [act("Decide", "go", "#staff", "secondary")],
+    }));
+  }
+
+  for (const f of attention.filter((i) => i.kind === "failed")) {
+    out.push(row({
+      id: f.order.id, kind: "failed", tone: "fail",
+      cap: `Not done · ${f.order.waiting} ago`,
+      text: `${f.order.agentName} ${f.order.failedText}`,
+      meta: f.order.meta,
+      evidence: f.order.output || null,
+      actions: [act("Open the log", "go", "#staff", "secondary")],
+    }));
+  }
+
+  return out;
+}
+
+export function buildHome({ view, proposals = [], lead = null, provider = null, version = null, role = null, now = Date.now() } = {}) {
+  const attention = view.attention || [];
+  const queue = buildQueue({ view, proposals, role, now });
 
   const staff = (view.floors || []).flatMap((f) => f.staff || []);
   const failed = attention.filter((a) => a.kind === "failed").map((a) => ({
@@ -41,15 +91,18 @@ export function buildHome({ view, lead = null, provider = null, version = null, 
   }));
   const busy = staff.filter((m) => m.state === "Busy").map(card);
   const idle = staff.filter((m) => m.state !== "Busy" && !m.out).map((m) => ({ id: m.id, name: m.name }));
+  // Staff who have not checked in. Without them a hub whose floors are all
+  // quiet reads "0 busy 0 idle" and looks empty when nine people are enrolled.
+  const out = staff.filter((m) => m.out).map((m) => ({ id: m.id, name: m.name }));
   const roster = {
-    busy, idle, failed,
-    counts: { busy: busy.length, idle: idle.length, failed: failed.length },
+    busy, idle, out, failed,
+    counts: { busy: busy.length, idle: idle.length, out: out.length, failed: failed.length },
     // With no floors at all the rail says so rather than showing an empty list.
     note: (view.floors || []).length ? null : view.summary,
   };
 
   const strip = {
-    mark: needs.length || failed.length ? "!" : "OK",
+    mark: queue.length ? "!" : "OK",
     busy: busy.length, idle: idle.length, failed: failed.length,
   };
 
@@ -59,9 +112,9 @@ export function buildHome({ view, lead = null, provider = null, version = null, 
     { label: "FLOORS", value: places.length ? `${open} of ${places.length} open` : "none yet" },
     { label: "PROVIDER", value: PROVIDER[provider?.state] || PROVIDER.none },
     { label: "LEAD", value: lead?.name || "not chosen yet" },
-    // The hub's version only reaches an owner, through /api/settings.
+    // The hub's version, from the health route every page can read.
     ...(version ? [{ label: "HUB", value: version }] : []),
   ];
 
-  return { needs, roster, strip, hub };
+  return { queue, roster, strip, hub };
 }

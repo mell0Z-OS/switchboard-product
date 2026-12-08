@@ -2,13 +2,18 @@
 // staff.js decides what to show; this file draws it and talks to the hub.
 
 import { buildView, buildDirectory, buildLedger, buildProposals, initials, livePanel, liveRun, RISKS, span } from "/staff.js";
+import { buildHome } from "/home.js";
+import { watch as watchHeadings } from "/scramble.js";
 import { buildThread, formatText, buildHandoffLines, textKept } from "/conversation.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 
-const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), openMenus: new Set(), tab: "staff", proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
-const TABS = { staff: "Staff", conversation: "Conversation", proposals: "Proposals", decisions: "Decisions", org: "Directory", settings: "Settings" };
+const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), openMenus: new Set(), tab: "home", archive: "proposals", queueAt: 0, proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
+// Four tabs are in the bar; Conversation and Directory keep working as
+// destinations (Home and Archive link to them) but no longer cost a slot.
+const TABS = { home: "Home", staff: "Staff", archive: "Archive", conversation: "Conversation", org: "Directory", settings: "Settings" };
+const TAB_ALIAS = { proposals: "archive", decisions: "archive" };
 let siteName = "Switchboard";
 let data = null; // { agents, floors, commands, now, at }
 let me = null;
@@ -22,6 +27,8 @@ const openProposals = new Set();
 let ledger = null; // { lines, more, staff, older } from /api/ledger; older is true once "Show older" was used
 let ledgerDrawn = "";
 let liveDrawn = "";
+let hubVersion = null; // from /_health, for the "This hub" rows
+let queue = []; // the Home queue as buildHome last built it
 
 const REVOKED = "Your provider has revoked this hub. It has stopped checking in. Enrol again with a new install code.";
 
@@ -461,10 +468,27 @@ function draw() {
   drawDirectory(now);
   drawProposals(now);
   drawLive(now);
+  drawHome(now);
 
-  $("attention").hidden = view.attention.length === 0;
-  $("attention-head").textContent = `Needs your attention · ${view.attention.length}`;
-  patch($("attention-list"), view.attention.map(attentionItem));
+  // Home's queue owns every decision. Staff keeps what is only Staff's — who
+  // has stopped checking in — and one line for the rest, so the same cards are
+  // not read twice on two tabs.
+  const silent = view.attention.filter((a) => a.kind === "out");
+  // The same number Home's badge shows: drawHome has just rebuilt the queue.
+  const decisions = queue.length;
+  $("attention").hidden = !silent.length && !decisions;
+  $("attention-head").textContent = silent.length
+    ? `Not checking in · ${silent.length}` : "Not checking in";
+  patch($("attention-list"), [
+    decisions ? h("div", { class: "ms-cmd ms-cmd--warn" },
+      pill("ms-pill--warn ms-pill--solid", "ms-glyph--bang", "Decide", "!"),
+      h("div", { class: "ms-cmd__body" },
+        h("span", { class: "ms-cmd__what" }, `${decisions} ${decisions === 1 ? "thing needs" : "things need"} you`),
+        h("span", { class: "ms-meta" }, "sign-offs, proposals and anything that did not run")),
+      h("div", { class: "ms-cmd__actions" },
+        h("a", { class: "ms-btn ms-btn--primary ms-btn--compact", href: "#home" }, "Open Home"))) : null,
+    ...silent.map(attentionItem),
+  ]);
 
   $("review").hidden = view.review.length === 0;
   $("review-head").textContent = `To review · ${view.review.length}`;
@@ -691,9 +715,8 @@ $("view-proposals").addEventListener("toggle", (event) => {
   else openProposals.delete(id);
 }, true);
 
-$("view-proposals").addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-decide]");
-  if (!button) return;
+// Approve or decline a proposal, from the Archive tab or the peek drawer.
+async function decideProposal(button) {
   const id = button.dataset.decide;
   const approve = button.dataset.approve === "yes";
   // Reversing a decision already sent to the floor is asked about first.
@@ -708,6 +731,11 @@ $("view-proposals").addEventListener("click", async (event) => {
     return flash("The hub did not take that. Try again.", true);
   }
   refresh();
+}
+
+$("view-proposals").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-decide]");
+  if (button) decideProposal(button);
 });
 
 function drawDirectory(now) {
@@ -737,30 +765,348 @@ function drawDirectory(now) {
     : [h("p", { class: "ms-meta" }, "No floors yet.")]));
 }
 
+// ---- home ----
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// One of the panels' own pixel figures, from the <symbol>s in index.html.
+function px(symbol, classes) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", `px ${classes}`);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `#${symbol}`);
+  svg.append(use);
+  return svg;
+}
+
+const busyFigure = (size = "md") => h("span", { class: "pxwrap pxwrap--busy" },
+  px("px-busy", `px--${size}`), h("span", { class: `orbit${size === "sm" ? " orbit--sm" : ""}`, "aria-hidden": "true" }, h("i", {})));
+
+const BAD_STATES = ["could not start", "failed", "refused", "declined", "expired"];
+const stateClass = (state) => BAD_STATES.includes(state) ? "is-fail"
+  : /^waiting/.test(state) || state === "held" ? "is-warn"
+    : state === "done" ? "is-ok" : "";
+
+// One handoff between staff: who, what, how it ended, when.
+const handoffRow = (l, key, ref = null) => h("li", { class: "feed__line", "data-key": key },
+  h("div", { class: "feed__row" },
+    h("b", { class: "feed__who" }, l.who),
+    h("span", { class: "feed__what" }, h("span", { class: "feed__verb" }, l.verb), l.title ? ` \u00b7 ${l.title}` : ""),
+    h("span", { class: `conv__label ${stateClass(l.state)}` }, l.state),
+    h("span", { class: "ms-meta feed__time" }, l.time),
+    ref),
+  refText(l.ref));
+
+// ---- the queue ----
+
+const BTN = { secondary: "ms-btn--secondary", quiet: "ms-btn--quiet" };
+
+// One action on a queue row. Everything it offers is something the hub can
+// really do: sign off, decide a proposal, peek at it, or go to the page.
+function queueAction(a) {
+  if (a.kind === "none") return h("span", { class: "q__meta" }, a.label);
+  if (a.kind === "go") return h("a", { class: `ms-btn ${BTN[a.tone]} ms-btn--compact`, href: a.value }, a.label);
+  const cls = `ms-btn ${BTN[a.tone]} ms-btn--compact`;
+  if (a.kind === "peek") return h("button", { type: "button", class: cls, "data-peek": a.value }, a.label);
+  const [id, yes] = a.value.split(":");
+  const attrs = a.kind === "signoff" ? decideAttrs(id) : { "data-decide": id };
+  return h("button", { type: "button", class: cls, ...attrs, "data-approve": yes }, a.label);
+}
+
+const queueRow = (r, i) => h("div", {
+  class: `q__row${r.tone ? ` q__row--${r.tone}` : ""}`, "data-key": r.id,
+  role: "listitem", tabindex: i === 0 ? "0" : "-1", "data-queue-row": r.id,
+},
+  h("div", { class: "q__top" },
+    h("span", { class: "pxwrap" }, px(r.tone === "fail" ? "px-fail" : "px-idle", `px--sm${r.tone === "fail" ? " px--fail" : ""}`)),
+    h("div", { class: "q__col" },
+      h("div", { class: "q__kind" }, r.cap),
+      h("p", { class: "q__what" }, r.text),
+      h("span", { class: "q__meta" }, r.meta)),
+    h("div", { class: "q__act" }, r.actions.map(queueAction))),
+  r.evidence ? h("div", { class: "q__rule", "aria-hidden": "true" }) : null,
+  r.evidence ? h("div", { class: "q__more" }, h("pre", { class: "q__ev" }, r.evidence)) : null);
+
+const glassCard = (c) => h("div", { class: "glass", "data-key": c.id },
+  c.state === "Busy" ? busyFigure() : h("span", { class: "pxwrap" }, px("px-idle", "px--md")),
+  h("h3", { class: "glass__name" }, c.name),
+  h("div", { class: "glass__rule", "aria-hidden": "true" }),
+  h("p", { class: "glass__task" }, c.task),
+  h("div", { class: "glass__foot" }, h("b", {}, c.meta),
+    c.state === "Busy" ? h("span", { class: "dashes", "aria-hidden": "true" }) : null));
+
+const rosterRow = (m) => h("li", { class: "rost__row", "data-key": m.id },
+  busyFigure("sm"),
+  h("span", { class: "rost__name" }, m.name),
+  h("span", { class: "rost__task", title: m.task }, m.task),
+  h("span", { class: "rost__stat" }, m.meta, h("span", { class: "dashes", "aria-hidden": "true" })));
+
+function drawHome(now) {
+  // The rail shows everyone, whatever the Staff tab is filtered to.
+  const view = buildView({ ...data, proposals: proposals || [], now, filter: "all", query: "" });
+  const home = buildHome({
+    view, proposals: proposals || [], lead: conv.lead, provider: providerLink,
+    version: hubVersion, role: me?.role, now,
+  });
+  queue = home.queue;
+
+  $("home-title").textContent = siteName;
+  $("home-summary").replaceChildren(view.summary, h("span", { class: "caret", "aria-hidden": "true" }));
+  $("home-floor").hidden = !owner();
+
+  // One atomic status, not a bare number: "3 waiting on you".
+  $("needs-count").hidden = !home.queue.length;
+  $("needs-count").textContent = String(home.queue.length);
+  $("needs-count").setAttribute("aria-label", `${home.queue.length} waiting on you`);
+  $("h-needs").textContent = home.queue.length ? `Needs you \u00b7 ${home.queue.length}` : "Needs you";
+  $("home-queue-none").hidden = home.queue.length > 0;
+  $("q-keys").hidden = home.queue.length === 0;
+  patch($("home-queue"), home.queue.map(queueRow));
+
+  const cards = home.roster.busy.length
+    ? home.roster.busy.map(glassCard)
+    : [h("p", { class: "quiet" }, home.roster.note || "Nobody is working right now.")];
+  patch($("home-cards"), cards);
+
+  patch($("home-hub"), home.hub.map((r) => h("p", { class: "leader" },
+    h("span", {}, r.label), h("span", { class: "leader__fill", "aria-hidden": "true" }),
+    h("span", { class: "leader__val" }, r.value))));
+
+  const feed = conv.feed || [];
+  const lines = buildHandoffLines(feed, { now });
+  const last = lines.slice(-5);
+  patch($("home-feed"), last.length
+    ? last.map((l, i) => handoffRow(l, `${feed[lines.length - last.length + i]?.at}|${l.who}|${l.verb}|${l.title}`))
+    : [h("li", { class: "quiet" }, "No handoffs in the last day.")]);
+
+  const s = home.strip;
+  $("home-strip-ok").textContent = s.mark;
+  $("home-strip-ok").classList.toggle("is-fail", s.mark === "!");
+  $("home-strip-busy").textContent = String(s.busy);
+  $("home-strip-idle").textContent = String(s.idle);
+  $("home-strip-failed").textContent = String(s.failed);
+
+  const r = home.roster;
+  patch($("home-rost-sum"), [
+    h("span", {}, `${r.counts.busy} busy`),
+    h("span", {}, `${r.counts.idle} idle`),
+    r.counts.out ? h("span", { class: "quiet" }, `${r.counts.out} out`) : null,
+    r.counts.failed ? h("span", { class: "is-fail" }, `${r.counts.failed} failed`) : null,
+  ]);
+  // Failures live in the queue, where they can be acted on. The rail keeps the
+  // count so the number is still glanceable, and does not print the row twice.
+  patch($("home-rost-list"), [
+    ...r.busy.map(rosterRow),
+    r.idle.length ? h("li", { class: "rost__idle" },
+      h("span", { class: "rost__idle-cap" }, `IDLE \u00b7 ${r.idle.length}`),
+      h("span", { class: "rost__idle-names" }, r.idle.map((m) => m.name).join(" \u00b7 "))) : null,
+    r.out.length ? h("li", { class: "rost__idle" },
+      h("span", { class: "rost__idle-cap" }, `OUT \u00b7 ${r.out.length}`),
+      h("span", { class: "rost__idle-names" }, r.out.map((m) => m.name).join(" \u00b7 "))) : null,
+    !r.busy.length && !r.idle.length && !r.out.length && !r.failed.length
+      ? h("li", { class: "rost__idle" }, h("span", { class: "rost__idle-names" }, r.note || "No staff yet.")) : null,
+  ]);
+}
+
+// The thread on Home: the last few lines of the same conversation, with the
+// same empty states the tab shows. Saying something goes through the composer.
+function drawHomeThread(now) {
+  const leadName = conv.lead?.name || null;
+  $("h-ask").textContent = `Ask ${leadName || "the lead"}`;
+  if (!conv.items) return;
+  const all = buildThread(conv.items, { leadName, now, role: me?.role });
+  const lines = all.slice(-4);
+  $("home-scroll").hidden = !lines.length;
+  keepBottom($("home-scroll"), () => patch($("home-thread"), lines.map(threadLine)));
+  patch($("home-empty"), [!conv.lead
+    ? empty("No lead yet", owner() ? "Choose a lead in Settings to talk to one member of staff who can delegate." : "The owner has not chosen a lead yet.",
+      owner() ? h("a", { class: "ms-btn ms-btn--primary", href: "#settings" }, "Open Settings") : null)
+    : !lines.length ? empty("Nothing said yet", `Ask ${leadName} a question or tell them what to do. They can hand work to other staff, and you see it here.`) : null]);
+  $("home-hint").hidden = !conv.lead || !conv.busy;
+  $("home-hint").textContent = conv.busy ? `${leadName} is working. A new message waits its turn and goes when they finish.` : "";
+  $("home-ask-foot").hidden = !lines.length;
+  $("home-ask-count").textContent = all.length > lines.length ? `last ${lines.length} lines of ${all.length}` : `${all.length} ${all.length === 1 ? "line" : "lines"}`;
+  $("home-ask-sub").hidden = Boolean(!conv.lead);
+}
+
+$("home-memo").addEventListener("click", () => $("memo-open").click());
+$("home-floor").addEventListener("click", () => $("floor-open").click());
+
+$("view-home").addEventListener("click", async (event) => {
+  const peek = event.target.closest("[data-peek]");
+  if (peek) return openPeek(peek.dataset.peek);
+  const decide = event.target.closest("[data-signoff]");
+  if (decide) {
+    await signoff(decide);
+    return pollConversation();
+  }
+  // The handoffs link opens the Conversation tab on Between staff.
+  if (event.target.closest("#home-feed-link")) conv.view = "between";
+});
+
+// ---- the queue's keyboard ----
+
+// Single keys only while the queue itself has focus, so they never steal a
+// keystroke from a text field or from someone using the rest of the page.
+$("home-queue").addEventListener("keydown", (event) => {
+  const rows = [...$("home-queue").querySelectorAll("[data-queue-row]")];
+  const here = event.target.closest("[data-queue-row]");
+  const at = rows.indexOf(here);
+  if (at < 0) return;
+  const move = (to) => {
+    const next = rows[Math.max(0, Math.min(rows.length - 1, to))];
+    if (!next) return;
+    for (const r of rows) r.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+  };
+  const press = (sel) => here.querySelector(sel)?.click();
+  // Enter reads; it never decides. A selector list would take whichever button
+  // came first in the row, and on a proposal that is Approve.
+  const open = () => (here.querySelector("[data-peek]") || here.querySelector("a"))?.click();
+  switch (event.key) {
+    case "j": case "ArrowDown": event.preventDefault(); return move(at + 1);
+    case "k": case "ArrowUp": event.preventDefault(); return move(at - 1);
+    case "Enter": event.preventDefault(); return open();
+    case "y": event.preventDefault(); return press('[data-approve="yes"]');
+    case "n": event.preventDefault(); return press('[data-approve="no"]');
+    default:
+  }
+});
+
+// ---- the peek drawer ----
+
+// A proposal read without leaving the page. The decide buttons carry the same
+// data-decide the Archive tab uses, so one handler serves both.
+function openPeek(id) {
+  const p = (proposals || []).find((x) => x.id === id);
+  if (!p) return flash("That proposal is no longer on the floor.", true);
+  const stage = p.decision ? (p.changedSinceDecided ? "changed" : p.decision) : "waiting";
+  $("peek-cap").textContent = `Proposal \u00b7 ${p.author || "unsigned"} \u00b7 ${p.risk ? `${p.risk} risk` : "risk not stated"}`;
+  $("peek-title").textContent = p.title;
+  $("peek-meta").textContent = `${p.file} \u00b7 floor ${p.machine} \u00b7 written ${span(hubNow() - p.updatedAt)} ago`;
+  patch($("peek-body"), [h("pre", {}, p.body)]);
+  const asking = stage === "waiting" || stage === "changed";
+  patch($("peek-act"), owner() && asking
+    ? [h("button", { type: "button", class: "ms-btn ms-btn--primary", "data-decide": p.id, "data-approve": "yes" }, "Approve"),
+      h("button", { type: "button", class: "ms-btn ms-btn--secondary", "data-decide": p.id, "data-approve": "no" }, "Decline"),
+      h("span", { class: "ms-spacer" }),
+      h("span", { class: "ms-meta" }, "Approving sends it back to the floor")]
+    : [h("span", { class: "ms-meta" }, owner() ? `Already ${p.decision}.` : "The owner decides."),
+      h("span", { class: "ms-spacer" }),
+      h("a", { class: "ms-btn ms-btn--quiet ms-btn--compact", href: "#proposals" }, "Open Archive \u203a")]);
+  $("peek").showModal();
+}
+
+$("peek-close").addEventListener("click", () => $("peek").close());
+$("peek").addEventListener("click", async (event) => {
+  const decide = event.target.closest("[data-decide]");
+  if (!decide) return;
+  await decideProposal(decide);
+  $("peek").close();
+});
+
+// ---- ask the lead from anywhere ----
+
+// "/" opens the composer over whatever page you are on, unless you are typing.
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")
+  || document.activeElement?.isContentEditable;
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (!me || typing() || $("peek").open || $("ask-anywhere").open) return;
+  event.preventDefault();
+  openAsk();
+});
+
+function openAsk() {
+  const name = conv.lead?.name || "the lead";
+  $("ask-anywhere-cap").textContent = `Ask ${name}`;
+  $("ask-anywhere-label").textContent = `Message ${name}`;
+  $("ask-anywhere-busy").textContent = conv.busy ? `${name} is working \u2014 this waits its turn` : "";
+  $("ask-anywhere").showModal();
+  $("ask-anywhere-text").focus();
+}
+
+$("ask-anywhere-text").addEventListener("keydown", async (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    const said = $("ask-anywhere-text").value.trim();
+    if (!said) return;
+    $("ask-anywhere-text").value = "";
+    $("ask-anywhere").close();
+    await sendToLead(said);
+  }
+});
+
+// ---- the reply dock ----
+
+// The lead's newest reply, wherever you are. It is a status, not a dialog: it
+// never takes focus, and it closes itself once you have been shown it on Home.
+let dockSeq = 0;
+function drawDock() {
+  const last = [...(conv.items || [])].reverse().find((i) => i.kind === "reply" || i.kind === "answer");
+  if (!last || last.seq === dockSeq) return;
+  if (ui.tab === "home" || !conv.lead) return;
+  dockSeq = last.seq;
+  $("dock-who").textContent = `${(last.whoName || conv.lead.name).toUpperCase()} \u00b7 ${new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  $("dock-text").textContent = last.text || "";
+  $("dock").hidden = false;
+  document.body.classList.add("has-dock");
+}
+
+const closeDock = () => {
+  $("dock").hidden = true;
+  document.body.classList.remove("has-dock");
+};
+$("dock-dismiss").addEventListener("click", closeDock);
+$("dock-reply").addEventListener("click", () => { closeDock(); openAsk(); });
+
 // ---- tabs ----
 
 function showTab(tab) {
-  ui.tab = TABS[tab] ? tab : "staff";
+  // #proposals and #decisions are where Archive's two halves live.
+  if (TAB_ALIAS[tab]) { ui.archive = tab; tab = TAB_ALIAS[tab]; }
+  ui.tab = TABS[tab] ? tab : "home";
+  // A drawer or the composer belongs to the page it was opened from: leaving
+  // that page closes it rather than stranding it over the next one.
+  if ($("peek").open) $("peek").close();
+  if ($("ask-anywhere").open) $("ask-anywhere").close();
   for (const a of document.querySelectorAll("[data-tab]")) {
     if (a.dataset.tab === ui.tab) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
+  $("view-home").hidden = ui.tab !== "home";
   $("view-staff").hidden = ui.tab !== "staff";
   $("view-conversation").hidden = ui.tab !== "conversation";
   $("view-org").hidden = ui.tab !== "org";
-  $("view-proposals").hidden = ui.tab !== "proposals";
-  $("view-decisions").hidden = ui.tab !== "decisions";
+  $("view-archive").hidden = ui.tab !== "archive";
+  $("view-proposals").hidden = ui.archive !== "proposals";
+  $("view-decisions").hidden = ui.archive !== "decisions";
+  for (const b of $("archive-switch").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.archive === ui.archive));
   $("view-settings").hidden = ui.tab !== "settings";
   $("staff-actions").hidden = ui.tab !== "staff";
-  $("page-title").textContent = TABS[ui.tab];
+  // Home carries its own head, inside the grid, so the shared one steps aside.
+  $("page-head").hidden = ui.tab === "home";
+  // The terminal treatment is Home's alone, so the page head follows the tab.
+  document.body.dataset.tab = ui.tab;
+  $("page-title").textContent = ui.tab === "home" ? siteName : TABS[ui.tab];
   document.title = `${TABS[ui.tab]} · ${siteName}`;
   if (ui.tab === "settings" && me) loadSettings();
-  if (ui.tab === "decisions" && me) loadLedger().catch(() => null);
-  if (ui.tab === "proposals" && data) drawProposals(data.now + (Date.now() - data.at));
-  if (ui.tab === "conversation") pollConversation();
-  else stopConversation();
+  if (ui.tab === "archive" && ui.archive === "decisions" && me) loadLedger().catch(() => null);
+  if (ui.tab === "archive" && ui.archive === "proposals" && data) drawProposals(data.now + (Date.now() - data.at));
+  // Every tab polls the thread: the reply dock only works if the hub keeps
+  // reading the conversation while you are somewhere else.
+  pollConversation();
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+
+$("archive-switch").addEventListener("click", (event) => {
+  const which = event.target.closest("[data-archive]")?.dataset.archive;
+  if (!which || which === ui.archive) return;
+  location.hash = which;
+});
 
 // ---- controls ----
 
@@ -1148,12 +1494,20 @@ function stopConversation() {
 async function pollConversation() {
   clearTimeout(conv.timer);
   const seq = ++conv.seq;
-  if (!me || ui.tab !== "conversation" || document.hidden) return;
+  if (!me || document.hidden) return;
+  // "Between staff" is the one view that does not need the thread.
+  const between = ui.tab === "conversation" && conv.view === "between";
   try {
-    if (conv.view === "thread") {
+    if (!between) {
       const out = await api("/api/conversation");
       if (seq !== conv.seq) return;
       Object.assign(conv, { items: out.items, lead: out.lead, busy: out.busy });
+      if (ui.tab === "home") {
+        const since = String(Math.round(hubNow() - RANGES["24h"]));
+        const feed = await api(`/api/handoffs?since=${since}`).catch(() => null);
+        if (seq !== conv.seq) return;
+        if (feed) conv.feed = feed.items;
+      }
     } else {
       const q = new URLSearchParams({ since: String(Math.round(hubNow() - RANGES[conv.range])) });
       if (conv.staff) q.set("staff", conv.staff);
@@ -1267,13 +1621,17 @@ function keepBottom(box, draw) {
 }
 
 function drawConversation() {
+  const now = hubNow();
+  drawDock();
+  if (ui.tab === "home") return drawHomeThread(now);
+  // Other tabs read the thread only to feed the dock; nothing of theirs shows it.
+  if (ui.tab !== "conversation") return;
   const leadName = conv.lead?.name || null;
   $("conv-switch-thread").textContent = `You and ${leadName || "the lead"}`;
   for (const b of $("conv-switch").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.conv === conv.view));
   $("conv-thread-pane").hidden = conv.view !== "thread";
   $("conv-between-pane").hidden = conv.view !== "between";
   $("conv-fresh").hidden = conv.view !== "thread" || !conv.lead;
-  const now = hubNow();
   if (conv.view === "thread" && conv.items) {
     const lines = buildThread(conv.items, { leadName, now, role: me?.role });
     $("conv-scroll").hidden = !lines.length;
@@ -1308,15 +1666,9 @@ function drawFeed(now) {
     const base = `${conv.feed[i].at}|${l.who}|${l.verb}|${l.title}`;
     const n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
-    const bad = ["could not start", "failed", "refused", "declined", "expired"].includes(l.state);
-    return h("li", { class: "feed__line", "data-key": `${base}#${n}` },
-      h("div", { class: "feed__row" },
-        h("b", { class: "feed__who" }, l.who),
-        h("span", { class: "feed__what" }, h("span", { class: "feed__verb" }, l.verb), l.title ? ` · ${l.title}` : ""),
-        h("span", { class: `conv__label ${bad ? "is-fail" : /^waiting/.test(l.state) || l.state === "held" ? "is-warn" : l.state === "done" ? "is-ok" : ""}` }, l.state),
-        h("span", { class: "ms-meta feed__time" }, l.time),
-        l.ref ? refButton(l.ref, l.ref.kind === "report" ? "the report" : l.ref.kind === "proposal" ? "the proposal" : "the answer") : h("span", { class: "conv__more-gap" })),
-      refText(l.ref));
+    return handoffRow(l, `${base}#${n}`, l.ref
+      ? refButton(l.ref, l.ref.kind === "report" ? "the report" : l.ref.kind === "proposal" ? "the proposal" : "the answer")
+      : h("span", { class: "conv__more-gap" }));
   });
   keepBottom($("feed-scroll"), () => patch($("feed-list"), rows.length ? rows
     : [h("li", { class: "feed__empty" }, empty("Nothing handed off", conv.staff
@@ -1392,34 +1744,48 @@ $("view-conversation").addEventListener("click", async (event) => {
   drawConversation();
 });
 
-$("conv-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  // Enter again while the first send is on its way must not send it twice.
-  if ($("conv-send").disabled) return;
-  const text = $("conv-text").value.trim();
-  if (!text) return;
-  $("conv-send").disabled = true;
+// One way to say something to the lead: the Conversation tab's composer, and
+// the one "/" opens over any page.
+async function sendToLead(said) {
   try {
-    const res = await fetch("/api/conversation", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    const res = await fetch("/api/conversation", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: said }) });
     const out = await res.json().catch(() => ({}));
-    if (res.status === 403 && out.error === "forbidden") return showSignIn("You were signed out. Sign in again.");
-    if (!res.ok) return flash(CONV_ERRORS[out.error] || "The hub did not take that. Try again.", true);
-    $("conv-text").value = "";
+    if (res.status === 403 && out.error === "forbidden") return showSignIn("You were signed out. Sign in again."), false;
+    if (!res.ok) return flash(CONV_ERRORS[out.error] || "The hub did not take that. Try again.", true), false;
     conv.forceBottom = true;
     pollConversation();
+    return true;
   } catch {
     flash("The hub did not answer. Nothing was sent.", true);
-  } finally {
-    $("conv-send").disabled = false;
+    return false;
   }
-});
+}
 
-// Enter sends; Shift+Enter starts a new line.
-$("conv-text").addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-  event.preventDefault();
-  $("conv-form").requestSubmit();
-});
+// The composer on the Conversation tab.
+function wireComposer(form, text, send) {
+  $(form).addEventListener("submit", async (event) => {
+    event.preventDefault();
+    // Enter again while the first send is on its way must not send it twice.
+    if ($(send).disabled) return;
+    const said = $(text).value.trim();
+    if (!said) return;
+    $(send).disabled = true;
+    try {
+      if (await sendToLead(said)) $(text).value = "";
+    } finally {
+      $(send).disabled = false;
+    }
+  });
+
+  // Enter sends; Shift+Enter starts a new line.
+  $(text).addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    $(form).requestSubmit();
+  });
+}
+
+wireComposer("conv-form", "conv-text", "conv-send");
 
 $("conv-fresh").addEventListener("click", async () => {
   try {
@@ -1671,6 +2037,9 @@ async function start() {
     $("density").querySelector(`[data-density="${saved}"]`)?.click();
   } catch { /* storage blocked */ }
 
+  const health = await fetch("/_health").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  hubVersion = health?.version || null;
+
   const site = await api("/api/site").catch(() => ({ name: null }));
   setupNeeded = site.setupNeeded === true;
   const name = site.name || "Switchboard";
@@ -1685,6 +2054,8 @@ async function start() {
   $("foot-site").textContent = name;
   siteName = name;
   showTab(location.hash.slice(1));
+  // Titles and headings resolve with a scramble, and again when one changes.
+  watchHeadings();
 
   try {
     showApp(await api("/api/me"));

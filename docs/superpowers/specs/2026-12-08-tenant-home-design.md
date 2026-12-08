@@ -117,8 +117,10 @@ and will be corrected when it resumes.
   composer and its order cards, including Send and Decline. Full history is one
   link away. With no lead set, it says how to set one, as the tab does.
 - **What is happening** holds the last five handoffs from Between staff, and
-  **This hub**: floors reporting, provider link, lead, and (owner only) the
-  hub's version — each as a dotted leader line, as the screens' self-test draws.
+  **This hub**: floors reporting, provider link, lead, and the hub's version —
+  each as a dotted leader line, as the screens' self-test draws. The version
+  comes from `/_health`, which every signed-in person can read, so it is shown
+  to everyone rather than to the owner alone.
 - **The roster rail** (right, 300px) is the glass as a list. Below 1200px it is
   gone and the page is option B.
 
@@ -206,3 +208,32 @@ length as its target, so nothing reflows.
 - Exact ids, CSS class names and where the shared thread rendering is factored.
 - Empty-state wording, in the product's voice.
 - How many thread lines Home shows if 8 proves wrong in use.
+
+## Second pass: one decision queue (chosen by Ethan, 2026-12-08)
+
+The first build put Home next to the tabs it drew from, and the same four
+cards could be read on Home and on Staff. Ethan asked for less clicking
+between tabs and less scrolling past what is not wanted now, and chose all
+four directions plus folding the nav to four tabs. What that changed:
+
+- **Four tabs.** Home · Staff · Archive · Settings. `#proposals` and
+  `#decisions` are the two halves of Archive, reached by a segmented control;
+  Directory and Between staff are links inside the page that owns them, not
+  tabs. Old links still work: the hash aliases into Archive.
+- **One decision queue.** Home's "Needs you" is the only list of things
+  waiting on a person: sign-offs first (oldest first, they are already
+  waiting), then proposals riskiest-then-oldest, then what was found on the
+  floors, then the day's failures. Each row carries its own evidence and the
+  actions that person can really take. `j`/`k` move, `enter` reads, `y`/`n`
+  decide — only while a row has focus, never as global single keys.
+- **Staff keeps only what is Staff's.** Its list is now "Not checking in",
+  with one line pointing at Home for the decisions. The same card is never
+  drawn on two tabs.
+- **Peek drawer.** Reading a proposal opens a `<dialog>` over the page it was
+  asked from, with Approve and Decline in its footer. No tab change to decide.
+- **Ask from anywhere.** `/` opens the composer over any page, and the lead's
+  answer arrives as a dock at the foot of whatever page is open, with Reply
+  and Dismiss. Every tab polls the thread so the dock can fire.
+- **The rail counts who is out.** A hub whose floors are all quiet read
+  "0 busy 0 idle" and looked empty; it now says how many are enrolled but not
+  checking in, and names them.
