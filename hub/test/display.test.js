@@ -1,0 +1,513 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DisplayFeed } from "../src/display.js";
+import { Auth } from "../src/auth.js";
+import { openDb } from "../src/db.js";
+import { InstallRun } from "../src/install-run.js";
+import { Registry } from "../src/registry.js";
+import { Site } from "../src/site.js";
+import { ISSUES } from "../../shared/install-report.js";
+
+// A feed over stub registry, auth, install and site: plain objects whose
+// fixtures a test changes between refreshes, and a clock the test moves.
+function rig(size) {
+  const fx = {
+    agents: [],
+    commands: [],
+    floors: [],
+    install: { phase: "reach", events: ["power", "link", "scan", "reach"], issues: [], devices: [], complete: false },
+    site: "Mellon Household",
+  };
+  const clock = { now: 1_000_000 };
+  const feed = new DisplayFeed({
+    registry: { agents: () => ({ agents: fx.agents }), history: () => ({ commands: fx.commands }) },
+    auth: { floors: () => fx.floors },
+    install: { view: () => fx.install },
+    site: { name: () => fx.site },
+    version: "0.4.0",
+    clock: () => clock.now,
+    ...(size ? { size } : {}),
+  });
+  return { fx, clock, feed };
+}
+
+const agent = (name, machine, extra = {}) => ({
+  id: `${machine}/${name.toLowerCase()}`,
+  machine,
+  name,
+  status: "running",
+  assignments: [],
+  detail: null,
+  ...extra,
+});
+const session = (id, title, status) => ({ id, title, status });
+const issue = (code) => ({ code, text: ISSUES[code].text });
+const failed = (id, output, extra = {}) => ({
+  id,
+  agentId: "service-bot/researcher",
+  agentName: "Researcher",
+  machine: "service-bot",
+  action: "restart",
+  state: "failed",
+  createdAt: 1,
+  finishedAt: 2,
+  output,
+  ...extra,
+});
+const order = (action, createdAt, agentId = "pc/indexer") => ({ id: `cmd_${action}_${createdAt}`, agentId, agentName: "Indexer", machine: "pc", action, state: "done", createdAt, finishedAt: createdAt + 1, output: "ok" });
+
+test("first refresh emits nothing", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "drafting Q4 summary", "busy")] })];
+  fx.commands = [failed("c1", "boom")];
+  fx.install = { ...fx.install, issues: [issue("no_link")] };
+  feed.refresh(clock.now);
+  const body = feed.view(0, clock.now);
+  assert.equal(body.events.length, 0);
+  assert.equal(body.next, 1);
+});
+
+test("assignment going busy fires task_started", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "drafting Q4 summary", "idle")] })];
+  feed.refresh(clock.now);
+  clock.now += 5_000;
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "drafting Q4 summary", "busy")] })];
+  const { events, next } = feed.view(0, clock.now);
+  assert.deepEqual(events[0], { seq: 1, at: clock.now, kind: "task_started", agent: "Researcher", machine: "service-bot", task: "drafting Q4 summary" });
+  assert.equal(events.length, 1);
+  assert.equal(next, 2);
+});
+
+test("new busy assignment fires; staying busy does not fire again", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "first", "busy")] })];
+  feed.refresh(clock.now);
+  clock.now += 2_000;
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "first", "busy"), session("s2", "second", "busy")] })];
+  feed.refresh(clock.now);
+  clock.now += 2_000;
+  feed.refresh(clock.now);
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.kind, e.task]), [["task_started", "second"]]);
+});
+
+test("an idle assignment that appears, and a busy one that goes idle, fire nothing", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "first", "busy")] })];
+  feed.refresh(clock.now);
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "first", "idle"), session("s2", "second", "idle")] })];
+  assert.equal(feed.view(0, clock.now).events.length, 0);
+});
+
+test("the same session id on another agent is a different assignment", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "one", "busy")] })];
+  feed.refresh(clock.now);
+  fx.agents = [
+    agent("Researcher", "service-bot", { assignments: [session("s1", "one", "busy")] }),
+    agent("Writer", "laptop", { assignments: [session("s1", "two", "busy")] }),
+  ];
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.agent, e.machine, e.task]), [["Writer", "laptop", "two"]]);
+});
+
+test("service agent stopped to running fires task_started with detail", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc", { status: "stopped", detail: "nightly index" })];
+  feed.refresh(clock.now);
+  clock.now += 2_000;
+  fx.agents = [agent("Indexer", "pc", { status: "running", detail: "nightly index" })];
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events, [{ seq: 1, at: clock.now, kind: "task_started", agent: "Indexer", machine: "pc", task: "nightly index" }]);
+});
+
+test("unknown to running fires too, and with no detail the task is empty", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc", { status: "unknown" })];
+  feed.refresh(clock.now);
+  fx.agents = [agent("Indexer", "pc", { status: "running" })];
+  const { events } = feed.view(0, clock.now);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].task, "");
+});
+
+test("an agent with sessions does not fire task_started when it only goes stopped to running", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { status: "stopped", assignments: [session("s1", "x", "idle")] })];
+  feed.refresh(clock.now);
+  fx.agents = [agent("Researcher", "service-bot", { status: "running", assignments: [session("s1", "x", "idle")] })];
+  assert.equal(feed.view(0, clock.now).events.length, 0);
+});
+
+test("failed command fires once with a clipped first line", () => {
+  const { fx, clock, feed } = rig();
+  feed.refresh(clock.now);
+  clock.now += 2_000;
+  fx.commands = [failed("c1", "boom\nmore"), failed("c2", "x".repeat(100))];
+  const first = feed.view(0, clock.now).events;
+  assert.deepEqual(first[0], { seq: 1, at: clock.now, kind: "failure", sub: "command_failed", agent: "Researcher", machine: "service-bot", action: "restart", reason: "boom" });
+  assert.equal(first[1].reason.length, 60);
+  assert.equal(first[1].reason, "x".repeat(60));
+  clock.now += 2_000;
+  assert.equal(feed.view(0, clock.now).events.length, 2);
+});
+
+test("a command already failed at the first refresh stays quiet; one fires when it turns failed", () => {
+  const { fx, clock, feed } = rig();
+  fx.commands = [failed("old", "ancient"), failed("q", "n/a", { state: "queued" })];
+  feed.refresh(clock.now);
+  fx.commands = [failed("old", "ancient"), failed("q", "n/a", { state: "acked" })];
+  assert.equal(feed.view(0, clock.now).events.length, 0);
+  fx.commands = [failed("old", "ancient"), failed("q", "reporter acked but sent no result")];
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => e.reason), ["reporter acked but sent no result"]);
+});
+
+test("a command's output with a leading blank line or CRLF still gives its first line", () => {
+  const { fx, clock, feed } = rig();
+  feed.refresh(clock.now);
+  fx.commands = [failed("c1", "\n  nope\r\nrest"), failed("c2", "disk full\r\nmore")];
+  assert.deepEqual(feed.view(0, clock.now).events.map((e) => e.reason), ["nope", "disk full"]);
+});
+
+test("ordered stop is not a failure", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc")];
+  feed.refresh(clock.now);
+  clock.now += 30_000;
+  fx.commands = [order("stop", clock.now - 30_000)];
+  fx.agents = [agent("Indexer", "pc", { status: "stopped" })];
+  const body = feed.view(0, clock.now);
+  assert.equal(body.events.length, 0);
+  assert.equal(body.active.length, 0);
+});
+
+test("a start-over order also excuses the stop; an order for another agent or an old one does not", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc"), agent("Notes", "pc"), agent("Mailer", "pc")];
+  feed.refresh(clock.now);
+  clock.now += 200_000;
+  fx.commands = [
+    order("restart", clock.now - 120_000, "pc/indexer"), // exactly 2 minutes: still counts
+    order("stop", clock.now - 10_000, "pc/other"),
+    order("stop", clock.now - 120_001, "pc/mailer"),
+    order("direct", clock.now - 10_000, "pc/notes"), // not a stop or restart
+  ];
+  fx.agents = [agent("Indexer", "pc", { status: "stopped" }), agent("Notes", "pc", { status: "stopped" }), agent("Mailer", "pc", { status: "stopped" })];
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.sub, e.agent]), [["agent_stopped", "Notes"], ["agent_stopped", "Mailer"]]);
+});
+
+test("an unordered stop fails until the agent runs again, then clears", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc")];
+  feed.refresh(clock.now);
+  clock.now += 180_000;
+  fx.commands = [order("stop", clock.now - 180_000)];
+  fx.agents = [agent("Indexer", "pc", { status: "stopped" })];
+  const stopped = feed.view(0, clock.now);
+  assert.equal(stopped.events.length, 1);
+  assert.equal(stopped.events[0].kind, "failure");
+  assert.equal(stopped.events[0].sub, "agent_stopped");
+  assert.equal(stopped.events[0].agent, "Indexer");
+  assert.equal(stopped.events[0].machine, "pc");
+  assert.deepEqual(stopped.active.map((a) => [a.kind, a.sub, a.agent, a.machine, a.since]), [["failure", "agent_stopped", "Indexer", "pc", clock.now]]);
+  assert.equal(typeof stopped.active[0].reason, "string");
+
+  clock.now += 10_000;
+  const still = feed.view(0, clock.now);
+  assert.equal(still.events.length, 1);
+  assert.equal(still.active.length, 1);
+
+  clock.now += 10_000;
+  fx.agents = [agent("Indexer", "pc", { status: "running" })];
+  const back = feed.view(0, clock.now);
+  // A service agent that runs again also counts as a task start (stopped to running).
+  assert.deepEqual(back.events.map((e) => e.kind), ["failure", "cleared", "task_started"]);
+  assert.deepEqual(back.events[1], { seq: 2, at: clock.now, kind: "cleared", sub: "agent_stopped", agent: "Indexer", machine: "pc" });
+  assert.equal(back.active.length, 0);
+});
+
+test("a stopped agent that disappears is cleared", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc")];
+  feed.refresh(clock.now);
+  fx.agents = [agent("Indexer", "pc", { status: "stopped" })];
+  feed.refresh(clock.now);
+  fx.agents = [];
+  clock.now += 2_000;
+  const { events, active } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.kind, e.sub]), [["failure", "agent_stopped"], ["cleared", "agent_stopped"]]);
+  assert.equal(active.length, 0);
+});
+
+test("an agent that was already stopped at the first refresh is not a failure", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc", { status: "stopped" })];
+  feed.refresh(clock.now);
+  clock.now += 2_000;
+  const body = feed.view(0, clock.now);
+  assert.equal(body.events.length, 0);
+  assert.equal(body.active.length, 0);
+});
+
+test("blocking issue fires and clears; non-blocking issue is only a notice", () => {
+  const { fx, clock, feed } = rig();
+  feed.refresh(clock.now);
+  clock.now += 2_000;
+  fx.install = { ...fx.install, issues: [issue("no_link"), issue("mdns_quiet")] };
+  const on = feed.view(0, clock.now);
+  assert.deepEqual(on.events, [{ seq: 1, at: clock.now, kind: "failure", sub: "install_issue", code: "no_link", reason: ISSUES.no_link.text }]);
+  assert.deepEqual(on.active, [{ kind: "failure", sub: "install_issue", code: "no_link", reason: ISSUES.no_link.text, since: clock.now }]);
+  assert.deepEqual(on.notices, [{ sub: "mdns_quiet", text: ISSUES.mdns_quiet.text }]);
+
+  clock.now += 2_000;
+  const same = feed.view(0, clock.now);
+  assert.equal(same.events.length, 1);
+
+  clock.now += 2_000;
+  fx.install = { ...fx.install, issues: [issue("mdns_quiet")] };
+  const off = feed.view(0, clock.now);
+  assert.deepEqual(off.events[1], { seq: 2, at: clock.now, kind: "cleared", sub: "install_issue", code: "no_link" });
+  assert.equal(off.events.length, 2);
+  assert.equal(off.active.length, 0);
+});
+
+test("temperature_high and power_low are failures although the install run does not call them blocking", () => {
+  const { fx, clock, feed } = rig();
+  feed.refresh(clock.now);
+  fx.install = { ...fx.install, issues: [issue("temperature_high"), issue("power_low"), issue("hardware_unknown"), issue("scan_limited"), issue("no_computer")] };
+  const { events, notices } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => e.code), ["temperature_high", "power_low"]);
+  assert.deepEqual(notices.map((n) => n.sub), ["hardware_unknown", "scan_limited", "no_computer"]);
+});
+
+test("a blocking issue already listed at the first refresh is active, silent, and clears with an event", () => {
+  const { fx, clock, feed } = rig();
+  fx.install = { ...fx.install, issues: [issue("no_gateway")] };
+  feed.refresh(clock.now);
+  const seeded = feed.view(0, clock.now);
+  assert.equal(seeded.events.length, 0);
+  assert.deepEqual(seeded.active.map((a) => [a.sub, a.code, a.since]), [["install_issue", "no_gateway", clock.now]]);
+  clock.now += 2_000;
+  fx.install = { ...fx.install, issues: [] };
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.kind, e.sub, e.code]), [["cleared", "install_issue", "no_gateway"]]);
+});
+
+test("quiet floor is a notice after 2 minutes", () => {
+  const { fx, clock, feed } = rig();
+  const t = clock.now;
+  fx.floors = [
+    { id: "laptop", revokedAt: null, lastReport: t - 119_999 },
+    { id: "desk", revokedAt: null, lastReport: t - 120_000 },
+    { id: "old", revokedAt: t - 5, lastReport: t - 999_999 },
+    { id: "new", revokedAt: null, lastReport: null },
+  ];
+  let { notices, counts } = feed.view(0, t);
+  assert.deepEqual(notices, [{ sub: "floor_quiet", machine: "desk", since: t - 120_000 }]);
+  assert.equal(counts.floors, 3);
+  assert.equal(counts.floorsQuiet, 1);
+  fx.floors = [{ id: "laptop", revokedAt: null, lastReport: t - 120_000 }];
+  ({ notices, counts } = feed.view(0, t));
+  assert.deepEqual(notices, [{ sub: "floor_quiet", machine: "laptop", since: t - 120_000 }]);
+  assert.equal(counts.floorsQuiet, 1);
+  assert.equal(counts.floors, 1);
+});
+
+test("an agent whose status is unknown is a notice and counted", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Indexer", "pc", { status: "unknown" }), agent("Notes", "pc")];
+  const { notices, counts, events } = feed.view(0, clock.now);
+  assert.deepEqual(notices, [{ sub: "agent_unknown", agent: "Indexer", machine: "pc" }]);
+  assert.equal(counts.unknown, 1);
+  assert.equal(events.length, 0);
+});
+
+test("ring keeps the last 100", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "idle")] })];
+  feed.refresh(clock.now);
+  for (let i = 0; i < 150; i++) {
+    clock.now += 1_000;
+    fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", `task ${i}`, "busy")] })];
+    feed.refresh(clock.now);
+    fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", `task ${i}`, "idle")] })];
+    feed.refresh(clock.now);
+  }
+  const { events, next } = feed.view(0, clock.now);
+  assert.equal(events.length, 100);
+  assert.equal(events[0].seq, 51);
+  assert.equal(events.at(-1).seq, 150);
+  assert.equal(next, 151);
+});
+
+test("since returns only newer events, and next is one past the last", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("a", "one", "idle"), session("b", "two", "idle"), session("c", "three", "idle")] })];
+  feed.refresh(clock.now);
+  for (const id of ["a", "b", "c"]) {
+    clock.now += 1_000;
+    fx.agents = [agent("Researcher", "service-bot", { assignments: ["a", "b", "c"].map((x) => session(x, x, x <= id ? "busy" : "idle")) })];
+    feed.refresh(clock.now);
+  }
+  assert.deepEqual(feed.view(1, clock.now).events.map((e) => e.seq), [2, 3]);
+  assert.deepEqual(feed.view(3, clock.now).events, []);
+  assert.equal(feed.view(3, clock.now).next, 4);
+  assert.deepEqual(feed.view(undefined, clock.now).events.map((e) => e.seq), [1, 2, 3]);
+  assert.deepEqual(feed.view("2", clock.now).events.map((e) => e.seq), [3]);
+  assert.deepEqual(feed.view("junk", clock.now).events.map((e) => e.seq), [1, 2, 3]);
+});
+
+test("view uses the clock when no time is passed, and refreshing twice at once adds nothing", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "idle")] })];
+  feed.refresh();
+  clock.now += 3_000;
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "busy")] })];
+  assert.equal(feed.view().events.length, 1);
+  assert.equal(feed.view().events[0].at, clock.now);
+  assert.equal(feed.view().events.length, 1);
+});
+
+test("view carries the site, version and install progress, with a device count and no device details", () => {
+  const { fx, clock, feed } = rig();
+  fx.install = {
+    phase: "reach",
+    events: ["power", "link", "scan", "reach"],
+    issues: [issue("provider_unreachable")],
+    devices: [
+      { type: "computer", name: "study-pc", ip: "192.168.1.20" },
+      { type: "printer", name: "hp", ip: "192.168.1.30" },
+    ],
+    complete: false,
+  };
+  feed.refresh(clock.now);
+  const body = feed.view(0, clock.now);
+  assert.equal(body.site, "Mellon Household");
+  assert.equal(body.version, "0.4.0");
+  assert.deepEqual(body.install, {
+    phase: "reach",
+    events: ["power", "link", "scan", "reach"],
+    issues: [issue("provider_unreachable")],
+    devices: 2,
+    complete: false,
+  });
+  const text = JSON.stringify(body);
+  for (const secret of ["study-pc", "192.168.1.20", "192.168.1.30", '"hp"']) assert.ok(!text.includes(secret), secret);
+});
+
+test("a site with no name gives null", () => {
+  const { fx, clock, feed } = rig();
+  fx.site = null;
+  assert.equal(feed.view(0, clock.now).site, null);
+});
+
+test("counts: busy and idle assignments, active failures plus command failures from the last 10 minutes", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [
+    agent("Researcher", "service-bot", { assignments: [session("a", "one", "busy"), session("b", "two", "idle"), session("c", "three", "idle")] }),
+    agent("Writer", "laptop", { assignments: [session("a", "four", "busy")] }),
+    agent("Indexer", "pc"),
+  ];
+  fx.install = { ...fx.install, issues: [issue("no_link")] };
+  fx.floors = [{ id: "laptop", revokedAt: null, lastReport: clock.now }, { id: "gone", revokedAt: 5, lastReport: 1 }];
+  feed.refresh(clock.now);
+  let body = feed.view(0, clock.now);
+  assert.deepEqual(body.counts, { busy: 2, idle: 2, failures: 1, unknown: 0, floors: 1, floorsQuiet: 0 });
+
+  clock.now += 1_000;
+  const failedAt = clock.now;
+  fx.commands = [failed("c1", "boom")];
+  body = feed.view(0, clock.now);
+  assert.equal(body.counts.failures, 2);
+
+  clock.now = failedAt + 599_999;
+  assert.equal(feed.view(0, clock.now).counts.failures, 2);
+  clock.now = failedAt + 600_000;
+  assert.equal(feed.view(0, clock.now).counts.failures, 2, "exactly 10 minutes old still counts, like the 2-minute stop window");
+  clock.now = failedAt + 600_001;
+  body = feed.view(0, clock.now);
+  assert.equal(body.counts.failures, 1);
+  assert.equal(body.active.length, 1);
+  assert.ok(body.events.some((e) => e.sub === "command_failed"), "the event stays in the ring");
+});
+
+test("the view is plain JSON: no undefined fields", () => {
+  const { fx, clock, feed } = rig();
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "idle")] })];
+  feed.refresh(clock.now);
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "busy")] })];
+  fx.commands = [failed("c1", "boom")];
+  fx.install = { ...fx.install, issues: [issue("disk_low")] };
+  assert.deepEqual(JSON.parse(JSON.stringify(feed.view(0, clock.now))), feed.view(0, clock.now));
+});
+
+test("size sets how many events the ring keeps", () => {
+  const { fx, clock, feed } = rig(3);
+  fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "idle")] })];
+  feed.refresh(clock.now);
+  for (let i = 0; i < 5; i++) {
+    fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "busy")] })];
+    feed.refresh(clock.now);
+    fx.agents = [agent("Researcher", "service-bot", { assignments: [session("s1", "t", "idle")] })];
+    feed.refresh(clock.now);
+  }
+  assert.deepEqual(feed.view(0, clock.now).events.map((e) => e.seq), [3, 4, 5]);
+});
+
+// The stubs above follow the documented shapes; this one runs the feed over
+// the real registry, auth, install run and site so a change to any of them
+// shows up here.
+test("over the real hub parts: a task, a failed order, an install issue and a quiet floor", async () => {
+  const clock = { now: Date.parse("2026-12-07T12:00:00Z") };
+  const db = openDb(":memory:");
+  const registry = new Registry(db);
+  const auth = new Auth(db, { clock: () => clock.now });
+  const site = new Site(db);
+  const install = new InstallRun(db, { clock: () => clock.now });
+  site.setName("Mellon Household");
+  auth.addFloor("laptop");
+  const feed = new DisplayFeed({ registry, auth, install, site, version: "9.9.9", clock: () => clock.now });
+  const report = (status, extra = {}) =>
+    registry.report({
+      machine: "laptop",
+      agents: [{ name: "Researcher", status: "running", assignments: [{ id: "s1", title: "drafting Q4 summary", status }] }],
+      now: clock.now,
+      ...extra,
+    });
+
+  report("idle");
+  feed.refresh(clock.now);
+
+  clock.now += 2_000;
+  report("busy");
+  let body = feed.view(0, clock.now);
+  assert.deepEqual(body.events, [{ seq: 1, at: clock.now, kind: "task_started", agent: "Researcher", machine: "laptop", task: "drafting Q4 summary" }]);
+  assert.deepEqual(body.counts, { busy: 1, idle: 0, failures: 0, unknown: 0, floors: 1, floorsQuiet: 0 });
+  assert.equal(body.site, "Mellon Household");
+  assert.equal(body.version, "9.9.9");
+
+  const queued = registry.enqueue({ action: "restart", agentId: "laptop/researcher", now: clock.now });
+  const id = queued.commands[0].id;
+  clock.now += 2_000;
+  report("busy", { acks: [id], results: [{ id, ok: false, output: "unit not found\nsee journal" }] });
+  const lastReport = clock.now;
+  body = feed.view(1, clock.now);
+  assert.deepEqual(body.events, [{ seq: 2, at: clock.now, kind: "failure", sub: "command_failed", agent: "Researcher", machine: "laptop", action: "restart", reason: "unit not found" }]);
+  assert.equal(body.counts.failures, 1);
+
+  await install.tick({ observe: async () => ({ address: null, gateway: null }), owner: () => false, enrolled: () => false });
+  clock.now += 2_000;
+  body = feed.view(2, clock.now);
+  assert.deepEqual(body.events.map((e) => [e.kind, e.sub, e.code]), [["failure", "install_issue", "no_link"]]);
+  assert.equal(body.install.phase, "power");
+  assert.equal(body.install.devices, 0);
+  assert.equal(body.counts.failures, 2);
+
+  clock.now = lastReport + 120_000;
+  body = feed.view(3, clock.now);
+  assert.deepEqual(body.notices, [{ sub: "floor_quiet", machine: "laptop", since: lastReport }]);
+  assert.equal(body.counts.floorsQuiet, 1);
+});
