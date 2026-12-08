@@ -136,7 +136,11 @@ feed records changes as the hub sees them (my calls, from the code):
   on the strip:
   - `command_failed`: a work order ends `failed`, including the existing
     "reporter acked but sent no result" expiry. Carries agent, action and the
-    first line of output.
+    first line of output. Found by asking the registry for every order that
+    failed in the last hour (`failedSince`), not from `history()`, which holds
+    only the latest 50 orders and would miss one that fails after scrolling
+    out. Orders found together are emitted oldest first, by when they
+    finished and then by when they were made.
   - `agent_stopped`: an agent that was `running` goes to `stopped` without a
     stop or start-over order for it in the last 2 minutes.
   - `install_issue`: a **blocking** issue from `shared/install-report.js`
@@ -157,7 +161,9 @@ feed records changes as the hub sees them (my calls, from the code):
   `install_issue`) ends: the agent runs again, or the issue is no longer
   listed.
 
-The ring holds the last 100 events, each with a rising `seq`. It is memory
+The ring holds the last 100 events, each with a rising `seq`. The strip's
+60-minute failure count does not come from the ring: the feed keeps the times
+of the `command_failed` events apart and drops them by age. It is memory
 only: after a hub restart the screens start again from the snapshot, which
 is fine. Nothing is added to the database, and nothing new goes to the
 provider.
@@ -208,7 +214,9 @@ provider.
   (`Restart=on-failure`, `RestartSec=10`).
 - **One bad panel never blanks the others**: on an I/O error, pulse GPIO17
   (as `oled.py` does), mark that panel down, keep drawing the others, and
-  retry the panel every 60 s.
+  retry the panel every 60 s. The reset happens the moment the command fails,
+  before the next panel is sent anything: a panel holding SDA low would
+  otherwise fail the healthy panels' commands in the same frame too.
 - **Hub down**: if the endpoint does not answer, the strip slows to a
   trickle, A keeps the mark, and B shows a "waiting for hub" card. The service keeps polling.
 - It owns the bus alone. The bench script in `tenant-seeder` must not also
@@ -347,7 +355,10 @@ Every speck that reaches the right edge crosses into the strip.
 
 - Active failures first, then busy agents, then idle agents. Agents whose
   presence is `offline` are left out.
-- A `task started` event moves that agent to the front of the queue.
+- A `task started` event moves that agent to the front of the queue. So does
+  a failure card that was not there before (the newest first when several
+  arrive together, ahead of a `task started` in the same update); the card
+  on show finishes first.
 - During setup, the rotation is the install phase cards instead, in the same
   card format.
 
