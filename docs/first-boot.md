@@ -52,7 +52,7 @@ The install code must belong to the same tenant as the box token. The provider c
 
 **Without a box token.** The provider does not know which tenant the Pi belongs to until the install code is used. Mail starts at the first check-in after enrolment, which is the next step.
 
-mail-bot sends when the report changes, and again every 24 hours while setup is unfinished. A failed send is tried on the next report. With no `SMTP_URL`, the letter is stored and not sent.
+mail-bot sends when the report changes, and again every 24 hours while setup is unfinished. A failed send is tried on the next report. With no mailbox set on the backend (`SMTP_URL`, or `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`), the letter is stored and not sent.
 
 A second hub on the same network is `second_hub`. Setup does not count as finished while that, or any other blocking issue, is open.
 

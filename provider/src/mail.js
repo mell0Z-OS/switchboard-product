@@ -12,20 +12,53 @@ import { renderInstallLetter, sanitizeInstall } from "../../shared/install-repor
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const clip = (v, n) => (typeof v === "string" ? v.replace(CONTROL, "").trim().slice(0, n) : "");
 
-// From the environment: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM.
-// Returns null when the host, user or password is missing.
+// One mailbox for everything the backend sends: console email and mail-bot.
+// Set it either way, not both:
+//   SMTP_HOST, SMTP_PORT (default 465), SMTP_USER, SMTP_PASS
+//   SMTP_URL  smtp://user:pass@host[:587] (STARTTLS required) or smtps://…[:465]
+// MAIL_FROM is the From line for both. Replies go to the mailbox's user.
+// Returns null when no mailbox is set (or the host form is incomplete): mail
+// is then off, console sends are refused and mail-bot keeps its letters.
 export async function smtpFromEnv(env) {
-  if (!env.SMTP_HOST || !env.SMTP_USER || !env.SMTP_PASS) return null;
+  if (env.SMTP_URL && env.SMTP_HOST) throw new Error("set SMTP_URL or SMTP_HOST/SMTP_USER/SMTP_PASS, not both");
+  let cfg;
+  if (env.SMTP_URL) {
+    let url;
+    try {
+      url = new URL(env.SMTP_URL);
+    } catch {
+      throw new Error("SMTP_URL is not a URL");
+    }
+    if (url.protocol !== "smtp:" && url.protocol !== "smtps:") throw new Error("SMTP_URL must start with smtp:// or smtps://");
+    if (!url.hostname) throw new Error("SMTP_URL needs a host");
+    const secure = url.protocol === "smtps:";
+    cfg = { host: url.hostname, port: Number(url.port || (secure ? 465 : 587)), secure, user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) };
+  } else {
+    if (!env.SMTP_HOST || !env.SMTP_USER || !env.SMTP_PASS) return null;
+    const port = Number(env.SMTP_PORT || 465);
+    cfg = { host: env.SMTP_HOST, port, secure: port === 465, user: env.SMTP_USER, pass: env.SMTP_PASS };
+  }
   const { default: nodemailer } = await import("nodemailer");
-  const port = Number(env.SMTP_PORT || 465);
   const transport = nodemailer.createTransport({
-    host: env.SMTP_HOST,
-    port,
-    secure: port === 465,
-    requireTLS: port !== 465,
-    auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    // Without TLS from the first byte, refuse a server that will not STARTTLS.
+    requireTLS: !cfg.secure,
+    ...(cfg.user ? { auth: { user: cfg.user, pass: cfg.pass } } : {}),
   });
-  return { transport, from: env.MAIL_FROM || `Switchboard <${env.SMTP_USER}>`, replyTo: env.SMTP_USER };
+  const replyTo = /^[^\s@]+@[^\s@]+$/.test(cfg.user) ? cfg.user : null;
+  return { transport, from: env.MAIL_FROM || (replyTo ? `Switchboard <${replyTo}>` : null), replyTo };
+}
+
+// mail-bot's sender, on the same mailbox. smtp is what smtpFromEnv returned;
+// with null the letter is held: kept, not sent.
+export function letterTransport(smtp) {
+  if (!smtp) return async () => ({ status: "held" });
+  return async ({ to, subject, body }) => {
+    await smtp.transport.sendMail({ from: smtp.from, replyTo: smtp.replyTo || undefined, to, subject, text: body });
+    return { status: "sent" };
+  };
 }
 
 function row(r) {

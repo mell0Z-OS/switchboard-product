@@ -88,16 +88,30 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
   // What the customer runs on the machine that will be the hub.
   const installCommand = (code) => `curl -fsSL ${publicUrl || "https://<your backend>"}/install.sh | sudo sh -s -- hub --code ${code}`;
 
-  async function issueCode(tenantId, actor) {
+  // q is the database or, inside db.tx, { query } on the transaction.
+  async function issueCode(q, tenantId, actor) {
     const code = newCode();
-    const res = await db.query(
+    const res = await q.query(
       "INSERT INTO install_codes (code_hash, tenant_id, created_by, expires_at) " +
         "VALUES ($1, $2, $3, now() + make_interval(days => $4::int)) RETURNING expires_at",
       [hash(code), tenantId, actor, codeDays],
     );
-    await append(db, { actor, action: "install_code.issue", target: tenantId, detail: { expiresAt: iso(res.rows[0].expires_at) } });
+    await append(q, { actor, action: "install_code.issue", target: tenantId, detail: { expiresAt: iso(res.rows[0].expires_at) } });
     return { code, expiresAt: iso(res.rows[0].expires_at), command: installCommand(code) };
   }
+
+  async function revoke(q, hubId, actor) {
+    const res = await q.query(
+      "UPDATE hubs SET revoked_at = now(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING tenant_id",
+      [String(hubId || ""), actor],
+    );
+    if (!res.rows.length) return { error: "unknown_hub", status: 404 };
+    await append(q, { actor, action: "hub.revoke", target: hubId, detail: { tenant: res.rows[0].tenant_id } });
+    return { ok: true };
+  }
+
+  // Changes of several statements commit together or not at all.
+  const inTx = (fn) => db.tx((query) => fn({ query }));
 
   return {
     // { tenant, install: { code, expiresAt, command } } or { error }.
@@ -105,12 +119,14 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       const input = tenantInput(body);
       if (input.error) return { error: input.error, status: 400 };
       const id = `ten_${randomBytes(8).toString("hex")}`;
-      const res = await db.query(
-        "INSERT INTO tenants (id, name, accent, logo, contact_name, contact_email, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *",
-        [id, input.name, input.accent, input.logo, input.contactName, input.contactEmail, actor],
-      );
-      await append(db, { actor, action: "tenant.create", target: id, detail: { name: input.name } });
-      return { tenant: publicTenant(res.rows[0]), install: await issueCode(id, actor) };
+      return inTx(async (q) => {
+        const res = await q.query(
+          "INSERT INTO tenants (id, name, accent, logo, contact_name, contact_email, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *",
+          [id, input.name, input.accent, input.logo, input.contactName, input.contactEmail, actor],
+        );
+        await append(q, { actor, action: "tenant.create", target: id, detail: { name: input.name } });
+        return { tenant: publicTenant(res.rows[0]), install: await issueCode(q, id, actor) };
+      });
     },
 
     // Omitted fields stay as they are. logo: null clears the logo.
@@ -150,20 +166,22 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
     // Soft delete. Hubs are revoked, unused codes expire, history stays.
     async archive(tenantId, actor) {
       const id = String(tenantId || "");
-      const res = await db.query(
-        "UPDATE tenants SET archived_at = now(), archived_by = $2 WHERE id = $1 AND archived_at IS NULL RETURNING id",
-        [id, actor],
-      );
-      if (!res.rows.length) {
-        const found = await db.query("SELECT id FROM tenants WHERE id = $1", [id]);
-        if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
-        return { error: "archived_tenant", status: 409 };
-      }
-      const hubs = await db.query("SELECT id FROM hubs WHERE tenant_id = $1 AND revoked_at IS NULL", [id]);
-      for (const hub of hubs.rows) await this.revokeHub(hub.id, actor);
-      await expireOpenCodes(db, id);
-      await append(db, { actor, action: "tenant.archive", target: id, detail: { hubs: hubs.rows.length } });
-      return { ok: true };
+      return inTx(async (q) => {
+        const res = await q.query(
+          "UPDATE tenants SET archived_at = now(), archived_by = $2 WHERE id = $1 AND archived_at IS NULL RETURNING id",
+          [id, actor],
+        );
+        if (!res.rows.length) {
+          const found = await q.query("SELECT id FROM tenants WHERE id = $1", [id]);
+          if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
+          return { error: "archived_tenant", status: 409 };
+        }
+        const hubs = await q.query("SELECT id FROM hubs WHERE tenant_id = $1 AND revoked_at IS NULL", [id]);
+        for (const hub of hubs.rows) await revoke(q, hub.id, actor);
+        await expireOpenCodes(q, id);
+        await append(q, { actor, action: "tenant.archive", target: id, detail: { hubs: hubs.rows.length } });
+        return { ok: true };
+      });
     },
 
     // A fresh code for an existing tenant; unused older codes stop working.
@@ -171,8 +189,10 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       const found = await db.query("SELECT id, archived_at FROM tenants WHERE id = $1", [String(tenantId || "")]);
       if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
       if (found.rows[0].archived_at) return { error: "archived_tenant", status: 409 };
-      await expireOpenCodes(db, tenantId);
-      return { install: await issueCode(tenantId, actor) };
+      return inTx(async (q) => {
+        await expireOpenCodes(q, tenantId);
+        return { install: await issueCode(q, tenantId, actor) };
+      });
     },
 
     async list() {
@@ -281,10 +301,12 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       if (!found.rows.length) return { error: "unknown_tenant", status: 404 };
       if (found.rows[0].archived_at) return { error: "archived_tenant", status: 409 };
       const token = randomBytes(32).toString("base64url");
-      await db.query("DELETE FROM ship_tokens WHERE tenant_id = $1", [id]);
-      await db.query("INSERT INTO ship_tokens (token_hash, tenant_id, created_by) VALUES ($1, $2, $3)", [hash(token), id, actor]);
-      await append(db, { actor, action: "tenant.ship", target: id });
-      return { token };
+      return inTx(async (q) => {
+        await q.query("DELETE FROM ship_tokens WHERE tenant_id = $1", [id]);
+        await q.query("INSERT INTO ship_tokens (token_hash, tenant_id, created_by) VALUES ($1, $2, $3)", [hash(token), id, actor]);
+        await append(q, { actor, action: "tenant.ship", target: id });
+        return { token };
+      });
     },
 
     // The live tenant a ship token names, or null. The token is not a credential.
@@ -302,15 +324,7 @@ export function createTenants({ db, codeDays = 7, publicUrl = "" }) {
       await db.query("UPDATE ship_tokens SET arrived_at = COALESCE(arrived_at, now()) WHERE tenant_id = $1", [tenantId]);
     },
 
-    async revokeHub(hubId, actor) {
-      const res = await db.query(
-        "UPDATE hubs SET revoked_at = now(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING tenant_id",
-        [String(hubId || ""), actor],
-      );
-      if (!res.rows.length) return { error: "unknown_hub", status: 404 };
-      await append(db, { actor, action: "hub.revoke", target: hubId, detail: { tenant: res.rows[0].tenant_id } });
-      return { ok: true };
-    },
+    revokeHub: (hubId, actor) => revoke(db, hubId, actor),
 
     // The hub a credential belongs to, or null. Used by every later hub call.
     async hubFor(request) {

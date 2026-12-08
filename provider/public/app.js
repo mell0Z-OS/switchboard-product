@@ -328,7 +328,7 @@ let supGrant = null;
 async function relay(method, path, body) {
   const res = await fetch("/api/support/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ grantId: supGrant.id, method, path, body }) });
   const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(out.error || String(res.status)), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(out.error || String(res.status)), { status: res.status, delivered: out.delivered === true });
   return out;
 }
 
@@ -369,7 +369,9 @@ $("sup-order").addEventListener("submit", async (event) => {
     $("sup-order-text").value = "";
     $("sup-view-note").textContent = out.held ? "Sent. It waits for the owner's sign-off." : "Sent. It goes out at the floor's next check-in.";
   } catch (err) {
-    $("sup-view-note").textContent = `Not sent: ${err.message}`;
+    $("sup-view-note").textContent = err.status === 504 && err.delivered
+      ? "The hub took the instruction but did not confirm in time. Check the staff list before sending it again."
+      : err.status === 504 ? "Not sent: the hub did not answer in time. It may be offline." : `Not sent: ${err.message}`;
   }
 });
 

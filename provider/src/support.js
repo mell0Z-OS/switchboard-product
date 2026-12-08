@@ -140,15 +140,24 @@ export function createSupport({ db, clock = Date.now, pollMs = POLL_MS, answerMs
       }
       const reqId = `req_${randomBytes(8).toString("hex")}`;
       const s = slot(g);
+      const req = { reqId, method: verb, path, body: verb === "POST" ? body ?? {} : undefined, operator };
+      // On timeout a request still queued is withdrawn, so the hub never
+      // carries out something the operator was told failed. One the hub has
+      // already collected may still run: delivered says which, so the
+      // operator knows whether a retry could do it twice.
       const answer = new Promise((resolve) => {
         s.pending.set(reqId, resolve);
-        setTimeout(() => { if (s.pending.delete(reqId)) resolve({ status: 504, body: { error: "hub_did_not_answer" } }); }, answerMs);
+        setTimeout(() => {
+          if (!s.pending.delete(reqId)) return;
+          const queued = s.queue.indexOf(req);
+          if (queued >= 0) s.queue.splice(queued, 1);
+          resolve({ status: 504, body: { error: "hub_did_not_answer", delivered: queued < 0 } });
+        }, answerMs);
       });
-      const req = { reqId, method: verb, path, body: verb === "POST" ? body ?? {} : undefined, operator };
       if (s.waiter) s.waiter({ requests: [req] });
       else s.queue.push(req);
       const out = await answer;
-      await append(db, { actor: operator, action: "support.request", target: g.tenant_id, detail: { id: g.id, method: verb, path, status: out.status } });
+      await append(db, { actor: operator, action: "support.request", target: g.tenant_id, detail: { id: g.id, method: verb, path: String(path).slice(0, 100), status: out.status } });
       return out;
     },
   };
