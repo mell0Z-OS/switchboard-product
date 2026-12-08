@@ -14,16 +14,22 @@ const ago = (at, now) => `${span(now - at)} ago`;
 // "waiting: applies a change": a held line, with why when the work order says.
 const heldLabel = (item) => `waiting: ${item.command?.risk || "sign-off"}`;
 
+// A work order the floor has taken (acked) or started (done); queued, it has not.
+const PICKED_UP = new Set(["acked", "done"]);
+
 // What a message to the lead (or the hub's follow-up) is doing now.
 function turnStatus(item, lead) {
   switch (item.state) {
     case "waiting": return `waiting for ${lead}`;
-    case "sent": return "thinking…";
+    case "sent": return PICKED_UP.has(item.command?.state) ? "thinking…" : "sent";
     case "held": return heldLabel(item);
     case "not sent": return item.note ? `not sent: ${item.note}` : "not sent";
     default: return undefined;
   }
 }
+
+// Only the owner can send or decline what is held (the hub checks too).
+const canDecide = (item, role) => role === "owner" && item.state === "held" && Boolean(item.commandId);
 
 // An order's label. Its run ending is "done" only when it answered.
 function orderLabel(item) {
@@ -52,14 +58,14 @@ export function buildThread(items = [], { leadName = null, now = Date.now(), rol
   for (const item of items) {
     const line = { kind: item.kind, who: item.whoName || item.who, time: ago(item.at, now), id: item.id };
     switch (item.kind) {
-      case "message": {
-        const status = turnStatus(item, lead);
-        lines.push({ ...line, text: item.text ?? "", ...(status && { status }) });
-        break;
-      }
+      case "message":
       case "followup": {
+        // A held one (a manager's risky wording) is decided like a held order.
         const status = turnStatus(item, lead);
-        lines.push({ ...line, who: "Follow-up", text: item.text ?? "", ...(status && { status }) });
+        lines.push({
+          ...line, ...(item.kind === "followup" && { who: "Follow-up" }), text: item.text ?? "", ...(status && { status }),
+          commandId: item.commandId ?? null, canDecide: canDecide(item, role),
+        });
         break;
       }
       case "reply":
@@ -67,7 +73,7 @@ export function buildThread(items = [], { leadName = null, now = Date.now(), rol
         lines.push({ ...line, who: item.whoName || "the hub", text: item.text ?? "", ...(item.command?.endNote !== "answered" && { failed: true }) });
         break;
       case "order":
-        lines.push({ ...line, who: lead, card: card(item, orderLabel(item), role === "owner" && item.state === "held" && Boolean(item.commandId)) });
+        lines.push({ ...line, who: lead, card: card(item, orderLabel(item), canDecide(item, role)) });
         break;
       case "refusal":
         lines.push({ ...line, who: lead, card: card(item, orderLabel(item)) });
@@ -94,14 +100,23 @@ export function buildThread(items = [], { leadName = null, now = Date.now(), rol
 // are strings, as written. A paragraph's or list's lines are each a list of
 // parts, where a part is a string or { link: "<file>.md" } for a proposal's
 // file name, which the page turns into a link to that proposal. A list also
-// says whether it is numbered. `<` and `&` mean nothing here.
+// says whether it is numbered and, if so, the number it starts at (a numbered
+// list a code block or a paragraph interrupts goes on from where it was). Blank
+// lines between items of one kind do not end a list. `<` and `&` mean nothing here.
 
 const OPENS_CODE = /^\s*```[^`]*$/;
 const CLOSES_CODE = /^\s*```\s*$/;
 const BULLET = /^[-*]\s+(\S.*)$/;
-const NUMBERED = /^\d+[.)]\s+(\S.*)$/;
+const NUMBERED = /^(\d{1,9})[.)]\s+(\S.*)$/;
 // <role>-<date>-<topic>.md, as the team names its proposals; not README.md or file.md.bak.
 const PROPOSAL_FILE = /(?<![A-Za-z0-9._-])[A-Za-z0-9][A-Za-z0-9_-]*-\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+?\.md(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
+
+function listItem(line) {
+  const bullet = BULLET.exec(line);
+  if (bullet) return { ordered: false, text: bullet[1] };
+  const numbered = NUMBERED.exec(line);
+  return numbered && { ordered: true, start: Number(numbered[1]), text: numbered[2] };
+}
 
 function parts(line) {
   const out = [];
@@ -119,6 +134,7 @@ export function formatText(text) {
   if (typeof text !== "string") return [];
   const blocks = [];
   let open = null; // the paragraph or list being added to
+  let loose = null; // the list a blank line just followed: an item of its kind carries it on
   let code = null; // the code block being added to
   for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
     if (code) {
@@ -128,19 +144,25 @@ export function formatText(text) {
     }
     if (OPENS_CODE.test(raw)) {
       blocks.push(code = { type: "code", lines: [] });
-      open = null;
+      open = loose = null;
       continue;
     }
     const line = raw.trim();
     if (!line) {
+      if (open?.type === "list") loose = open;
       open = null;
       continue;
     }
-    const item = BULLET.exec(line) ?? NUMBERED.exec(line);
+    const item = listItem(line);
+    const carried = loose;
+    loose = null;
     if (item) {
-      const ordered = !BULLET.test(line);
-      if (open?.type !== "list" || open.ordered !== ordered) blocks.push(open = { type: "list", ordered, lines: [] });
-      open.lines.push(parts(item[1]));
+      const kind = (block) => block?.type === "list" && block.ordered === item.ordered;
+      if (!kind(open)) {
+        if (kind(carried)) open = carried;
+        else blocks.push(open = { type: "list", ordered: item.ordered, ...(item.ordered && { start: item.start }), lines: [] });
+      }
+      open.lines.push(parts(item.text));
     } else {
       if (open?.type !== "p") blocks.push(open = { type: "p", lines: [] });
       open.lines.push(parts(line));
@@ -152,8 +174,8 @@ export function formatText(text) {
 // ---- Between staff ----
 
 // A handoff's state in the thread's words: a run that answered is done, an order
-// held waits for sign-off.
-const HANDOFF_STATES = { answered: "done", held: "waiting for sign-off" };
+// held waits for sign-off, one that failed never started.
+const HANDOFF_STATES = { answered: "done", held: "waiting for sign-off", failed: "could not start" };
 
 // One line each, as GET /api/handoffs gives them. ref says what the line's `›`
 // opens ({ kind, id }, or null when there is nothing more to read).

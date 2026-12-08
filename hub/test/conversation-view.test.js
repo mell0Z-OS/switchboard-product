@@ -28,6 +28,7 @@ test("a person's message is a line from them with its text and age", () => {
 test("a message waits for the lead, or the lead is thinking, or it waits for sign-off", () => {
   assert.equal(one(item("message", { text: "hi", state: "waiting" })).status, `waiting for ${LEAD}`);
   assert.equal(one(item("message", { text: "hi", state: "sent", commandId: "cmd_1", command: cmd({ state: "acked" }) })).status, "thinking…");
+  assert.equal(one(item("message", { text: "hi", state: "sent", commandId: "cmd_1", command: cmd({ state: "done" }) })).status, "thinking…");
   assert.equal(one(item("message", { text: "hi", state: "held", commandId: "cmd_1", command: cmd({ state: "pending", risk: "may ship or install a change" }) })).status, "waiting: may ship or install a change");
   assert.equal(one(item("message", { text: "hi", state: "held", commandId: "cmd_1", command: cmd({ state: "pending" }) })).status, "waiting: sign-off");
   assert.equal(one(item("message", { text: "hi", state: "not sent", note: "lead changed" })).status, "not sent: lead changed");
@@ -175,7 +176,7 @@ test("text is split into paragraphs, lists and code", () => {
     { type: "p", lines: [["First line"], ["still the first paragraph"]] },
     { type: "p", lines: [["Second paragraph"]] },
     { type: "list", ordered: false, lines: [["one"], ["two"]] },
-    { type: "list", ordered: true, lines: [["step"], ["next"]] },
+    { type: "list", ordered: true, start: 1, lines: [["step"], ["next"]] },
     { type: "code", lines: ["systemctl status x", "", "  indented"] },
     { type: "p", lines: [["after"]] },
   ]);
@@ -194,7 +195,7 @@ test("odd text is kept, not lost or guessed at", () => {
   // Bold and a dash with no space after are not lists.
   assert.deepEqual(formatText("**bold** text\n-no list\n*also not"), [{ type: "p", lines: [["**bold** text"], ["-no list"], ["*also not"]] }]);
   // A list changing from bullets to numbers starts another list.
-  assert.deepEqual(formatText("- a\n1. b"), [{ type: "list", ordered: false, lines: [["a"]] }, { type: "list", ordered: true, lines: [["b"]] }]);
+  assert.deepEqual(formatText("- a\n1. b"), [{ type: "list", ordered: false, lines: [["a"]] }, { type: "list", ordered: true, start: 1, lines: [["b"]] }]);
 });
 
 test("proposal file names become links", () => {
@@ -257,4 +258,62 @@ test("the feed has no lines when there are no handoffs, and a line with no age f
   assert.equal(line.title, "");
   assert.equal(line.ref, null);
   assert.equal(line.time, "0s ago");
+});
+
+test("a message the floor has not picked up yet is sent, not thinking", () => {
+  const sent = (kind, state) => one(item(kind, { who: "ethan", text: "hi", state: "sent", commandId: "cmd_1", command: cmd({ state }) })).status;
+  assert.equal(sent("message", "queued"), "sent");
+  assert.equal(sent("followup", "queued"), "sent");
+  assert.equal(sent("message", "acked"), "thinking…");
+  assert.equal(sent("followup", "acked"), "thinking…");
+  assert.equal(sent("message", "done"), "thinking…");
+  // No work order to look at: say no more than it is.
+  assert.equal(one(item("message", { text: "hi", state: "sent" })).status, "sent");
+});
+
+test("a held message or follow-up carries what the owner needs to send or decline it", () => {
+  const held = (kind, extra) => item(kind, { text: "deploy the fix", state: "held", commandId: "cmd_9", command: cmd({ state: "pending", risk: "may ship or install a change" }), ...extra });
+  for (const kind of ["message", "followup"]) {
+    const owner = one(held(kind), { role: "owner" });
+    assert.equal(owner.commandId, "cmd_9", kind);
+    assert.equal(owner.canDecide, true, kind);
+    assert.equal(owner.status, "waiting: may ship or install a change", kind);
+    assert.equal(one(held(kind), { role: "manager" }).canDecide, false, kind);
+    assert.equal(one(held(kind), { role: undefined }).canDecide, false, kind);
+    assert.equal(one(held(kind), { role: "manager" }).commandId, "cmd_9", kind);
+    // Nothing to decide once it is sent, or before it has a work order.
+    assert.equal(one(held(kind, { state: "sent", command: cmd({ state: "queued" }) }), { role: "owner" }).canDecide, false, kind);
+    const waiting = one(held(kind, { state: "waiting", commandId: null, command: null }), { role: "owner" });
+    assert.deepEqual([waiting.canDecide, waiting.commandId], [false, null], kind);
+  }
+});
+
+test("a loose list, with blank lines between its items, is one list", () => {
+  assert.deepEqual(formatText("1. one\n\n2. two\n\n\n3. three"), [{ type: "list", ordered: true, start: 1, lines: [["one"], ["two"], ["three"]] }]);
+  assert.deepEqual(formatText("- a\n\n* b"), [{ type: "list", ordered: false, lines: [["a"], ["b"]] }]);
+  // Anything else between the items ends the list.
+  assert.deepEqual(formatText("- a\n\nthen\n\n- b"), [
+    { type: "list", ordered: false, lines: [["a"]] }, { type: "p", lines: [["then"]] }, { type: "list", ordered: false, lines: [["b"]] },
+  ]);
+  assert.deepEqual(formatText("- a\n\n1. b"), [{ type: "list", ordered: false, lines: [["a"]] }, { type: "list", ordered: true, start: 1, lines: [["b"]] }]);
+  assert.deepEqual(formatText("- a\n\n"), [{ type: "list", ordered: false, lines: [["a"]] }]);
+});
+
+test("a numbered list that something interrupts goes on from where it was", () => {
+  assert.deepEqual(formatText("1. Run this\n```\nsystemctl restart x\n```\n2. Check it\n\nSo far so good.\n\n3) Done"), [
+    { type: "list", ordered: true, start: 1, lines: [["Run this"]] },
+    { type: "code", lines: ["systemctl restart x"] },
+    { type: "list", ordered: true, start: 2, lines: [["Check it"]] },
+    { type: "p", lines: [["So far so good."]] },
+    { type: "list", ordered: true, start: 3, lines: [["Done"]] },
+  ]);
+  assert.deepEqual(formatText("7. seven\n8. eight")[0].start, 7);
+  // Up to nine digits make a number; more is not a list.
+  assert.deepEqual(formatText("123456789. ok")[0].start, 123456789);
+  assert.equal(formatText("1234567890. not a list")[0].type, "p");
+});
+
+test("a lead order that failed with no work order reads as the thread says it", () => {
+  const [line] = buildHandoffLines([{ at: NOW, who: "chief-of-staff (lead)", verb: "→ operator", title: "Instructions: x", state: "failed", ref: null }], { now: NOW });
+  assert.equal(line.state, "could not start");
 });
