@@ -29,7 +29,8 @@ const ORDER_WINDOW_MS = 120_000;
 // an agent that stops meanwhile did so on its own.
 const SENT_STATES = new Set(["queued", "acked", "done", "failed"]);
 // A failed work order counts toward the strip's F for this long. Longer than
-// its warning card stays up, so the count outlives the card.
+// its warning card stays up, so the count outlives the card. The same hour is
+// how far back the registry is asked for failed orders.
 const COMMAND_FAILED_MS = 3_600_000;
 // Square B has 21 columns; a failure reason is one line of that, clipped.
 const REASON_MAX = 60;
@@ -84,9 +85,12 @@ export class DisplayFeed {
   refresh(now = this.#clock()) {
     const { agents } = this.#registry.agents(now);
     const { commands } = this.#registry.history(now);
+    // Not from history(): that is the latest 50 orders by creation, and an
+    // order acked and then pushed out of it can still fail.
+    const failed = this.#registry.failedSince(now - COMMAND_FAILED_MS, now);
     this.#latest = { agents, floors: this.#auth.floors(), install: this.#install.view() };
     this.#diffAgents(agents, commands, now);
-    this.#diffOrders(commands, now);
+    this.#diffOrders(failed, now);
     this.#diffInstall(this.#latest.install, now);
     this.#seeded = true;
   }
@@ -226,12 +230,14 @@ export class DisplayFeed {
 
   // A work order that ended failed, including the registry's expiry of an
   // order the floor acked and never answered. It is one-off: it fires once and
-  // is never "active". The set is rebuilt each time, so it holds at most the
-  // history window and drops ids that have scrolled out.
-  #diffOrders(commands, now) {
+  // is never "active". `orders` are the failed ones from the last hour, in any
+  // order; they are emitted oldest first, by when they finished and then by
+  // when they were made, so the newest failure of an agent is the last event.
+  // The set is rebuilt each time, so it drops ids that are an hour old.
+  #diffOrders(orders, now) {
     const failed = new Set();
-    for (const c of commands) {
-      if (c.state !== "failed") continue;
+    const oldestFirst = [...orders].sort((a, b) => a.finishedAt - b.finishedAt || a.createdAt - b.createdAt);
+    for (const c of oldestFirst) {
       failed.add(c.id);
       if (this.#failedOrders.has(c.id)) continue;
       this.#emit(

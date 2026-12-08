@@ -5,7 +5,7 @@ import { DisplayFeed } from "../src/display.js";
 import { Auth } from "../src/auth.js";
 import { openDb } from "../src/db.js";
 import { InstallRun } from "../src/install-run.js";
-import { Registry } from "../src/registry.js";
+import { ACK_TIMEOUT_MS, Registry } from "../src/registry.js";
 import { Setup } from "../src/setup.js";
 import { Site } from "../src/site.js";
 import { ISSUES } from "../../shared/install-report.js";
@@ -22,7 +22,11 @@ function rig(size) {
   };
   const clock = { now: 1_000_000 };
   const feed = new DisplayFeed({
-    registry: { agents: () => ({ agents: fx.agents }), history: () => ({ commands: fx.commands }) },
+    registry: {
+      agents: () => ({ agents: fx.agents }),
+      history: () => ({ commands: fx.commands }),
+      failedSince: () => fx.commands.filter((c) => c.state === "failed"),
+    },
     auth: { floors: () => fx.floors },
     install: { view: () => fx.install },
     site: { name: () => fx.site },
@@ -547,6 +551,21 @@ test("counts: busy and idle assignments, active failures plus command failures f
   assert.ok(body.events.some((e) => e.sub === "command_failed"), "the event stays in the ring");
 });
 
+test("failures found together are emitted oldest first, by when they finished, then by when they were made", () => {
+  const { fx, clock, feed } = rig();
+  feed.refresh(clock.now);
+  clock.now += 2_000;
+  // The registry lists the newest first.
+  fx.commands = [
+    failed("c4", "fourth", { createdAt: 9, finishedAt: 400 }),
+    failed("c3", "third", { createdAt: 30, finishedAt: 300 }),
+    failed("c2", "second", { createdAt: 20, finishedAt: 300 }),
+    failed("c1", "first", { createdAt: 10, finishedAt: 100 }),
+  ];
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.seq, e.reason]), [[1, "first"], [2, "second"], [3, "third"], [4, "fourth"]]);
+});
+
 test("an offline agent's assignments are not counted as busy or idle", () => {
   const { fx, clock, feed } = rig();
   fx.agents = [
@@ -642,6 +661,66 @@ test("over the real hub parts: a task, a failed order, an install issue and a qu
   body = feed.view(body.next, clock.now);
   assert.deepEqual(body.notices, [{ sub: "floor_quiet", machine: "laptop", since: lastReport }]);
   assert.equal(body.counts.floorsQuiet, 1);
+});
+
+// The registry's history() holds only the latest 50 orders. An order that was
+// acked and then fell out of that window can still fail, or expire, later.
+function overRealRegistry() {
+  const clock = { now: Date.parse("2026-12-07T12:00:00Z") };
+  const registry = new Registry(openDb(":memory:"));
+  const feed = new DisplayFeed({
+    registry,
+    auth: { floors: () => [] },
+    install: { view: () => ({ phase: "complete", events: [], issues: [], devices: [], complete: true }) },
+    site: { name: () => "Mellon Household" },
+    version: "9.9.9",
+    clock: () => clock.now,
+  });
+  registry.report({ machine: "laptop", agents: [{ name: "Researcher", status: "running" }], now: clock.now });
+  feed.refresh(clock.now);                                                    // the seed
+  const send = (action, message) => registry.enqueue({ action, agentId: "laptop/researcher", message, now: clock.now }).commands[0].id;
+  const scrollOut = () => {
+    for (let i = 0; i < 60; i++) send("direct", `later ${i}`);
+    clock.now += 2_000;
+    feed.refresh(clock.now);
+  };
+  return { clock, registry, feed, send, scrollOut };
+}
+
+test("a failure is seen although its order has scrolled out of the registry's latest 50", () => {
+  const { clock, registry, feed, send, scrollOut } = overRealRegistry();
+  const id = send("restart");
+  registry.report({ machine: "laptop", acks: [id], now: clock.now });
+  scrollOut();
+  assert.ok(!registry.history(clock.now).commands.some((c) => c.id === id), "the order is out of the window");
+  clock.now += 30_000;
+  registry.report({ machine: "laptop", results: [{ id, ok: false, output: "unit not found\nsee journal" }], now: clock.now });
+  const { events, counts } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.sub, e.agent, e.machine, e.action, e.reason]), [["command_failed", "Researcher", "laptop", "restart", "unit not found"]]);
+  assert.equal(counts.failures, 1);
+  assert.equal(feed.view(0, clock.now + 2_000).events.length, 1, "and once");
+});
+
+test("an acked order that expires after scrolling out of the window is a failure too", () => {
+  const { clock, registry, feed, send, scrollOut } = overRealRegistry();
+  const id = send("restart");
+  registry.report({ machine: "laptop", acks: [id], now: clock.now });
+  scrollOut();
+  clock.now += ACK_TIMEOUT_MS;
+  const { events } = feed.view(0, clock.now);
+  assert.deepEqual(events.map((e) => [e.sub, e.reason]), [["command_failed", "reporter acked but sent no result"]]);
+});
+
+test("a failure the feed already told of is not told again when the floor resends it", () => {
+  const { clock, registry, feed, send, scrollOut } = overRealRegistry();
+  const id = send("restart");
+  registry.report({ machine: "laptop", acks: [id], now: clock.now });
+  scrollOut();
+  registry.report({ machine: "laptop", results: [{ id, ok: false, output: "boom" }], now: clock.now });
+  assert.equal(feed.view(0, clock.now).events.length, 1);
+  clock.now += 5_000;
+  registry.report({ machine: "laptop", results: [{ id, ok: false, output: "boom" }], now: clock.now });
+  assert.equal(feed.view(0, clock.now).events.length, 1);
 });
 
 // ---- GET /api/display ----
