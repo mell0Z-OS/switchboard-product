@@ -22,9 +22,10 @@
 //     it is never let through more easily than a manager's
 //   - one turn to the lead at a time; at most 5 orders per reply; one
 //     follow-up per person's message
-//   - an outbox file is tied to the reply that wrote it: the one its
-//     `command` names, else the one running or just ended, never one still
-//     queued; if two could have written it, its order is held
+//   - an outbox file is tied to the reply that wrote it: the one running or
+//     just ended, never one still queued. If two could have written it, or its
+//     `command` names a reply other than that one, its order is held
+//   - a refused or expired file never brings a follow-up on its own
 //
 // The hub calls pump() after every floor report and sign-off. It reads the
 // work orders' own state, so a missed report cannot strand a line.
@@ -84,11 +85,12 @@ export class Conversation {
           "WHERE r.kind IN ('message', 'followup') AND r.state = 'sent' AND c.agent_id = ? LIMIT 1",
       ),
       // The divider or the person's message actually sent to the lead that
-      // came last before a line. Follow-ups, and messages never sent (or
-      // declined, or that could not start), do not count.
+      // came last before a line. Follow-ups, and messages never sent (still
+      // held or waiting in the hub, declined, or that could not start), do
+      // not count. A work order no longer kept had been sent.
       turnBefore: db.prepare(
         "SELECT r.kind FROM conversation r LEFT JOIN commands c ON c.id = r.command_id WHERE r.seq < ? " +
-          "AND (r.kind = 'divider' OR (r.kind = 'message' AND r.command_id IS NOT NULL AND (c.state IS NULL OR c.state NOT IN ('declined', 'failed')))) " +
+          "AND (r.kind = 'divider' OR (r.kind = 'message' AND r.command_id IS NOT NULL AND (c.state IS NULL OR c.state IN ('queued', 'acked', 'done')))) " +
           "ORDER BY r.seq DESC LIMIT 1",
       ),
       // The turns that could have written an outbox file: the lead's run
@@ -109,9 +111,11 @@ export class Conversation {
       ),
       accepted: db.prepare("SELECT COUNT(*) AS n FROM conversation WHERE parent = ? AND kind = 'order'"),
       delegated: db.prepare("SELECT * FROM conversation WHERE parent = ? AND kind IN ('order', 'refusal') ORDER BY seq"),
+      // A message with at least one order: refusals alone never bring a
+      // follow-up (a late or misnamed file may land on a long-finished message).
       dueFollowUps: db.prepare(
         "SELECT m.* FROM conversation m WHERE m.kind = 'message' AND m.state IN ('answered', 'failed') " +
-          "AND EXISTS (SELECT 1 FROM conversation o WHERE o.parent = m.id AND o.kind IN ('order', 'refusal')) " +
+          "AND EXISTS (SELECT 1 FROM conversation o WHERE o.parent = m.id AND o.kind = 'order') " +
           "AND NOT EXISTS (SELECT 1 FROM conversation f WHERE f.parent = m.id AND f.kind = 'followup') ORDER BY m.seq",
       ),
       notSent: db.prepare("UPDATE conversation SET state = 'not sent', note = ? WHERE kind IN ('message', 'followup') AND state = 'waiting'"),
@@ -248,12 +252,16 @@ export class Conversation {
     return turn.kind === "followup" ? this.q.get.get(turn.parent) : turn;
   }
 
-  // Which of the lead's turns wrote an outbox entry. An entry naming its work
-  // order (`command`, from the hook's SWITCHBOARD_COMMAND_ID) is bound to
-  // exactly that turn or refused. Otherwise the turn running or the latest to
-  // end; unsure when another could have written it too, and the order is then
-  // held. Returns { turn, unsure } or { refusal }.
+  // Which of the lead's turns wrote an outbox entry: the turn running, else
+  // the latest to end. Unsure when another could have written it too, and the
+  // order is then held. An entry naming its work order (`command`, from the
+  // hook's SWITCHBOARD_COMMAND_ID) is certain only when it names that latest
+  // turn; naming an earlier one that is still within the age limit is unsure
+  // and tied to the latest, so it never spends the earlier reply's cap or
+  // skips the follow-up's hold. Naming anything else is refused.
+  // Returns { turn, unsure } or { refusal }.
   #turnFor(lead, machine, entry, now) {
+    const [turn, other] = this.q.candidates.all(lead.agentId, now, OUTBOX_MAX_AGE_MS);
     if (entry.command !== undefined) {
       if (typeof entry.command !== "string" || !entry.command) return { refusal: "command is not a work order id" };
       const row = this.q.turnOf.get(entry.command);
@@ -261,9 +269,9 @@ export class Conversation {
       if (!["acked", "done"].includes(row.c_state) || (row.c_ended !== null && now - row.c_ended >= OUTBOX_MAX_AGE_MS)) {
         return { turn: row, refusal: "that reply is not running and did not just end" };
       }
+      if (turn && turn.id !== row.id) return { turn, unsure: true };
       return { turn: row, unsure: false };
     }
-    const [turn, other] = this.q.candidates.all(lead.agentId, now, OUTBOX_MAX_AGE_MS);
     if (!turn) return { refusal: "the lead is not answering a message" };
     return { turn, unsure: Boolean(other) };
   }

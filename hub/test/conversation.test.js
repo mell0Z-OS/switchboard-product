@@ -722,9 +722,12 @@ test("an outbox file naming its command is bound to exactly that reply, and one 
   const cmd = h.lastTo("hq/sentinel");
   assert.deepEqual([cmd.state, cmd.risk, cmd.from_lead], ["queued", null, second.id]);
 
+  // Naming a reply that is not the lead's latest (the follow-up, ended before
+  // this message began) is held and tied to the latest, whose cap it spends.
   out = await h.floor({ outbox: [h.order("summing.json", "auditor", "Check the logs", { command: follow.commandId })] });
   assert.deepEqual(out.outbox, [{ file: "summing.json", result: "sent" }]);
-  assert.deepEqual([h.lastTo("hq/auditor").state, h.lastTo("hq/auditor").risk], ["pending", "written while summing up results"]);
+  const auditor = h.lastTo("hq/auditor");
+  assert.deepEqual([auditor.state, auditor.risk, auditor.from_lead], ["pending", "could not tell which reply wrote it", second.id]);
 
   const steward = h.lastTo("hq/fleet-steward");
   out = await h.floor({
@@ -736,4 +739,57 @@ test("an outbox file naming its command is bound to exactly that reply, and one 
   });
   assert.deepEqual(out.outbox.map((r) => [r.file, r.result]), [["other.json", "refused"], ["ghost.json", "refused"], ["num.json", "refused"]]);
   assert.equal(h.commandsTo("hq/operator").length, 0);
+});
+
+test("an outbox file naming an earlier reply while a follow-up runs is held, and does not spend that reply's cap", async () => {
+  const { asked, floor, order, start, answer, items, lastTo, commandsTo } = await setup();
+  const msg = await asked();
+  await floor({ outbox: [order("o1.json", "fleet-steward", "Check the timers")] });
+  await answer(msg.commandId, "Asking fleet-steward.");
+  const steward = lastTo("hq/fleet-steward");
+  await start(steward.id);
+  await answer(steward.id, "Ran.");
+  const follow = lastTo("hq/chief-of-staff");
+  assert.equal(follow.conversation, "followup");
+  await start(follow.id);
+  // Written while summing up, but naming the message it answered.
+  const files = [1, 2, 3, 4, 5].map((n) => order(`old${n}.json`, "sentinel", `Check the firewall ${n}`, { command: msg.commandId }));
+  const out = await floor({ outbox: files });
+  assert.deepEqual(out.outbox.map((r) => r.result), Array(5).fill("sent"));
+  const followRow = (await items()).find((i) => i.kind === "followup");
+  // Tied to the reply running now, so held as written while summing up.
+  assert.deepEqual(commandsTo("hq/sentinel").map((c) => [c.state, c.risk, c.from_lead]), Array(5).fill(["pending", "written while summing up results", followRow.id]));
+  const all = await items();
+  assert.equal(all.filter((i) => i.kind === "order" && i.parent === msg.id).length, 1);
+  assert.equal(all.filter((i) => i.kind === "order" && i.parent === followRow.id && i.state === "held").length, 5);
+});
+
+test("a refused or expired outbox file for a finished message does not send a follow-up for it", async () => {
+  const { owner, asked, floor, order, answer, say, start, tick, now, items, commandsTo } = await setup();
+  const first = await asked("First question");
+  await answer(first.commandId, "First answer");
+  // An expired file with nothing running is tied to the message that just ended.
+  await floor({ outbox: [order("stale.json", "fleet-steward", "Check", { mtime: now() - OUTBOX_MAX_AGE_MS - 1 })] });
+  tick(OUTBOX_MAX_AGE_MS + 1);
+  const second = (await say(owner, "Second question")).item;
+  await start(second.commandId);
+  // A file naming the long-finished first message is refused.
+  const out = await floor({ outbox: [order("named.json", "fleet-steward", "Check", { command: first.commandId })] });
+  assert.deepEqual(out.outbox.map((r) => r.result), ["refused"]);
+  const all = await items();
+  assert.deepEqual(all.filter((i) => i.kind === "refusal").map((r) => [r.state, r.parent]), [["expired", first.id], ["refused", first.id]]);
+  assert.equal(all.filter((i) => i.kind === "followup").length, 0);
+  assert.equal(commandsTo("hq/chief-of-staff").length, 2);
+});
+
+test("after Start fresh, a held message does not use up the divider: the next message sent is fresh", async () => {
+  const { owner, sam, say, lastTo, commandsTo } = await setup();
+  await owner.post("/api/conversation/fresh", {});
+  const held = (await say(sam, "Delete the old logs")).item;
+  assert.equal(held.state, "held");
+  const next = (await say(owner, "New topic")).item;
+  assert.equal(next.state, "sent");
+  assert.equal(lastTo("hq/chief-of-staff").id, next.commandId);
+  assert.equal(lastTo("hq/chief-of-staff").conversation, "fresh");
+  assert.equal(commandsTo("hq/chief-of-staff").length, 2);
 });
