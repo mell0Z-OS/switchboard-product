@@ -242,6 +242,11 @@ const MIGRATIONS = [
   ALTER TABLE commands ADD COLUMN stopped_at INTEGER;
   ALTER TABLE commands ADD COLUMN seen_running INTEGER;
   ALTER TABLE agents ADD COLUMN answers INTEGER NOT NULL DEFAULT 0;
+  -- Work orders finished before this hub tracked run ends are ended as of
+  -- when they finished, with no note and no ledger line: otherwise the first
+  -- report after the upgrade would end them all at once as if new.
+  UPDATE commands SET ended_at = COALESCE(finished_at, acked_at, created_at)
+    WHERE state NOT IN ('queued', 'acked', 'pending');
 
   -- The conversation itself, append only. kind is message, reply, order,
   -- result, followup, divider or refusal. state is for a message: waiting,
@@ -295,6 +300,9 @@ const MIGRATIONS = [
   -- same mtime (the floor's clock): a name can be reused once renamed.
   ALTER TABLE conversation ADD COLUMN note TEXT;
   ALTER TABLE outbox_seen ADD COLUMN mtime INTEGER;
+  -- A line's children (the orders, refusals and follow-up of a message) are
+  -- looked up on every pump.
+  CREATE INDEX conversation_parent ON conversation (parent, kind);
   `,
 ];
 
@@ -307,12 +315,14 @@ export function openDb(path = ":memory:") {
   return db;
 }
 
-function migrate(db) {
+// Brings db up to `upTo` (default: this hub's version). Tests stop early to
+// build an older hub's database.
+export function migrate(db, upTo = MIGRATIONS.length) {
   const { user_version: have } = db.prepare("PRAGMA user_version").get();
   if (have > MIGRATIONS.length) {
     throw new Error(`database schema v${have} is newer than this hub (v${MIGRATIONS.length})`);
   }
-  for (let v = have; v < MIGRATIONS.length; v++) {
+  for (let v = have; v < upTo; v++) {
     tx(db, () => {
       db.exec(MIGRATIONS[v]);
       db.exec(`PRAGMA user_version = ${v + 1}`);
