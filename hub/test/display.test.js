@@ -9,6 +9,7 @@ import { ACK_TIMEOUT_MS, Registry } from "../src/registry.js";
 import { Setup } from "../src/setup.js";
 import { Site } from "../src/site.js";
 import { ISSUES } from "../../shared/install-report.js";
+import { FACES, H, W, faceRows } from "../public/face.js";
 
 // A feed over stub registry, auth, install and site: plain objects whose
 // fixtures a test changes between refreshes, and a clock the test moves.
@@ -19,6 +20,7 @@ function rig(size) {
     floors: [],
     install: { phase: "reach", events: ["power", "link", "scan", "reach"], issues: [], devices: [], complete: false },
     site: "Mellon Household",
+    faces: {},   // agent id -> the emblem the owner picked, as Profiles.faces() gives it
   };
   const clock = { now: 1_000_000 };
   const feed = new DisplayFeed({
@@ -32,6 +34,7 @@ function rig(size) {
     site: { name: () => fx.site },
     version: "0.4.0",
     clock: () => clock.now,
+    profiles: { faces: () => new Map(Object.entries(fx.faces)) },
     ...(size ? { size } : {}),
   });
   return { fx, clock, feed };
@@ -471,7 +474,7 @@ test("view carries the site, version and install progress, with a device count a
   for (const secret of ["study-pc", "192.168.1.20", "192.168.1.30", '"hp"']) assert.ok(!text.includes(secret), secret);
 });
 
-test("agents lists each agent's name, machine, status, presence and assignments, and nothing else", () => {
+test("agents lists each agent's name, machine, status, presence, face and assignments, and nothing else", () => {
   const { fx, clock, feed } = rig();
   fx.agents = [
     agent("Researcher", "service-bot", {
@@ -495,12 +498,14 @@ test("agents lists each agent's name, machine, status, presence and assignments,
       machine: "service-bot",
       status: "running",
       presence: "online",
+      // Derived from the id, never the id itself: the check below still holds.
+      face: faceRows("service-bot/researcher"),
       assignments: [
         { title: "drafting Q4 summary", status: "busy", since: 940_000 },
         { title: "waiting", status: "idle", since: null },
       ],
     },
-    { name: "Writer", machine: "laptop", status: "stopped", presence: "offline", assignments: [] },
+    { name: "Writer", machine: "laptop", status: "stopped", presence: "offline", face: faceRows("laptop/writer"), assignments: [] },
   ]);
   const text = JSON.stringify(agents);
   for (const secret of ["internal detail", "Working on 2", "example.com", "secret log line", "secret-project", "service-bot/researcher", "12345", "2.1.325"]) {
@@ -889,4 +894,26 @@ test("the app carries the feed it serves", async () => {
   const served = await (await call(app, "/api/display", {}, LOCAL)).json();
   assert.equal(served.events.length, 1);
   assert.deepEqual(app.display.view(0), served);
+});
+
+test("each agent card carries the pixels of its face, so the screens draw no icon of their own", () => {
+  const { fx, feed } = rig();
+  fx.agents = [agent("Sentinel", "hq"), agent("Operator", "hq")];
+  feed.refresh();
+  const [sentinel, operator] = feed.view().agents;
+
+  // 16 x 12 of lit and dark, the same grid shape as display/art/*.txt.
+  for (const a of [sentinel, operator]) {
+    assert.equal(a.face.length, H);
+    for (const row of a.face) assert.match(row, new RegExp(`^[.#]{${W}}$`));
+  }
+  // Two agents do not share a face, and the face is the module's, not a copy
+  // of the algorithm living here.
+  assert.deepEqual(sentinel.face, faceRows("hq/sentinel"));
+  assert.notDeepEqual(sentinel.face, operator.face);
+
+  // The emblem the owner picked wins, and it is the house set's own drawing.
+  fx.faces = { "hq/sentinel": "shield" };
+  feed.refresh();
+  assert.deepEqual(feed.view().agents[0].face, FACES.shield);
 });

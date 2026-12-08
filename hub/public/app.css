@@ -126,6 +126,8 @@ a:hover { color: var(--ink); }
 .rows td:first-child { padding-left: var(--space-4); width: 200px; font-weight: 600; overflow-wrap: anywhere; }
 .rows td:last-child { padding-right: var(--space-4); }
 .rows__state { width: 130px; white-space: nowrap; }
+.rows__who { display: flex; align-items: center; gap: var(--space-2); }
+.rows__who > .face { color: var(--muted); }
 
 /* Staff card */
 .card__sub { font-size: 14px; }
@@ -279,7 +281,8 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 .dirt th:nth-child(2) { width: 24%; }
 .dirt th:nth-child(3) { width: 20%; }
 .dirt th:nth-child(5) { width: 72px; }
-.dirt__name { font-weight: 600; overflow-wrap: anywhere; }
+.dirt__name { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; overflow-wrap: anywhere; }
+.dirt__name > .face { color: var(--muted); }
 
 .dir { display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: flex-start; }
 .dir__depts { flex: 999 1 560px; min-width: 0; }
@@ -404,3 +407,20 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
   .conv__line--card, .conv__line--result { padding-left: var(--space-2); }
   .conv__line--mine { max-width: 100%; }
 }
+
+/* An agent's face on a staff card and on a Directory panel. The face takes
+   the place the initials chip held: a mark you learn once, not two letters
+   you read every time. */
+.ms-card__head > .face { margin-top: 2px; }
+.ms-card__head > .face + div { min-width: 0; }
+.wall__head > .face { align-self: center; }
+
+/* Picking an agent's picture: a radio group, so the arrow keys move between
+   them and the focus ring comes for free. Each one is shown as itself. */
+.faces-set .ms-meta { margin: 0 0 var(--space-2); }
+.faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: var(--space-2); }
+.faces__pick { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: var(--space-2) 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
+.faces__pick:hover { border-color: var(--line-strong); }
+.faces__pick:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.faces__pick:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.faces__name { font-size: 11px; color: var(--muted); text-transform: capitalize; }

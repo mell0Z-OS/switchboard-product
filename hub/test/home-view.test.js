@@ -64,6 +64,18 @@ test("a proposal row offers Read it to anyone and decisions only to the owner", 
   assert.equal(asOwner[0].actions[0].value, "p1:yes");
 });
 
+test("every queue row says whose face to draw, whatever kind of row it is", () => {
+  const prop = { id: "p1", machine: "hq", file: "sentinel-2026-12-07-x.md", author: "Sentinel", title: "Close a port", risk: "high", body: "# x", updatedAt: NOW - 1000 };
+  const out = home({ agents: [agent()], pending: [held()], commands: [held({ id: "cmd_2", state: "failed" })], proposals: [prop] }, { role: "owner" });
+  const who = Object.fromEntries(out.queue.map((r) => [r.kind, r.who]));
+  // The order's own agent id, whatever the floor calls it.
+  assert.equal(who.signoff, "a1");
+  assert.equal(who.failed, "a1");
+  // A proposal names its author, not an id; the agent it belongs to is that
+  // name on that floor, lowercased, which is exactly how a floor reports one.
+  assert.equal(who.proposal, "hq/sentinel");
+});
+
 test("the roster splits busy from idle and keeps each task", () => {
   const out = home({ agents: [
     agent({ currentTask: "summing the day" }),

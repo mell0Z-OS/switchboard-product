@@ -59,10 +59,11 @@ function sessionCookie(request, value, maxAgeSec) {
 export function createApp({ registry, auth, site, profiles, link = null, backendUrl = null, dataDir = null, version = "dev", publicDir = null, clock = Date.now, install = null }) {
   const setup = new Setup(registry.db, { clock });
   const installRun = install || new InstallRun(registry.db, { clock });
-  const display = new DisplayFeed({ registry, auth, install: installRun, site, version, clock });
   const joinFailures = new Map();
   const forbidden = () => json({ error: "forbidden" }, { status: 403 });
   const decided = profiles || new Profiles(registry.db, { clock });
+  // decided first: the screens' feed asks it for the emblems the owner picked.
+  const display = new DisplayFeed({ registry, auth, install: installRun, site, profiles: decided, version, clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
   const proposals = new Proposals(registry.db, { clock });
   const reports = new Reports(registry.db);

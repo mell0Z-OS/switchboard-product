@@ -110,6 +110,8 @@ export function staffMember(agent, now) {
     canStop: !agent.can || agent.can.includes("stop"),
     canRestart: !agent.can || agent.can.includes("restart"),
     floor: agent.machine,
+    // The emblem the owner picked, or null for the one generated from the id.
+    face: agent.face ?? null,
     state,
     task,
     out: state === "Out",
@@ -202,6 +204,8 @@ export function workOrder(command, now) {
     target: `${action.to ? "to " : ""}${command.agentName}`,
     agentName: command.agentName,
     failedText: action.failed,
+    // Whose order it is, so a row can draw that member of staff's face.
+    agentId: command.agentId ?? null,
     message: command.message || "",
     output: plain ? "" : command.output,
     meta: meta.join(" · "),
@@ -362,7 +366,7 @@ export function buildDirectory({ agents = [], floors = [], now }) {
       unset: name === "",
       members: members
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((m) => ({ id: m.id, name: m.name, title: m.title, floor: m.floor === SUBCONTRACTORS ? "Subcontractor" : m.floor, state: m.state, pill: m.pill, glyph: m.glyph })),
+        .map((m) => ({ id: m.id, name: m.name, face: m.face, title: m.title, floor: m.floor === SUBCONTRACTORS ? "Subcontractor" : m.floor, state: m.state, pill: m.pill, glyph: m.glyph })),
     }));
 
   const ids = new Set(floors.map((f) => f.id).filter((id) => id !== SUBCONTRACTORS));

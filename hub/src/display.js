@@ -18,6 +18,7 @@
 // titles and the first line of a failed order go out, and never a credential.
 
 import { ISSUES } from "../../shared/install-report.js";
+import { faceRows } from "../public/face.js";
 
 // A floor that has not reported for this long is "quiet". Laptops that sleep
 // land here, so it is a notice and never a failure.
@@ -53,6 +54,7 @@ export class DisplayFeed {
   #auth;
   #install;
   #site;
+  #profiles;
   #version;
   #clock;
   #size;
@@ -72,11 +74,15 @@ export class DisplayFeed {
   // What the last refresh read, for the parts of view() that are not events.
   #latest = { agents: [], floors: [], install: null };
 
-  constructor({ registry, auth, install, site, version, clock = Date.now, size = 100 }) {
+  constructor({ registry, auth, install, site, profiles = null, version, clock = Date.now, size = 100 }) {
     this.#registry = registry;
     this.#auth = auth;
     this.#install = install;
     this.#site = site;
+    // Only for the emblems the owner has chosen. Without it every agent still
+    // has the face generated from its id, which is better on a device that
+    // must keep showing than refusing to draw at all.
+    this.#profiles = profiles;
     this.#version = version;
     this.#clock = clock;
     this.#size = size;
@@ -107,6 +113,7 @@ export class DisplayFeed {
     this.refresh(now);
     const from = Number.isFinite(Number(since)) ? Number(since) : 0;
     const { agents, floors, install } = this.#latest;
+    const faces = this.#profiles?.faces() ?? new Map();
 
     const quiet = floors.filter((f) => f.revokedAt == null && f.lastReport != null && now - f.lastReport >= FLOOR_QUIET_MS);
     const notices = [
@@ -154,6 +161,10 @@ export class DisplayFeed {
         machine: a.machine,
         status: a.status,
         presence: a.presence,
+        // The pixels, not the name of an emblem: the device stamps what it is
+        // given, so the icon on the glass and the icon on the panel are the
+        // same drawing worked out once, here.
+        face: faceRows(a.id, faces.get(a.id) ?? null),
         assignments: a.assignments.map((s) => ({ title: s.title, status: s.status, since: s.updatedAt ?? null })),
       })),
       notices,

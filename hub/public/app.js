@@ -4,6 +4,7 @@
 import { buildView, buildDirectory, buildLedger, buildProposals, initials, livePanel, liveRun, RISKS, span } from "/staff.js";
 import { buildHome } from "/home.js";
 import { watch as watchHeadings } from "/scramble.js";
+import { FACES, FACE_NAMES, H as FACE_H, W as FACE_W, facePath, faceRows } from "/face.js";
 import { buildThread, formatText, buildHandoffLines, textKept } from "/conversation.js";
 
 const POLL_MS = 5000;
@@ -209,6 +210,7 @@ function card(m) {
     : null;
   return h("article", { class: "ms-card", "data-key": m.id },
     h("div", { class: "ms-card__head" },
+      memberFace(m, "md"),
       h("div", {},
         h("h3", { class: "ms-card__title" }, m.name),
         m.role ? h("div", { class: "card__sub" }, m.role) : null,
@@ -290,7 +292,8 @@ function equipmentRow(e) {
 
 function row(m) {
   return h("tr", {},
-    h("td", {}, m.name, m.role ? h("div", { class: "ms-meta" }, m.role) : null),
+    h("td", {}, h("div", { class: "rows__who" }, memberFace(m, "sm"),
+      h("div", {}, m.name, m.role ? h("div", { class: "ms-meta" }, m.role) : null))),
     h("td", { class: "rows__state" }, pill(m.pill, m.glyph, m.state)),
     h("td", { class: m.out ? "is-out" : null }, m.task),
     h("td", { class: "ms-meta" }, m.checkin));
@@ -318,7 +321,7 @@ function panel(m) {
   const look = stopped ? " is-stopped" : asking ? " is-asking" : m.out ? " is-out" : running ? " is-busy" : "";
   return h("article", { class: `wall__panel${look}`, "data-key": m.id },
     h("div", { class: "wall__head" },
-      h("span", { class: "ms-avatar wall__avatar", "aria-hidden": "true" }, initials(m.name)),
+      memberFace(m, "lg"),
       h("div", { class: "wall__who" },
         h("h3", { class: "wall__name" }, m.name),
         m.role ? h("div", { class: "ms-meta" }, m.role) : null),
@@ -750,7 +753,7 @@ function drawDirectory(now) {
       h("div", { class: "ms-tablewrap" }, h("table", { class: "dirt" },
         h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Title"), h("th", {}, "Where"), h("th", {}, "Now"), owner() ? h("th", {}, h("span", { class: "ms-sr" }, "Change")) : null)),
         h("tbody", {}, d.members.map((m) => h("tr", {},
-          h("td", { class: "dirt__name" }, m.name),
+          h("td", {}, h("div", { class: "dirt__name" }, memberFace(m, "sm"), h("span", {}, m.name))),
           h("td", { class: m.title ? null : "ms-meta" }, m.title || "No title"),
           h("td", { class: "ms-meta" }, m.floor),
           h("td", {}, pill(m.pill, m.glyph, m.state)),
@@ -779,6 +782,32 @@ function px(symbol, classes) {
   svg.append(use);
   return svg;
 }
+
+// An agent's face: the same icon the hub's screens stamp on its card, worked
+// out by the same module (public/face.js). Decorative here, because the name
+// is always beside it. The path for an agent rarely changes, so it is kept.
+const facePaths = new Map();
+function faceEl(id, name = null, size = "sm") {
+  const key = `${id}|${name || ""}`;
+  let d = facePaths.get(key);
+  if (d === undefined) facePaths.set(key, d = facePath(faceRows(id, name)));
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", `face face--${size}`);
+  svg.setAttribute("viewBox", `0 0 ${FACE_W} ${FACE_H}`);
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+
+// The face of a member of staff, as the view model carries them.
+const memberFace = (m, size) => faceEl(m.id, m.face, size);
+
+// The emblem an agent id was given, for a row that carries an id and no
+// member of its own. An id the hub does not know still has its generated
+// face, which is the point: a face is never missing.
+const faceOf = (id) => (data?.agents || []).find((a) => a.id === id)?.face ?? null;
 
 const busyFigure = (size = "md") => h("span", { class: "pxwrap pxwrap--busy" },
   px("px-busy", `px--${size}`), h("span", { class: `orbit${size === "sm" ? " orbit--sm" : ""}`, "aria-hidden": "true" }, h("i", {})));
@@ -820,6 +849,7 @@ const queueRow = (r, i) => h("div", {
 },
   h("div", { class: "q__top" },
     h("span", { class: "pxwrap" }, px(r.tone === "fail" ? "px-fail" : "px-idle", `px--sm${r.tone === "fail" ? " px--fail" : ""}`)),
+    r.who ? faceEl(r.who, faceOf(r.who), "sm") : h("span", { class: "face face--sm" }),
     h("div", { class: "q__col" },
       h("div", { class: "q__kind" }, r.cap),
       h("p", { class: "q__what" }, r.text),
@@ -829,7 +859,9 @@ const queueRow = (r, i) => h("div", {
   r.evidence ? h("div", { class: "q__more" }, h("pre", { class: "q__ev" }, r.evidence)) : null);
 
 const glassCard = (c) => h("div", { class: "glass", "data-key": c.id },
-  c.state === "Busy" ? busyFigure() : h("span", { class: "pxwrap" }, px("px-idle", "px--md")),
+  h("span", { class: "glass__mark" },
+    c.state === "Busy" ? busyFigure() : h("span", { class: "pxwrap" }, px("px-idle", "px--md")),
+    faceEl(c.id, c.face, "md")),
   h("h3", { class: "glass__name" }, c.name),
   h("div", { class: "glass__rule", "aria-hidden": "true" }),
   h("p", { class: "glass__task" }, c.task),
@@ -837,7 +869,7 @@ const glassCard = (c) => h("div", { class: "glass", "data-key": c.id },
     c.state === "Busy" ? h("span", { class: "dashes", "aria-hidden": "true" }) : null));
 
 const rosterRow = (m) => h("li", { class: "rost__row", "data-key": m.id },
-  busyFigure("sm"),
+  h("span", { class: "rost__mark" }, busyFigure("sm"), memberFace(m, "sm")),
   h("span", { class: "rost__name" }, m.name),
   h("span", { class: "rost__task", title: m.task }, m.task),
   h("span", { class: "rost__stat" }, m.meta, h("span", { class: "dashes", "aria-hidden": "true" })));
@@ -1432,6 +1464,14 @@ function openProfile(id) {
   f.title.value = agent.title || "";
   f.department.value = agent.department || "";
   f.note.value = agent.note || "";
+  // Automatic first, showing the face this agent already has, then the set.
+  patch($("profile-faces"), [null, ...FACE_NAMES].map((name) => h("label", { class: "faces__pick" },
+    h("input", {
+      type: "radio", name: "face", class: "ms-sr", value: name || "",
+      ...((agent.face || null) === name ? { checked: "" } : {}),
+    }),
+    faceEl(agent.id, name, "lg"),
+    h("span", { class: "faces__name" }, name || "Automatic"))));
   $("profile-error").hidden = true;
   syncProfileFields();
   $("profile").showModal();
@@ -1457,6 +1497,8 @@ $("profile-form").addEventListener("submit", async (event) => {
     await api("/api/profile", {
       id: profile.id, kind: f.kind.value, displayName: f.displayName.value,
       title: f.title.value, department: f.department.value, note: f.note.value,
+      // "" is Automatic: the face generated from this agent's id.
+      face: f.face?.value || null,
     });
     $("profile").close();
     refresh();

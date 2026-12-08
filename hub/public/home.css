@@ -88,6 +88,7 @@ body[data-tab="home"] #summary { font-family: var(--font-mono); text-transform: 
 
 /* ── the glass card: Square B, on the web ────────────────────── */
 .glass { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); padding: var(--space-3); background: var(--glass); color: var(--phos); border-radius: var(--radius-sm); font-family: var(--font-mono); box-shadow: inset 0 0 0 1px var(--phos-line); }
+.glass__mark { display: flex; align-items: center; gap: var(--space-2); }
 .glass__name { grid-column: 2; align-self: center; margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 .glass__rule { grid-column: 1 / -1; height: 1px; background-image: repeating-linear-gradient(90deg, var(--phos) 0 1px, transparent 1px 2px); opacity: .5; }
 .glass__task { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 1.5; }
@@ -124,7 +125,7 @@ body[data-tab="home"] #summary { font-family: var(--font-mono); text-transform: 
 .rost__sum .quiet { font-size: inherit; }
 .rost__sum .is-fail { color: var(--status-fail); }
 .rost__list { list-style: none; margin: 0; display: flex; flex-direction: column; gap: 1px; background: var(--glass); border-radius: var(--radius-sm); padding: var(--space-2); }
-.rost__row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px var(--space-2); padding: var(--space-2) var(--space-1); color: var(--phos); }
+.rost__row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 2px var(--space-2); padding: var(--space-2) var(--space-1); color: var(--phos); }
 .rost__row + .rost__row { border-top: 1px solid var(--phos-line); }
 .rost__row .pxwrap { grid-row: 1 / span 2; align-self: start; padding-top: 2px; }
 .rost__name { font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -168,7 +169,7 @@ body[data-tab="home"] #summary { font-family: var(--font-mono); text-transform: 
 .q__row--hold { box-shadow: inset 2px 0 0 0 var(--phos), inset 0 0 0 1px var(--phos-line); }
 .q__row--hold .q__kind { color: var(--phos); }
 .q__row:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
-.q__top { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3); }
+.q__top { display: grid; grid-template-columns: 22px 20px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-3); }
 .q__col { min-width: 0; }
 .q__kind { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--phos-dim); }
 .q__what { margin: 2px 0; font-size: 14px; line-height: 1.5; }
@@ -229,8 +230,21 @@ body.has-dock .page { padding-bottom: 96px; }
      into one word a line. */
   .home__head { flex-wrap: wrap; }
   .home__head .ms-spacer { display: none; }
-  .q__top { grid-template-columns: 22px minmax(0, 1fr); }
-  .q__act { grid-column: 2; justify-content: flex-start; }
+  .q__top { grid-template-columns: 22px 20px minmax(0, 1fr); }
+  .q__act { grid-column: 3; justify-content: flex-start; }
 }
 /* No keyboard, no key hints. */
 @media (pointer: coarse) { .q__keys { display: none; } }
+
+/* ── an agent's face ─────────────────────────────────────────── */
+/* The same 16 x 12 icon the hub's screens stamp, as one path. It takes
+   currentColor, so it reads on the page, on glass and in a dark row without
+   a second drawing. Fixed sizes: a face must not resize between polls. */
+.face { display: block; flex: none; color: inherit; fill: currentColor; }
+.face--sm { width: 20px; height: 15px; }
+.face--md { width: 28px; height: 21px; }
+.face--lg { width: 40px; height: 30px; }
+.rost__mark { display: flex; align-items: center; gap: var(--space-1); }
+.rost__mark .face { color: var(--phos); }
+.q__top > .face { color: var(--phos-dim); }
+.q__row--fail > .q__top > .face { color: var(--glass-fail); }

@@ -1,7 +1,7 @@
 // The Staff page's view logic (public/staff.js), which has no DOM in it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLedger, buildProposals, buildView, initials, livePanel, liveRun, proposalStage, span, staffMember, workOrder } from "../public/staff.js";
+import { buildDirectory, buildLedger, buildProposals, buildView, initials, livePanel, liveRun, proposalStage, span, staffMember, workOrder } from "../public/staff.js";
 
 const NOW = 10_000_000;
 const agent = (machine, name, extra = {}) => ({
@@ -340,4 +340,17 @@ test("a member started per order is on call between orders, not out", () => {
   const idle = staffMember(agent("hq", "registrar", { status: "stopped", can: ["direct", "stop"] }), NOW);
   assert.deepEqual([idle.state, idle.task], ["Available", "On call. Starts when given instructions."]);
   assert.equal(staffMember(agent("hq", "backup", { status: "stopped", can: ["stop"] }), NOW).state, "Out");
+});
+
+// The Directory lists a department's staff in a table, and the face goes with
+// the name there too: it is the one page that shows everyone at once.
+test("the directory carries each member's face beside their name", () => {
+  const agents = [
+    agent("hq", "sentinel", { kind: "staff", face: "shield" }),
+    agent("hq", "registrar", { kind: "staff" }),
+    agent("hq", "printer", { kind: "equipment", face: "wrench" }),
+  ];
+  const dir = buildDirectory({ agents, floors: [{ id: "hq", lastReport: NOW - 3000, presence: "online" }], now: NOW });
+  const members = dir.departments[0].members;
+  assert.deepEqual(members.map((m) => [m.name, m.face]), [["registrar", null], ["sentinel", "shield"]]);
 });

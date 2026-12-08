@@ -128,6 +128,30 @@ test("a staff profile gives a name, title and department, and can be withdrawn",
   assert.deepEqual([back["laptop/ollama"].kind, back["laptop/claude-code"].kind, back["laptop/claude-code"].displayName], ["review", "staff", "Claude Code"]);
 });
 
+test("an agent's face is its own until the owner picks one, and a made-up emblem is refused", async () => {
+  const h = await hub();
+  await h.report([CLAUDE, OLLAMA]);
+  // Nobody has chosen: the agent still has a face, generated from its id.
+  assert.equal((await h.agents(h.owner))["laptop/claude-code"].face, null);
+
+  await h.post("/api/profile", { id: "laptop/claude-code", kind: "staff", face: "shield" }, h.owner);
+  assert.equal((await h.agents(h.owner))["laptop/claude-code"].face, "shield");
+
+  // An emblem the hub does not have would draw nothing, so it never lands.
+  const bad = await h.post("/api/profile", { id: "laptop/claude-code", kind: "staff", face: "dragon" }, h.owner);
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).error, "bad_face");
+  assert.equal((await h.agents(h.owner))["laptop/claude-code"].face, "shield");
+
+  // Equipment keeps a face too: it shows in the Directory beside the staff.
+  await h.post("/api/profile", { id: "laptop/ollama", kind: "equipment", face: "stack" }, h.owner);
+  assert.equal((await h.agents(h.owner))["laptop/ollama"].face, "stack");
+
+  // Back to automatic.
+  await h.post("/api/profile", { id: "laptop/claude-code", kind: "staff", face: null }, h.owner);
+  assert.equal((await h.agents(h.owner))["laptop/claude-code"].face, null);
+});
+
 test("only staff take instructions; equipment and things awaiting review do not", async () => {
   const h = await hub();
   await h.report([FILEKEEPER, CLAUDE, OLLAMA, { name: "melltron-status", source: "systemd", status: "running" }]);

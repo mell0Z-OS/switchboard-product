@@ -13,12 +13,13 @@ const PROVIDER = { connected: "linked to mell0Z", revoked: "link revoked", none:
 const names = (list) => (list.length > 2 ? `${list.slice(0, 2).join(", ")} +${list.length - 2}` : list.join(", "));
 
 // Every card in the rail is the same shape, busy or failed.
-const card = (m) => ({ id: m.id, name: m.name, task: m.task, state: m.state, meta: m.checkin });
+const card = (m) => ({ id: m.id, name: m.name, task: m.task, state: m.state, meta: m.checkin, face: m.face });
 
 // One row of the queue. `actions` are what this person can really do from here:
 // decide (the hub's sign-off or proposal routes), peek (open it in the drawer),
-// or go (a link to the page that holds the rest).
-const row = (r) => ({ evidence: null, ref: null, tone: "", actions: [], ...r });
+// or go (a link to the page that holds the rest). `who` is the agent the row
+// is about, as an agent id, so the row can draw that member of staff's face.
+const row = (r) => ({ evidence: null, ref: null, tone: "", actions: [], who: null, ...r });
 
 const act = (label, kind, value, tone = "quiet") => ({ label, kind, value, tone });
 
@@ -32,7 +33,7 @@ export function buildQueue({ view, proposals = [], role = null, now = Date.now()
 
   for (const a of attention.filter((i) => i.kind === "signoff")) {
     out.push(row({
-      id: a.id, kind: "signoff", tone: "hold",
+      id: a.id, kind: "signoff", tone: "hold", who: a.order.agentId,
       cap: `Sign-off · waiting ${a.order.waiting}`,
       text: a.text,
       meta: [a.order.risk, a.order.meta].filter(Boolean).join(" · "),
@@ -46,7 +47,9 @@ export function buildQueue({ view, proposals = [], role = null, now = Date.now()
   const waiting = buildProposals(proposals).needs;
   for (const p of waiting) {
     out.push(row({
-      id: p.id, kind: "proposal",
+      // A proposal names its author, not an id: on its floor that name is the
+      // agent, which is how a floor reports one (machine/name, lowercased).
+      id: p.id, kind: "proposal", who: p.author ? `${p.machine}/${p.author}`.toLowerCase() : null,
       cap: `Proposal · ${p.author || "unsigned"} · ${p.risk ? `${p.risk} risk` : "risk not stated"}`,
       text: p.title,
       meta: `floor ${p.machine} · written ${span(now - p.updatedAt)} ago${p.stage === "changed" ? " · rewritten since you decided" : ""}`,
@@ -69,7 +72,7 @@ export function buildQueue({ view, proposals = [], role = null, now = Date.now()
 
   for (const f of attention.filter((i) => i.kind === "failed")) {
     out.push(row({
-      id: f.order.id, kind: "failed", tone: "fail",
+      id: f.order.id, kind: "failed", tone: "fail", who: f.order.agentId,
       cap: `Not done · ${f.order.waiting} ago`,
       text: `${f.order.agentName} ${f.order.failedText}`,
       meta: f.order.meta,
