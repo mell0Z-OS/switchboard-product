@@ -36,6 +36,13 @@ const FOLLOWUP_SENDER = "hub:followup";
 
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 const firstLine = (s) => (s || "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+// A follow-up line per order, cut so that every order fits in one work order.
+const SUMMARY_MAX = 300;
+function cut(s, max) {
+  if (s.length <= max) return s;
+  const end = /[\ud800-\udbff]/.test(s.charAt(max - 2)) ? max - 2 : max - 1;
+  return `${s.slice(0, end)}…`;
+}
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export class Conversation {
@@ -65,7 +72,14 @@ export class Conversation {
         "SELECT 1 FROM conversation r JOIN commands c ON c.id = r.command_id " +
           "WHERE r.kind IN ('message', 'followup') AND r.state = 'sent' AND c.agent_id = ? LIMIT 1",
       ),
-      turnBefore: db.prepare("SELECT kind FROM conversation WHERE seq < ? AND kind IN ('message', 'followup', 'divider') ORDER BY seq DESC LIMIT 1"),
+      // The divider or the person's message actually sent to the lead that
+      // came last before a line. Follow-ups, and messages never sent (or
+      // declined, or that could not start), do not count.
+      turnBefore: db.prepare(
+        "SELECT r.kind FROM conversation r LEFT JOIN commands c ON c.id = r.command_id WHERE r.seq < ? " +
+          "AND (r.kind = 'divider' OR (r.kind = 'message' AND r.command_id IS NOT NULL AND (c.state IS NULL OR c.state NOT IN ('declined', 'failed')))) " +
+          "ORDER BY r.seq DESC LIMIT 1",
+      ),
       // The turn the lead is answering: one still running, else the one that
       // ended last, if within the outbox's age limit (the floor may send the
       // answer before the outbox files written during the same run).
@@ -337,8 +351,20 @@ export class Conversation {
         ended: () => (cmd?.end_note === "answered" ? `answered: ${firstLine(this.runs.answer(cmd.id))}` : cmd?.end_note ?? "ended"),
       }[o.state]();
       return `- ${o.who_name}: ${said}`;
-    });
-    this.#add({ now, kind: "followup", who: FOLLOWUP_SENDER, text: `Results of the orders from your reply:\n${lines.join("\n")}`, parent: message.id, state: "waiting" });
+    }).map((line) => cut(line, SUMMARY_MAX));
+    // At most 5 orders, so they always fit; refusals from the end go first,
+    // so what the lead is sent is what the thread shows, never clipped.
+    const head = "Results of the orders from your reply:";
+    const text = (kept, dropped) => [head, ...kept, ...(dropped ? [`- and ${dropped} more not sent (refused or expired)`] : [])].join("\n");
+    let dropped = 0;
+    while (text(lines, dropped).length > MAX_TEXT) {
+      const at = lines.findLastIndex((_, i) => orders[i].kind === "refusal");
+      if (at < 0) break;
+      lines.splice(at, 1);
+      orders.splice(at, 1);
+      dropped++;
+    }
+    this.#add({ now, kind: "followup", who: FOLLOWUP_SENDER, text: text(lines, dropped).slice(0, MAX_TEXT), parent: message.id, state: "waiting" });
   }
 
   // One turn at a time: only when the lead is free and no turn to it is mid-run. A

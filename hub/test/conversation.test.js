@@ -553,3 +553,64 @@ test("a crash while settling a turn keeps the turn open, so its reply is not los
   assert.equal(db.prepare("SELECT state FROM conversation WHERE kind = 'message'").get().state, "answered");
   assert.equal(count("SELECT COUNT(*) AS n FROM conversation WHERE kind = 'reply'"), 1);
 });
+
+test("an automatic follow-up after Start fresh does not use up the divider: the next message is still fresh", async () => {
+  const { owner, asked, floor, order, start, answer, say, lastTo } = await setup();
+  const msg = await asked();
+  await floor({ outbox: [order("o1.json", "fleet-steward", "Check the timers")] });
+  await answer(msg.commandId, "Asking fleet-steward.");
+  await owner.post("/api/conversation/fresh", {});
+  // Delegated work finishes after the divider, so the follow-up comes after it.
+  const steward = lastTo("hq/fleet-steward");
+  await start(steward.id);
+  await answer(steward.id, "Ran.");
+  const follow = lastTo("hq/chief-of-staff");
+  assert.equal(follow.conversation, "followup");
+  await start(follow.id);
+  await answer(follow.id, "Done.");
+  const next = (await say(owner, "New topic")).item;
+  assert.equal(lastTo("hq/chief-of-staff").id, next.commandId);
+  assert.equal(lastTo("hq/chief-of-staff").conversation, "fresh");
+  await start(next.commandId);
+  await answer(next.commandId, "Ok");
+  await say(owner, "Go on");
+  assert.equal(lastTo("hq/chief-of-staff").conversation, "message");
+});
+
+test("a follow-up stays within the work order limit and still lists every order, even after a 20 KB answer", async () => {
+  const { asked, floor, order, start, answer, items, lastTo } = await setup();
+  const msg = await asked();
+  const names = ["fleet-steward", "sentinel", "operator", "auditor"];
+  await floor({ outbox: names.map((n, i) => order(`o${i}.json`, n, `Check ${i}`)) });
+  await answer(msg.commandId, "Asking.");
+  for (const n of names) {
+    const cmd = lastTo(`hq/${n}`);
+    await start(cmd.id);
+    await answer(cmd.id, `${n} says ${"x".repeat(20 * 1024)}`);
+  }
+  const follow = (await items()).find((i) => i.kind === "followup");
+  const sent = lastTo("hq/chief-of-staff");
+  assert.equal(sent.conversation, "followup");
+  assert.ok(follow.text.length <= 4000, `follow-up was ${follow.text.length} characters`);
+  // What the lead receives is what the thread shows: nothing clipped off the end.
+  assert.equal(sent.message, follow.text);
+  for (const n of names) assert.match(follow.text, new RegExp(`- ${n}: answered: ${n} says x+…`));
+});
+
+test("with many refused orders, the follow-up keeps every sent order and counts the refusals it had no room for", async () => {
+  const { asked, floor, order, start, answer, items, lastTo } = await setup();
+  const msg = await asked();
+  const ghosts = Array.from({ length: 30 }, (_, i) => order(`g${i}.json`, `ghost-${i}-${"g".repeat(190)}`, "Check"));
+  await floor({ outbox: [order("o1.json", "fleet-steward", "Check the timers"), ...ghosts] });
+  await answer(msg.commandId, "Asking.");
+  const steward = lastTo("hq/fleet-steward");
+  await start(steward.id);
+  await answer(steward.id, "Ran.");
+  const follow = (await items()).find((i) => i.kind === "followup");
+  assert.ok(follow.text.length <= 4000);
+  assert.equal(lastTo("hq/chief-of-staff").message, follow.text);
+  assert.match(follow.text, /- fleet-steward: answered: Ran\./);
+  const shown = follow.text.split("\n").filter((l) => l.startsWith("- ghost-")).length;
+  assert.ok(shown > 0 && shown < 30);
+  assert.match(follow.text, new RegExp(`- and ${30 - shown} more not sent \\(refused or expired\\)$`));
+});
