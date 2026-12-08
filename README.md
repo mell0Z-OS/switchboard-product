@@ -54,7 +54,8 @@ npm start                                                              # Staff p
 - Only staff take instructions. Equipment, and anything not yet reviewed, is refused.
 - Every work order records who sent it. The owner's orders go straight out. A manager's order waits for the owner's sign-off when it stops staff, starts them over, is an all-staff memo, or its wording suggests deleting, sending something out, spending money, touching passwords or keys, or shipping a change (`hub/src/signoff.js`). The wording check reads the words only and errs towards asking.
 - A floor says what it can carry out for each member of staff, and the page offers only that. A floor never learns who sent an order.
-- An enrolled hub checks in to the provider once a minute with its version, floor count and staff count. Nothing else leaves the site.
+- An enrolled hub checks in to the provider once a minute with its version, floor count and staff count. Nothing else goes to the provider.
+- A floor's model staff (`openai` or `xai`) send each work order's message to that company's API, with the API key from the floor's key file. A `local` model endpoint keeps them on site.
 - A floor may call only `POST /api/report`, with its own bearer token.
 - `SWITCHBOARD_DEV_NO_AUTH=1` lets a browser on the hub machine itself in as an owner without signing in. Development only.
 - The data is one file, `hub.db`, in `SWITCHBOARD_DATA`.
