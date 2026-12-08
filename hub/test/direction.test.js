@@ -67,7 +67,7 @@ test("every work order shows who sent it", async () => {
   ]);
   // The floor is never told who sent an order, only what to do.
   const sent = await h.delivered();
-  assert.deepEqual(Object.keys(sent[0]).sort(), ["action", "agent", "agentId", "id", "message"]);
+  assert.deepEqual(Object.keys(sent[0]).sort(), ["action", "agent", "agentId", "conversation", "id", "message"]);
 });
 
 test("a manager's risky instruction waits for the owner's sign-off", async () => {

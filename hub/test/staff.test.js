@@ -274,6 +274,13 @@ test("ledger lines group by day and say who decided", () => {
   assert.deepEqual([days[1].items[0].state, days[1].items[0].meta.split(" · ")[1]], ["Not done", "from the floor"]);
 });
 
+test("the Decisions tab names the real end of a run", () => {
+  const [day] = buildLedger([
+    { seq: 1, at: NOW - 1000, kind: "order", event: "ended", title: "Instructions: x", staff: "claude", machine: "hq", byName: null, note: "answered" },
+  ], NOW);
+  assert.deepEqual([day.items[0].state, day.items[0].note, day.items[0].kind], ["Ended", "answered", "Work order"]);
+});
+
 test("a narrated run reads as steps: the newest order only, the step under way, and where the gate stopped it", () => {
   const t0 = Date.parse("2026-11-25T10:00:00Z");
   const logs = [

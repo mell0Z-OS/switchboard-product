@@ -15,7 +15,8 @@
 
 import { randomUUID } from "node:crypto";
 import { openDb, tx } from "./db.js";
-import { Ledger } from "./ledger.js";
+import { Ledger, orderTitle } from "./ledger.js";
+import { Runs } from "./runs.js";
 
 export const ONLINE_MS = 45_000;
 export const STALE_MS = 180_000;
@@ -128,6 +129,7 @@ function normaliseAgent(raw, machine, now) {
     assignments: cleanAssignments(raw.assignments),
     can: Array.isArray(raw.can) ? CAN.filter((a) => raw.can.includes(a)) : null,
     schedule: cleanSchedule(raw.schedule, now),
+    answers: raw.answers === true,
   };
 }
 
@@ -177,17 +179,14 @@ function publicCommand(row) {
 }
 
 function deliver(row) {
-  return { id: row.id, agentId: row.agent_id, agent: row.agent_name, action: row.action, message: row.message };
+  return { id: row.id, agentId: row.agent_id, agent: row.agent_name, action: row.action, message: row.message, conversation: row.conversation };
 }
 
-// One ledger title per work order: what was asked, in the Staff page's words.
-const ORDER_TITLES = { stop: "Stop", restart: "Start over", direct: "Instructions", broadcast: "All-staff memo" };
-const orderTitle = (row) => [ORDER_TITLES[row.action] || row.action, row.message].filter(Boolean).join(": ");
-
 export class Registry {
-  constructor(db) {
+  constructor(db, { ledger = new Ledger(db) } = {}) {
     this.db = db;
-    this.ledger = new Ledger(db);
+    this.ledger = ledger;
+    this.runs = new Runs(db, ledger);
     this.q = {
       command: db.prepare("SELECT * FROM commands WHERE id = ?"),
       finish: db.prepare(
@@ -201,16 +200,16 @@ export class Registry {
       ack: db.prepare("UPDATE commands SET state = 'acked', acked_at = ? WHERE id = ? AND machine = ? AND state = 'queued'"),
       dropAgents: db.prepare("DELETE FROM agents WHERE machine = ?"),
       putAgent: db.prepare(
-        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments, can, schedule) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO agents (id, machine, name, status, last_seen, version, playground_url, current_task, logs, source, detail, assignments, can, schedule, answers) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       agent: db.prepare("SELECT * FROM agents WHERE id = ?"),
       allAgents: db.prepare("SELECT * FROM agents"),
       queued: db.prepare("SELECT * FROM commands WHERE machine = ? AND state = 'queued' ORDER BY seq LIMIT ?"),
       recent: db.prepare("SELECT * FROM commands ORDER BY seq DESC LIMIT 50"),
       addCommand: db.prepare(
-        "INSERT INTO commands (id, machine, agent_id, agent_name, action, via, message, state, created_at, sent_by, sent_by_name, sent_role, batch, risk) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO commands (id, machine, agent_id, agent_name, action, via, message, state, created_at, sent_by, sent_by_name, sent_role, batch, risk, conversation, from_lead) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       finishedCount: db.prepare("SELECT COUNT(*) AS n FROM commands WHERE state IN ('done', 'failed', 'declined')"),
       trim: db.prepare(
@@ -227,9 +226,10 @@ export class Registry {
     };
   }
 
-  // Floor → hub. One call carries heartbeats, acks and results, and returns
-  // the commands still queued for that machine.
-  report({ machine, agents, acks, results, now }) {
+  // Floor → hub. One call carries heartbeats, acks, results and answers, and
+  // returns the commands still queued for that machine and the runs it ended.
+  // A report without agents leaves the stored agents as they were.
+  report({ machine, agents, acks, results, answers, now }) {
     if (!MACHINE.test(machine || "")) return { error: "bad_machine", status: 400 };
     const at = Number(now) || Date.now();
     let cleaned = null;
@@ -243,6 +243,7 @@ export class Registry {
       }
       if (agents.length && !cleaned.length) return { error: "no_valid_agents", status: 400 };
     }
+    if (answers !== undefined && !Array.isArray(answers)) return { error: "bad_answers", status: 400 };
 
     return tx(this.db, () => {
       this.#applyResults(machine, results, at);
@@ -251,12 +252,13 @@ export class Registry {
       if (cleaned) {
         this.q.dropAgents.run(machine);
         for (const a of cleaned) {
-          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can), a.schedule ? JSON.stringify(a.schedule) : null);
+          this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can), a.schedule ? JSON.stringify(a.schedule) : null, a.answers ? 1 : 0);
         }
       }
+      const ended = this.runs.update({ machine, answers, now: at });
       this.q.touchFloor.run(at, machine);
       const commands = this.q.queued.all(machine, MAX_DELIVER).map(deliver);
-      return { ok: true, machine, commands };
+      return { ok: true, machine, commands, ended };
     });
   }
 
@@ -301,7 +303,9 @@ export class Registry {
   // sender is { username, displayName, role }. hold is a reason string when the
   // order must wait for the owner's sign-off; it is then stored as pending and
   // not delivered until decide() approves it.
-  enqueue({ action, agentId, message, now, takesOrders = () => true, sender = null, hold = null }) {
+  // conversation ("message", "fresh" or "followup") and fromLead (the
+  // conversation message that produced it) mark a turn in the conversation.
+  enqueue({ action, agentId, message, now, takesOrders = () => true, sender = null, hold = null, conversation = null, fromLead = null }) {
     const at = Number(now) || Date.now();
     if (!ACTIONS.has(action)) return { error: "bad_action", status: 400 };
     const text = clip(message, 2000);
@@ -314,14 +318,14 @@ export class Registry {
         const targets = this.q.allAgents.all().filter((a) => presence(a.last_seen, at) === "online" && takesOrders(a) && able(a, "broadcast"));
         if (!targets.length) return { error: "no_online_agents", status: 409 };
         const batch = `memo_${randomUUID()}`;
-        for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at, sender, hold, batch));
+        for (const agent of targets) made.push(this.#add(agent, "broadcast", text, "broadcast", at, sender, hold, batch, conversation, fromLead));
         this.#sent(this.q.command.get(made[0]), at, sender, hold, `to ${targets.length} staff`);
       } else {
         const agent = this.q.agent.get(typeof agentId === "string" ? agentId : "");
         if (!agent) return { error: "unknown_agent", status: 404 };
         if (!takesOrders(agent)) return { error: "not_staff", status: 409 };
         if (!able(agent, action)) return { error: "cannot_do_that", status: 409 };
-        made.push(this.#add(agent, action, action === "direct" ? text : null, null, at, sender, hold, null));
+        made.push(this.#add(agent, action, action === "direct" ? text : null, null, at, sender, hold, null, conversation, fromLead));
         this.#sent(this.q.command.get(made[0]), at, sender, hold, null);
       }
       const over = this.q.finishedCount.get().n - MAX_FINISHED;
@@ -330,11 +334,11 @@ export class Registry {
     });
   }
 
-  #add(agent, action, message, via, now, sender, hold, batch) {
+  #add(agent, action, message, via, now, sender, hold, batch, conversation, fromLead) {
     const id = `cmd_${randomUUID()}`;
     this.q.addCommand.run(
       id, agent.machine, agent.id, agent.name, action, via, message, hold ? "pending" : "queued", now,
-      sender?.username ?? null, sender?.displayName ?? null, sender?.role ?? null, batch, hold,
+      sender?.username ?? null, sender?.displayName ?? null, sender?.role ?? null, batch, hold, conversation, fromLead,
     );
     return id;
   }

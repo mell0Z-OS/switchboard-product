@@ -17,6 +17,10 @@ const EVENTS = {
   order: new Set(["sent", "held", "signed-off", "declined", "done", "failed", "ended"]),
 };
 const PAGE = 100;
+
+// One ledger title per work order: what was asked, in the Staff page's words.
+const ORDER_TITLES = { stop: "Stop", restart: "Start over", direct: "Instructions", broadcast: "All-staff memo" };
+export const orderTitle = (row) => [ORDER_TITLES[row.action] || row.action, row.message].filter(Boolean).join(": ");
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
 const text = (v, n) => (typeof v === "string" ? v.replace(CONTROL, "").trim().slice(0, n) || null : null);
 

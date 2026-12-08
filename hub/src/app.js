@@ -18,7 +18,6 @@ import { COOKIE, SESSION_MS } from "./auth.js";
 import { presence } from "./registry.js";
 import { Profiles } from "./profiles.js";
 import { Proposals } from "./proposals.js";
-import { Ledger } from "./ledger.js";
 import { holdReason } from "./signoff.js";
 import { Setup } from "./setup.js";
 import { InstallRun } from "./install-run.js";
@@ -57,7 +56,7 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const decided = profiles || new Profiles(registry.db, { clock });
   const isStaff = (agentRow) => decided.kindOf(agentRow) === "staff";
   const proposals = new Proposals(registry.db, { clock });
-  const ledger = new Ledger(registry.db);
+  const ledger = registry.ledger;
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
   // Wrap a handler so it only runs for a signed-in person.
@@ -396,18 +395,18 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return json({ ok: true });
     }),
 
-    // Body: { agents?, acks?, results?, proposals?, proposalBodies? }.
+    // Body: { agents?, acks?, results?, answers?, proposals?, proposalBodies? }.
     "POST /api/report": async (request) => {
       const machine = auth.floorFor(request);
       if (!machine) return json({ error: "unauthorized" }, { status: 401 });
       const read = await readJson(request);
       if (read.error) return read.error;
-      const { agents, acks, results } = read.body;
+      const { agents, acks, results, answers } = read.body;
       if (read.body.proposalBodies !== undefined) {
         const stored = proposals.store(machine, read.body.proposalBodies);
         if (stored.error) return reply(stored);
       }
-      const out = registry.report({ machine, agents, acks, results, now: clock() });
+      const out = registry.report({ machine, agents, acks, results, answers, now: clock() });
       if (out.error || read.body.proposals === undefined) return reply(out);
       const synced = proposals.sync(machine, read.body.proposals);
       return reply(synced.error ? synced : { ...out, proposals: synced });

@@ -442,6 +442,7 @@ const LEDGER_EVENTS = {
   "order/declined": { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
   "order/done": { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
   "order/failed": { state: "Not done", pill: "ms-pill--fail", glyph: "ms-glyph--x", mark: "×" },
+  "order/ended": { state: "Ended", pill: "ms-pill--off", glyph: "ms-glyph--check", mark: "✓" },
 };
 
 // "Today", "Yesterday", or "Mon 24 Nov": the heading a ledger line sits under.
