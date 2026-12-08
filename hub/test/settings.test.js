@@ -252,6 +252,37 @@ test("the lead is kept when its floor stops reporting it, and returns with it", 
   assert.equal((await (await owner.get("/api/lead")).json()).lead.agentId, "hq/chief-of-staff");
 });
 
+test("a lead later reclassified as equipment or ignored is no lead until it is staff again", async () => {
+  const { call, login, as } = await setup();
+  await floorReport(call, staffAgents);
+  const owner = as(await login("ethan"));
+  await owner.post("/api/settings/lead", { agentId: "hq/chief-of-staff" });
+
+  for (const kind of ["equipment", "ignored"]) {
+    await owner.post("/api/profile", { id: "hq/chief-of-staff", kind });
+    assert.equal((await (await owner.get("/api/lead")).json()).lead, null, kind);
+    assert.equal((await as(await login("sam")).get("/api/lead").then((r) => r.json())).lead, null, kind);
+  }
+
+  await owner.post("/api/profile", { id: "hq/chief-of-staff", kind: "staff" });
+  const { lead } = await (await owner.get("/api/lead")).json();
+  assert.deepEqual([lead.agentId, lead.answers], ["hq/chief-of-staff", true]);
+});
+
+test("a lead whose floor stops reporting answers is no lead until it reports them again", async () => {
+  const { call, login, as } = await setup();
+  await floorReport(call, staffAgents);
+  const owner = as(await login("ethan"));
+  await owner.post("/api/settings/lead", { agentId: "hq/chief-of-staff" });
+
+  await floorReport(call, staffAgents.map((a) => (a.name === "chief-of-staff" ? { ...a, answers: false } : a)));
+  assert.equal((await (await owner.get("/api/lead")).json()).lead, null);
+
+  await floorReport(call, staffAgents);
+  const { lead } = await (await owner.get("/api/lead")).json();
+  assert.deepEqual([lead.agentId, lead.answers], ["hq/chief-of-staff", true]);
+});
+
 test("changing the lead tells the conversation; refusals and repeats do not", async () => {
   const calls = [];
   const conversation = { leadChanged: (now) => calls.push(now) };

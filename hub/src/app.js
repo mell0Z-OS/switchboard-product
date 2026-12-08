@@ -59,6 +59,16 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
   const proposals = new Proposals(registry.db, { clock });
   const lead = new Lead(registry.db);
   const agentById = (id) => decided.decorate(registry.agents(clock()).agents).find((a) => a.id === id);
+  // Why an agent cannot lead, or null if it can: reported, still staff, and its
+  // floor reports answers.
+  const leadFault = (agent) => (!agent ? "unknown_agent" : !isStaff(agent) ? "not_staff" : !agent.answers ? "no_answers" : null);
+  // The lead as it can be used now, or null. The stored choice is kept when it
+  // fails, so the lead comes back when the agent is valid again.
+  const usableLead = () => {
+    const set = lead.get();
+    const agent = set && agentById(set.agentId);
+    return leadFault(agent) ? null : { agentId: agent.id, name: agent.displayName, machine: agent.machine, answers: agent.answers };
+  };
   const ledger = registry.ledger;
   const diagnostics = new Diagnostics(registry.db, { auth, profiles: decided, link, dataDir, version, clock });
 
@@ -308,15 +318,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
     }))),
 
     // The hub's lead (who the Conversation tab talks to) and the staff who
-    // apply changes. lead is null when none is set or it is not being reported.
-    "GET /api/lead": person(() => {
-      const set = lead.get();
-      const agent = set && agentById(set.agentId);
-      return json({
-        lead: agent ? { agentId: agent.id, name: agent.displayName, machine: agent.machine, answers: agent.answers } : null,
-        appliesChanges: lead.appliesChanges(),
-      });
-    }),
+    // apply changes. lead is null when none is set or the one set cannot lead now.
+    "GET /api/lead": person(() => json({ lead: usableLead(), appliesChanges: lead.appliesChanges() })),
 
     // ---- settings (owner, never remote support) ----
 
@@ -357,10 +360,8 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       const { agentId } = read.body;
       if (agentId !== null) {
         if (typeof agentId !== "string" || !agentId) return json({ error: "agent_required" }, { status: 400 });
-        const agent = agentById(agentId);
-        if (!agent) return json({ error: "unknown_agent" }, { status: 404 });
-        if (!isStaff(agent)) return json({ error: "not_staff" }, { status: 409 });
-        if (!agent.answers) return json({ error: "no_answers" }, { status: 409 });
+        const fault = leadFault(agentById(agentId));
+        if (fault) return json({ error: fault }, { status: fault === "unknown_agent" ? 404 : 409 });
       }
       const changed = (lead.get()?.agentId ?? null) !== agentId;
       lead.set(agentId);
