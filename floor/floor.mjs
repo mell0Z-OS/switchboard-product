@@ -355,21 +355,38 @@ export async function readProposals(dir) {
 }
 
 // Run answers: <command id>.md files in answersDir, written by the direct hook
-// when a run ends. Each is reported once, then renamed <command id>.md.sent. A
-// report body is capped at 64 KB by the hub, so only a couple go in each one.
+// when a run ends. Each goes in a request of its own, like a proposal body, so
+// one big answer cannot push a report past the hub's 64 KB limit; its file is
+// renamed <command id>.md.sent only once the hub has taken it.
 const ANSWER_FILE = /^cmd_[A-Za-z0-9-]{1,80}\.md$/;
 const MAX_ANSWER = 20 * 1024;
-const MAX_ANSWERS_PER_REPORT = 2;
 
-async function readAnswers(dir) {
-  const names = (await readdir(dir)).filter((f) => ANSWER_FILE.test(f)).sort();
-  const out = [];
-  for (const file of names.slice(0, MAX_ANSWERS_PER_REPORT)) {
-    let text = await readFile(join(dir, file), "utf8");
-    if (text.length > MAX_ANSWER) text = `${text.slice(0, MAX_ANSWER)}\n\n… (cut short here; the full answer is ${file})`;
-    out.push({ id: file.slice(0, -3), text });
+// At most MAX_ANSWER bytes of UTF-8, cut between characters.
+function answerText(buf) {
+  if (buf.length <= MAX_ANSWER) return buf.toString("utf8");
+  let end = MAX_ANSWER;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  return `${buf.subarray(0, end).toString("utf8")}\n\n… (cut short at 20 KB)`;
+}
+
+async function syncAnswers(cfg, token, fetchImpl) {
+  let names;
+  try {
+    names = (await readdir(cfg.answersDir)).filter((f) => ANSWER_FILE.test(f)).sort();
+  } catch (err) {
+    console.error(`answers folder unreadable: ${err.message}`);
+    return;
   }
-  return out;
+  for (const file of names) {
+    const id = file.slice(0, -3);
+    try {
+      const text = answerText(await readFile(join(cfg.answersDir, file)));
+      await postReport(cfg.endpoint, token, { answers: [{ id, text }] }, fetchImpl);
+      await rename(join(cfg.answersDir, file), join(cfg.answersDir, `${file}.sent`));
+    } catch (err) {
+      console.error(`answer ${id} failed: ${err.message}`);
+    }
+  }
 }
 
 export function decisionText(d) {
@@ -488,28 +505,17 @@ export async function tick(cfg, token, state, deps = {}) {
       return null;
     });
   }
-  let answers = [];
-  if (cfg.answersDir) {
-    answers = await readAnswers(cfg.answersDir).catch((err) => {
-      console.error(`answers folder unreadable: ${err.message}`);
-      return [];
-    });
-  }
   const data = await postReport(cfg.endpoint, token, {
     agents: await snapshot(cfg, deps),
     results: Object.values(state.results),
     ...(proposals && { proposals: proposals.map(({ file, sha }) => ({ file, sha })) }),
-    ...(answers.length && { answers }),
   }, fetchImpl);
-  for (const { id } of answers) {
-    const file = join(cfg.answersDir, `${id}.md`);
-    await rename(file, `${file}.sent`).catch((err) => console.error(`could not mark answer ${id} sent: ${err.message}`));
-  }
   for (const id of sent) delete state.results[id];
   await saveState(cfg, state);
   if (proposals) {
     await syncProposals(cfg, token, proposals, data.proposals, fetchImpl).catch((err) => console.error(`proposal sync failed: ${err.message}`));
   }
+  if (cfg.answersDir) await syncAnswers(cfg, token, fetchImpl);
   const commands = Array.isArray(data.commands) ? data.commands : [];
   for (const cmd of commands) {
     if (!cmd || typeof cmd.id !== "string") continue;

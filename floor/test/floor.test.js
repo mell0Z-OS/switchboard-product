@@ -250,22 +250,26 @@ test("snapshot marks agents with a direct hook as answering when answersDir is s
   assert.equal("answers" in without[0], false);
 });
 
-// A hub that answers every report 200 with no commands, or 500 while `fail.on`.
+// A hub that answers every report 200 with no commands, except a request that
+// `fail.when` picks, which gets a 500. `bodies` is every request it received.
 async function answersFixture(files) {
   const dir = await mkdtemp(join(tmpdir(), "switchboard-"));
   const answersDir = join(dir, "answers");
   await mkdir(answersDir);
   for (const [name, text] of Object.entries(files)) await writeFile(join(answersDir, name), text);
   const bodies = [];
-  const fail = { on: false };
+  const fail = { when: () => false };
   const server = createServer((req, res) => {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
-      bodies.push(JSON.parse(Buffer.concat(chunks).toString() || "{}"));
-      res.statusCode = fail.on ? 500 : 200;
+      const raw = Buffer.concat(chunks);
+      const body = JSON.parse(raw.toString() || "{}");
+      bodies.push(body);
+      const down = fail.when(body);
+      res.statusCode = down ? 500 : 200;
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(fail.on ? { error: "down" } : { ok: true, commands: [] }));
+      res.end(JSON.stringify(down ? { error: "down" } : { ok: true, commands: [] }));
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -286,34 +290,59 @@ async function answersFixture(files) {
   return { cfg, state, bodies, fail, answersDir, close };
 }
 
-test("answers are reported once and renamed .sent", async () => {
+const answerPosts = (bodies) => bodies.filter((b) => b.answers);
+
+test("each answer is posted on its own after the report, then renamed .sent", async () => {
   const f = await answersFixture({
     "cmd_a.md": "The timers ran.",
+    "cmd_b.md": "Two files changed.",
     "notes.md": "not an answer",
     "cmd_old.md.sent": "already sent",
     "cmd_bad name.md": "no spaces in an id",
   });
   try {
     await tick(f.cfg, TOKEN, f.state);
-    assert.deepEqual(f.bodies[0].answers, [{ id: "cmd_a", text: "The timers ran." }]);
-    assert.deepEqual((await readdir(f.answersDir)).sort(), ["cmd_a.md.sent", "cmd_bad name.md", "cmd_old.md.sent", "notes.md"]);
+    assert.ok(f.bodies[0].agents);
+    assert.equal("answers" in f.bodies[0], false);
+    assert.deepEqual(f.bodies.slice(1), [
+      { answers: [{ id: "cmd_a", text: "The timers ran." }] },
+      { answers: [{ id: "cmd_b", text: "Two files changed." }] },
+    ]);
+    assert.deepEqual((await readdir(f.answersDir)).sort(), ["cmd_a.md.sent", "cmd_b.md.sent", "cmd_bad name.md", "cmd_old.md.sent", "notes.md"]);
     await tick(f.cfg, TOKEN, f.state);
-    assert.equal("answers" in f.bodies[1], false);
+    assert.equal(answerPosts(f.bodies).length, 2);
   } finally {
     await f.close();
   }
 });
 
-test("an answer is left in place when the report fails, and goes out on the next tick", async () => {
+test("a failed answer post leaves only that file, and the report and the other answers still go", async () => {
+  const f = await answersFixture({ "cmd_1.md": "one", "cmd_2.md": "two" });
+  const logged = mock.method(console, "error", () => {});
+  try {
+    f.fail.when = (b) => b.answers?.[0].id === "cmd_1";
+    await tick(f.cfg, TOKEN, f.state);
+    assert.ok(f.bodies[0].agents);
+    assert.deepEqual((await readdir(f.answersDir)).sort(), ["cmd_1.md", "cmd_2.md.sent"]);
+    assert.equal(logged.mock.calls.length, 1);
+    assert.match(logged.mock.calls[0].arguments[0], /answer cmd_1 failed: down/);
+    f.fail.when = () => false;
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(answerPosts(f.bodies).map((b) => b.answers[0].id), ["cmd_1", "cmd_2", "cmd_1"]);
+    assert.deepEqual((await readdir(f.answersDir)).sort(), ["cmd_1.md.sent", "cmd_2.md.sent"]);
+  } finally {
+    logged.mock.restore();
+    await f.close();
+  }
+});
+
+test("no answer is posted, or renamed, when the report itself fails", async () => {
   const f = await answersFixture({ "cmd_a.md": "The timers ran." });
   try {
-    f.fail.on = true;
+    f.fail.when = () => true;
     await assert.rejects(tick(f.cfg, TOKEN, f.state), /down/);
+    assert.equal(answerPosts(f.bodies).length, 0);
     assert.deepEqual(await readdir(f.answersDir), ["cmd_a.md"]);
-    f.fail.on = false;
-    await tick(f.cfg, TOKEN, f.state);
-    assert.deepEqual(f.bodies[1].answers, [{ id: "cmd_a", text: "The timers ran." }]);
-    assert.deepEqual(await readdir(f.answersDir), ["cmd_a.md.sent"]);
   } finally {
     await f.close();
   }
@@ -323,22 +352,27 @@ test("an answer over 20 KB is cut", async () => {
   const f = await answersFixture({ "cmd_big.md": "x".repeat(30 * 1024) });
   try {
     await tick(f.cfg, TOKEN, f.state);
-    const [answer] = f.bodies[0].answers;
-    assert.equal(answer.text.length <= 20 * 1024 + 80, true);
-    assert.equal(answer.text.startsWith("x".repeat(20 * 1024)), true);
-    assert.match(answer.text, /cut short/);
+    const [{ text }] = answerPosts(f.bodies)[0].answers;
+    assert.equal(Buffer.byteLength(text) <= 20 * 1024 + 80, true);
+    assert.equal(text.startsWith("x".repeat(20 * 1024)), true);
+    assert.match(text, /cut short/);
   } finally {
     await f.close();
   }
 });
 
-test("at most two answers ride on one report, the rest on the next, so a report stays under the hub's body limit", async () => {
-  const f = await answersFixture({ "cmd_1.md": "one", "cmd_2.md": "two", "cmd_3.md": "three" });
+test("a non-ASCII answer is cut at 20 KB of bytes, between characters", async () => {
+  // 10,000 characters is under 20 K characters but 30,000 bytes. The 20 KB
+  // byte mark (20480 = 3 * 6826 + 2) falls inside a character.
+  const f = await answersFixture({ "cmd_cjk.md": "漢".repeat(10_000), "cmd_short.md": "日本語" });
   try {
     await tick(f.cfg, TOKEN, f.state);
-    await tick(f.cfg, TOKEN, f.state);
-    assert.deepEqual(f.bodies[0].answers.map((a) => a.id), ["cmd_1", "cmd_2"]);
-    assert.deepEqual(f.bodies[1].answers, [{ id: "cmd_3", text: "three" }]);
+    const [cjk, short] = answerPosts(f.bodies).map((b) => b.answers[0].text);
+    assert.equal(Buffer.byteLength(cjk) <= 20 * 1024 + 80, true);
+    assert.equal(cjk.startsWith("漢".repeat(6826)), true);
+    assert.equal(cjk.includes("\ufffd"), false);
+    assert.match(cjk, /cut short/);
+    assert.equal(short, "日本語");
   } finally {
     await f.close();
   }
@@ -351,7 +385,7 @@ test("an unreadable answers folder is logged, and the report still goes out", as
     await rm(f.answersDir, { recursive: true });
     await tick(f.cfg, TOKEN, f.state);
     assert.equal(f.bodies.length, 1);
-    assert.equal("answers" in f.bodies[0], false);
+    assert.equal(answerPosts(f.bodies).length, 0);
     assert.equal(logged.mock.calls.length, 1);
     assert.match(logged.mock.calls[0].arguments[0], /answers folder unreadable/);
   } finally {
