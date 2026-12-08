@@ -1,10 +1,11 @@
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import {
   executeCommand,
   loadConfig,
@@ -391,5 +392,387 @@ test("an unreadable answers folder is logged, and the report still goes out", as
   } finally {
     logged.mock.restore();
     await f.close();
+  }
+});
+
+// A hub for the outbox and the reports. `reply(body)` is merged into its 200
+// answer to every request, `fail.when(body)` picks requests that get a 500, and
+// `bodies` is every request it received. An `outbox` or `reports` of null
+// leaves that folder out of the config. Reports are keyed "<staff>/<file>".
+async function teamFixture({ outbox = {}, reports = {}, reply = () => ({}) } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "switchboard-"));
+  const outboxDir = outbox && join(dir, "outbox");
+  const reportsDir = reports && join(dir, "reports");
+  if (outbox) {
+    await mkdir(outboxDir);
+    for (const [name, text] of Object.entries(outbox)) await writeFile(join(outboxDir, name), text);
+  }
+  if (reports) {
+    await mkdir(reportsDir);
+    for (const [name, text] of Object.entries(reports)) {
+      await mkdir(dirname(join(reportsDir, name)), { recursive: true });
+      await writeFile(join(reportsDir, name), text);
+    }
+  }
+  const bodies = [];
+  const fail = { when: () => false };
+  const ctl = { reply };
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+      bodies.push(body);
+      const down = fail.when(body);
+      res.statusCode = down ? 500 : 200;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(down ? { error: "down" } : { ok: true, commands: [], ...ctl.reply(body) }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const cfg = loadConfig(JSON.stringify({
+    machine: "mellonbot",
+    endpoint: `http://127.0.0.1:${server.address().port}/api/report`,
+    discover: { claudeCode: false, claudeAgents: false, systemd: false },
+    token: TOKEN,
+    stateFile: join(dir, "state.json"),
+    ...(outbox && { outboxDir }),
+    ...(reports && { reportsDir }),
+    agents: [{ name: "chief-of-staff" }],
+  }));
+  const state = { inflight: {}, results: {} };
+  const close = async () => {
+    await new Promise((r) => server.close(r));
+    await rm(dir, { recursive: true, force: true });
+  };
+  return { cfg, state, bodies, fail, ctl, outboxDir, reportsDir, close };
+}
+
+const order = (to, text, why) => JSON.stringify({ to, text, why });
+const answerAll = (result, reason) => (body) => ({
+  outbox: (body.outbox || []).map(({ file }) => ({ file, result, ...(reason && { reason }) })),
+});
+const withOutbox = (bodies) => bodies.filter((b) => b.outbox);
+const reportBodies = (bodies) => bodies.filter((b) => b.reportBodies);
+const setMtime = (path, sec) => utimes(path, sec, sec);
+
+test("an outbox file is sent once and renamed", async () => {
+  const f = await teamFixture({
+    outbox: { "o1.json": order("fleet-steward", "check timers", "asked") },
+    reply: answerAll("sent"),
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    await tick(f.cfg, TOKEN, f.state);
+    const seen = withOutbox(f.bodies);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].agents.length, 1);
+    assert.deepEqual(seen[0].outbox.map(({ mtime, ...rest }) => rest), [
+      { file: "o1.json", to: "fleet-steward", text: "check timers", why: "asked" },
+    ]);
+    assert.equal(Number.isInteger(seen[0].outbox[0].mtime), true);
+    assert.deepEqual((await readdir(f.outboxDir)).sort(), ["o1.json.sent"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("refused and expired outbox files get a reason file", async () => {
+  const f = await teamFixture({
+    outbox: { "o1.json": order("nobody", "hello", "why"), "o2.json": order("sentinel", "audit", "why") },
+    reply: () => ({
+      outbox: [
+        { file: "o1.json", result: "refused", reason: "unknown member of staff" },
+        { file: "o2.json", result: "expired" },
+      ],
+    }),
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual((await readdir(f.outboxDir)).sort(), ["o1.json.reason", "o1.json.refused", "o2.json.expired", "o2.json.reason"]);
+    assert.equal(await readFile(join(f.outboxDir, "o1.json.reason"), "utf8"), "unknown member of staff\n");
+    assert.equal(await readFile(join(f.outboxDir, "o2.json.reason"), "utf8"), "expired\n");
+  } finally {
+    await f.close();
+  }
+});
+
+test("an outbox file stays until the hub names it, and the hub cannot name what was not sent", async () => {
+  const f = await teamFixture({
+    outbox: { "o1.json": order("a", "one"), "o2.json": order("b", "two"), "notes.txt": "x", ".hidden.json": "{}", "o3.json.sent": "{}" },
+    reply: () => ({
+      outbox: [
+        { file: "o1.json", result: "sent" },
+        { file: "notes.txt", result: "sent" },
+        { file: ".hidden.json", result: "refused", reason: "x" },
+        { file: "../outside.json", result: "sent" },
+        { file: "o2.json", result: "maybe" },
+        null,
+      ],
+    }),
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[0].outbox.map((o) => o.file), ["o1.json", "o2.json"]);
+    assert.deepEqual((await readdir(f.outboxDir)).sort(), [".hidden.json", "notes.txt", "o1.json.sent", "o2.json", "o3.json.sent"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a bad outbox file is sent as bad_json and does not stop the others", async () => {
+  const f = await teamFixture({
+    outbox: { "a.json": "{ not json", "b.json": order("sentinel", "audit", "asked"), "c.json": "[1,2]", "d.json": "" },
+    reply: answerAll("refused", "bad_json"),
+  });
+  const logged = mock.method(console, "error", () => {});
+  try {
+    await mkdir(join(f.outboxDir, "dir.json"));
+    await tick(f.cfg, TOKEN, f.state);
+    const byFile = Object.fromEntries(f.bodies[0].outbox.map((o) => [o.file, o]));
+    assert.deepEqual(Object.keys(byFile).sort(), ["a.json", "b.json", "c.json", "d.json"]);
+    for (const bad of ["a.json", "c.json", "d.json"]) {
+      assert.deepEqual(Object.keys(byFile[bad]).sort(), ["error", "file", "mtime"]);
+      assert.equal(byFile[bad].error, "bad_json");
+    }
+    assert.equal(byFile["b.json"].to, "sentinel");
+    assert.equal(logged.mock.calls.some((c) => /dir\.json/.test(c.arguments[0])), true);
+    assert.equal((await readdir(f.outboxDir)).includes("b.json.refused"), true);
+  } finally {
+    logged.mock.restore();
+    await f.close();
+  }
+});
+
+test("outbox text and why are cut, without splitting a surrogate pair", async () => {
+  const f = await teamFixture({
+    outbox: {
+      "o1.json": order("t".repeat(300), "a".repeat(9000), "b".repeat(5000)),
+      "o2.json": order("sentinel", `a${"😀".repeat(3000)}`, `a${"😀".repeat(3000)}`),
+      "o3.json": JSON.stringify({ to: 7, text: ["x"] }),
+    },
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    const [o1, o2, o3] = f.bodies[0].outbox;
+    assert.deepEqual([o1.to.length, o1.text.length, o1.why.length], [200, 4000, 1000]);
+    for (const k of ["text", "why"]) assert.equal(o2[k].isWellFormed() && o2[k].length <= 4000, true);
+    assert.deepEqual([o3.to, o3.text, o3.why], [null, null, null]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("at most 20 outbox files go in a report, oldest first, and the rest follow once those are renamed", async () => {
+  const outbox = {};
+  for (let i = 0; i < 25; i++) outbox[`o${String(i).padStart(2, "0")}.json`] = order("sentinel", `order ${i}`, "why");
+  const f = await teamFixture({ outbox, reply: answerAll("sent") });
+  try {
+    // Newer files get the lower numbers, so name order and age order disagree.
+    for (let i = 0; i < 25; i++) await setMtime(join(f.outboxDir, `o${String(i).padStart(2, "0")}.json`), 2_000_000_000 - i * 100);
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[0].outbox.map((o) => o.file), Array.from({ length: 20 }, (_, i) => `o${String(24 - i).padStart(2, "0")}.json`));
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[1].outbox.map((o) => o.file), ["o04.json", "o03.json", "o02.json", "o01.json", "o00.json"]);
+    assert.equal((await readdir(f.outboxDir)).filter((n) => n.endsWith(".sent")).length, 25);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the outbox in a report is held to its share of 64 KB, even in non-ASCII, and still drains", async () => {
+  const outbox = {};
+  for (let i = 0; i < 20; i++) outbox[`o${i}.json`] = order("sentinel", "漢".repeat(4000), "漢".repeat(1000));
+  const f = await teamFixture({ outbox, reply: answerAll("sent") });
+  try {
+    for (let i = 0; i < 20; i++) await setMtime(join(f.outboxDir, `o${i}.json`), 2_000_000_000 + i);
+    await tick(f.cfg, TOKEN, f.state);
+    const first = f.bodies[0];
+    assert.equal(first.outbox.length >= 1 && first.outbox.length < 20, true);
+    assert.equal(Buffer.byteLength(JSON.stringify(first.outbox)) <= 20 * 1024, true);
+    assert.equal(Buffer.byteLength(JSON.stringify(first)) < 64 * 1024, true);
+    assert.equal(first.outbox[0].file, "o0.json");
+    for (let i = 0; i < 40 && (await readdir(f.outboxDir)).some((n) => n.endsWith(".json")); i++) await tick(f.cfg, TOKEN, f.state);
+    assert.equal((await readdir(f.outboxDir)).filter((n) => n.endsWith(".sent")).length, 20);
+  } finally {
+    await f.close();
+  }
+});
+
+test("reports are listed, then bodies sent only when asked", async () => {
+  const text = "# UFW audit\n\nPort 7420 is open to the LAN.\n";
+  const f = await teamFixture({
+    outbox: null,
+    reports: { "sentinel/2026-12-08-ufw.md": text, "sentinel/2026-12-07-backups.md": "no heading here\n" },
+    reply: (body) => (body.reports ? { wantReports: [{ staff: "sentinel", file: "2026-12-08-ufw.md" }] } : {}),
+  });
+  try {
+    await setMtime(join(f.reportsDir, "sentinel/2026-12-08-ufw.md"), 2_000_000_100);
+    await setMtime(join(f.reportsDir, "sentinel/2026-12-07-backups.md"), 2_000_000_000);
+    await tick(f.cfg, TOKEN, f.state);
+    const list = f.bodies[0].reports;
+    assert.equal(list.length, 2);
+    assert.deepEqual(list[0], {
+      staff: "sentinel",
+      file: "2026-12-08-ufw.md",
+      title: "UFW audit",
+      mtime: 2_000_000_100_000,
+      sha: createHash("sha256").update(text).digest("hex"),
+    });
+    assert.equal(list[1].title, "2026-12-07-backups");
+    assert.equal(f.bodies[0].agents.length, 1);
+    const bodies = reportBodies(f.bodies);
+    assert.equal(bodies.length, 1);
+    assert.deepEqual(bodies[0], { reportBodies: [{ ...list[0], text }] });
+    assert.equal(bodies[0].reportBodies[0].text.startsWith("# UFW audit"), true);
+    assert.equal("outbox" in f.bodies[0], false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("no body is sent unless the hub asks, and it cannot ask for a file that was not listed", async () => {
+  const f = await teamFixture({
+    outbox: null,
+    reports: { "sentinel/a.md": "# A\n", "sentinel/notes.txt": "x", "has space/b.md": "# B\n", ".git/c.md": "# C\n", "README.md": "x" },
+    reply: () => ({
+      wantReports: [
+        { staff: "sentinel", file: "notes.txt" },
+        { staff: "has space", file: "b.md" },
+        { staff: "..", file: "reports/sentinel/a.md" },
+        { staff: "sentinel", file: "../../state.json" },
+        { staff: "sentinel", file: "gone.md" },
+        null,
+      ],
+    }),
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[0].reports.map((r) => `${r.staff}/${r.file}`), ["sentinel/a.md"]);
+    assert.equal(reportBodies(f.bodies).length, 0);
+    f.ctl.reply = () => ({ wantReports: [{ staff: "sentinel", file: "a.md" }, { staff: "sentinel", file: "a.md" }] });
+    await tick(f.cfg, TOKEN, f.state);
+    assert.equal(reportBodies(f.bodies).length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the reports list is the 200 newest .md files, newest first", async () => {
+  const reports = {};
+  for (let i = 0; i < 205; i++) reports[`staff${i % 5}/r${String(i).padStart(3, "0")}.md`] = `# Report ${i}\n`;
+  const f = await teamFixture({ outbox: null, reports });
+  try {
+    for (let i = 0; i < 205; i++) await setMtime(join(f.reportsDir, `staff${i % 5}/r${String(i).padStart(3, "0")}.md`), 2_000_000_000 + i);
+    await tick(f.cfg, TOKEN, f.state);
+    const list = f.bodies[0].reports;
+    assert.equal(list.length, 200);
+    assert.deepEqual([list[0].file, list[0].title, list[199].file], ["r204.md", "Report 204", "r005.md"]);
+    assert.equal(list.some((r) => r.file === "r004.md"), false);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the reports list is held to its share of 64 KB, newest kept", async () => {
+  const reports = {};
+  for (let i = 0; i < 200; i++) reports[`sentinel/${String(i).padStart(3, "0")}-${"n".repeat(150)}.md`] = `# ${"T".repeat(300)}\n`;
+  const f = await teamFixture({ outbox: null, reports });
+  try {
+    const names = Object.keys(reports);
+    for (let i = 0; i < 200; i++) await setMtime(join(f.reportsDir, names[i]), 2_000_000_000 + i);
+    await tick(f.cfg, TOKEN, f.state);
+    const list = f.bodies[0].reports;
+    assert.equal(list.length > 20 && list.length < 200, true);
+    assert.equal(Buffer.byteLength(JSON.stringify(list)) <= 32 * 1024, true);
+    assert.equal(list[0].file.startsWith("199-"), true);
+    assert.equal(list[0].title.length, 160);
+    assert.equal(Buffer.byteLength(JSON.stringify(f.bodies[0])) < 64 * 1024, true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a report body over 20 KB is cut at 20 KB of bytes, between characters", async () => {
+  const f = await teamFixture({
+    outbox: null,
+    reports: { "sentinel/cjk.md": `# 漢字\n${"漢".repeat(10_000)}`, "sentinel/short.md": "# Short\n日本語" },
+    reply: (body) => (body.reports ? { wantReports: body.reports.map(({ staff, file }) => ({ staff, file })) } : {}),
+  });
+  try {
+    await tick(f.cfg, TOKEN, f.state);
+    const byFile = Object.fromEntries(reportBodies(f.bodies).map((b) => [b.reportBodies[0].file, b.reportBodies[0]]));
+    const { text, sha, title } = byFile["cjk.md"];
+    assert.equal(Buffer.byteLength(text) <= 20 * 1024 + 80, true);
+    assert.equal(text.startsWith("# 漢字\n漢"), true);
+    assert.equal(text.includes("�"), false);
+    assert.match(text, /cut short/);
+    assert.equal(title, "漢字");
+    assert.equal(sha, createHash("sha256").update(`# 漢字\n${"漢".repeat(10_000)}`).digest("hex"));
+    assert.equal(byFile["short.md"].text, "# Short\n日本語");
+  } finally {
+    await f.close();
+  }
+});
+
+test("each report body is its own request, and a failed one stops neither the others nor the report", async () => {
+  const f = await teamFixture({
+    outbox: null,
+    reports: { "a/one.md": "# One\n", "a/two.md": "# Two\n", "b/three.md": "# Three\n" },
+    reply: (body) => (body.reports ? { wantReports: body.reports.map(({ staff, file }) => ({ staff, file })) } : {}),
+  });
+  const logged = mock.method(console, "error", () => {});
+  try {
+    f.fail.when = (b) => b.reportBodies?.[0].file === "one.md";
+    await tick(f.cfg, TOKEN, f.state);
+    assert.ok(f.bodies[0].reports);
+    assert.deepEqual(reportBodies(f.bodies).map((b) => b.reportBodies.length), [1, 1, 1]);
+    assert.deepEqual(reportBodies(f.bodies).map((b) => b.reportBodies[0].file).sort(), ["one.md", "three.md", "two.md"]);
+    assert.equal(logged.mock.calls.length, 1);
+    assert.match(logged.mock.calls[0].arguments[0], /report a\/one\.md failed: down/);
+  } finally {
+    logged.mock.restore();
+    await f.close();
+  }
+});
+
+test("an unreadable report is logged and skipped, and an unreadable folder does not stop the report", async () => {
+  const f = await teamFixture({ reports: { "sentinel/ok.md": "# Fine\n" }, reply: answerAll("sent") });
+  const logged = mock.method(console, "error", () => {});
+  try {
+    await mkdir(join(f.reportsDir, "sentinel/broken.md"));
+    await tick(f.cfg, TOKEN, f.state);
+    assert.deepEqual(f.bodies[0].reports.map((r) => r.file), ["ok.md"]);
+    assert.equal(logged.mock.calls.some((c) => /broken\.md/.test(c.arguments[0])), true);
+
+    logged.mock.resetCalls();
+    await rm(f.outboxDir, { recursive: true });
+    await rm(f.reportsDir, { recursive: true });
+    await tick(f.cfg, TOKEN, f.state);
+    assert.ok(f.bodies.at(-1).agents);
+    assert.equal("outbox" in f.bodies.at(-1), false);
+    assert.equal("reports" in f.bodies.at(-1), false);
+    assert.deepEqual(logged.mock.calls.map((c) => c.arguments[0].replace(/:.*/, "")).sort(), ["outbox folder unreadable", "reports folder unreadable"]);
+  } finally {
+    logged.mock.restore();
+    await f.close();
+  }
+});
+
+test("a floor without an outbox or reports folder sends neither, and an empty reports folder sends an empty list", async () => {
+  const bare = await teamFixture({ outbox: null, reports: null });
+  try {
+    await tick(bare.cfg, TOKEN, bare.state);
+    assert.equal("outbox" in bare.bodies[0] || "reports" in bare.bodies[0], false);
+  } finally {
+    await bare.close();
+  }
+  const empty = await teamFixture({ reports: {} });
+  try {
+    await tick(empty.cfg, TOKEN, empty.state);
+    assert.deepEqual(empty.bodies[0].reports, []);
+    assert.equal("outbox" in empty.bodies[0], false);
+  } finally {
+    await empty.close();
   }
 });

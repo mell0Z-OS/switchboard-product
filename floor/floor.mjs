@@ -13,7 +13,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { discoverClaudeAgents, discoverClaudeCode, discoverSystemd } from "./discover.mjs";
@@ -354,20 +354,23 @@ export async function readProposals(dir) {
   return out;
 }
 
+// The hub takes 64 KB a request, so run answers and report bodies, which go in
+// requests of their own, are cut at 20 KB.
+const MAX_TEXT = 20 * 1024;
+
+// At most MAX_TEXT bytes of UTF-8, cut between characters.
+function cutText(buf) {
+  if (buf.length <= MAX_TEXT) return buf.toString("utf8");
+  let end = MAX_TEXT;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  return `${buf.subarray(0, end).toString("utf8")}\n\n… (cut short at 20 KB)`;
+}
+
 // Run answers: <command id>.md files in answersDir, written by the direct hook
 // when a run ends. Each goes in a request of its own, like a proposal body, so
 // one big answer cannot push a report past the hub's 64 KB limit; its file is
 // renamed <command id>.md.sent only once the hub has taken it.
 const ANSWER_FILE = /^cmd_[A-Za-z0-9-]{1,80}\.md$/;
-const MAX_ANSWER = 20 * 1024;
-
-// At most MAX_ANSWER bytes of UTF-8, cut between characters.
-function answerText(buf) {
-  if (buf.length <= MAX_ANSWER) return buf.toString("utf8");
-  let end = MAX_ANSWER;
-  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
-  return `${buf.subarray(0, end).toString("utf8")}\n\n… (cut short at 20 KB)`;
-}
 
 async function syncAnswers(cfg, token, fetchImpl) {
   let names;
@@ -380,11 +383,153 @@ async function syncAnswers(cfg, token, fetchImpl) {
   for (const file of names) {
     const id = file.slice(0, -3);
     try {
-      const text = answerText(await readFile(join(cfg.answersDir, file)));
+      const text = cutText(await readFile(join(cfg.answersDir, file)));
       await postReport(cfg.endpoint, token, { answers: [{ id, text }] }, fetchImpl);
       await rename(join(cfg.answersDir, file), join(cfg.answersDir, `${file}.sent`));
     } catch (err) {
       console.error(`answer ${id} failed: ${err.message}`);
+    }
+  }
+}
+
+// The outbox and the reports ride in the heartbeat as lists, so each is held to
+// a share of the hub's 64 KB. Bodies do not ride there: a report's text goes in
+// a request of its own, and only when the hub asks for it.
+
+// Strings go out cut to `max` characters, never between the halves of a pair.
+function clip(v, max) {
+  if (typeof v !== "string") return null;
+  if (v.length <= max) return v;
+  const last = v.charCodeAt(max - 1);
+  return v.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+// The front of `list` that serialises to at most `maxBytes`. The first item
+// always goes, however big: it is already cut small, and holding it back would
+// block everything behind it for good.
+function withinBytes(list, maxBytes) {
+  const out = [];
+  let used = 2;
+  for (const item of list) {
+    used += Buffer.byteLength(JSON.stringify(item)) + 1;
+    if (out.length && used > maxBytes) break;
+    out.push(item);
+  }
+  return out;
+}
+
+// Outbox: the lead's delegation orders, one small <name>.json each in outboxDir.
+// They go in the report, oldest first, and a file is renamed <name>.json.<result>
+// only when the hub's reply names it with a result. A refusal or expiry also
+// leaves its reason in <name>.json.reason for the lead to read.
+const OUTBOX_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.json$/;
+const OUTBOX_RESULTS = new Set(["sent", "refused", "expired"]);
+const OUTBOX_PER_REPORT = 20;
+const OUTBOX_BYTES = 16 * 1024;
+
+function orderEntry(file, mtime, text) {
+  let o;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    o = null;
+  }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return { file, error: "bad_json", mtime };
+  return { file, to: clip(o.to, 200), text: clip(o.text, 4000), why: clip(o.why, 1000), mtime };
+}
+
+async function readOutbox(dir) {
+  const found = [];
+  for (const file of (await readdir(dir)).filter((f) => OUTBOX_FILE.test(f))) {
+    try {
+      found.push({ file, mtime: Math.floor((await stat(join(dir, file))).mtimeMs) });
+    } catch (err) {
+      console.error(`outbox file ${file} unreadable: ${err.message}`);
+    }
+  }
+  found.sort((a, b) => a.mtime - b.mtime || (a.file < b.file ? -1 : 1));
+  const out = [];
+  for (const { file, mtime } of found.slice(0, OUTBOX_PER_REPORT)) {
+    try {
+      out.push(orderEntry(file, mtime, await readFile(join(dir, file), "utf8")));
+    } catch (err) {
+      console.error(`outbox file ${file} unreadable: ${err.message}`);
+    }
+  }
+  return withinBytes(out, OUTBOX_BYTES);
+}
+
+// Only files that went in this report can be renamed, whatever the reply names.
+async function syncOutbox(cfg, listed, results) {
+  const sent = new Set(listed.map((o) => o.file));
+  for (const r of Array.isArray(results) ? results : []) {
+    if (!sent.has(r?.file) || !OUTBOX_RESULTS.has(r.result)) continue;
+    const path = join(cfg.outboxDir, r.file);
+    try {
+      if (r.result !== "sent") {
+        const reason = clip(String(r.reason ?? "").replace(/\s+/g, " ").trim(), 500) || r.result;
+        await writeFile(`${path}.reason`, `${reason}\n`);
+      }
+      await rename(path, `${path}.${r.result}`);
+    } catch (err) {
+      console.error(`outbox ${r.file} not renamed: ${err.message}`);
+    }
+  }
+}
+
+// Reports: <staff>/<date>-<topic>.md in reportsDir, one subfolder per member of
+// staff. The report lists the 200 newest; the hub names the ones it wants the
+// text of, and each goes in a request of its own, like a proposal body.
+const STAFF_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const REPORT_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}\.md$/;
+const REPORTS_LISTED = 200;
+const REPORTS_BYTES = 32 * 1024;
+
+async function readReports(dir) {
+  const found = [];
+  for (const staff of (await readdir(dir)).filter((f) => STAFF_NAME.test(f))) {
+    let files;
+    try {
+      files = (await readdir(join(dir, staff))).filter((f) => REPORT_FILE.test(f));
+    } catch (err) {
+      if (err.code !== "ENOTDIR") console.error(`reports folder ${staff} unreadable: ${err.message}`);
+      continue;
+    }
+    for (const file of files) {
+      try {
+        found.push({ staff, file, mtime: Math.floor((await stat(join(dir, staff, file))).mtimeMs) });
+      } catch (err) {
+        console.error(`report ${staff}/${file} unreadable: ${err.message}`);
+      }
+    }
+  }
+  found.sort((a, b) => b.mtime - a.mtime || (`${a.staff}/${a.file}` < `${b.staff}/${b.file}` ? -1 : 1));
+  const out = [];
+  for (const { staff, file, mtime } of found.slice(0, REPORTS_LISTED)) {
+    try {
+      const buf = await readFile(join(dir, staff, file));
+      const text = cutText(buf);
+      const title = clip(/^#{1,6}[ \t]+(.*\S)/m.exec(text)?.[1] ?? file.replace(/\.md$/, ""), 160);
+      out.push({ staff, file, title, mtime, sha: createHash("sha256").update(buf).digest("hex"), text });
+    } catch (err) {
+      console.error(`report ${staff}/${file} unreadable: ${err.message}`);
+    }
+  }
+  return out;
+}
+
+// `offered` is what the report listed; the hub can only ask for those.
+async function syncReports(cfg, token, offered, want, fetchImpl) {
+  const byName = new Map(offered.map((r) => [`${r.staff}/${r.file}`, r]));
+  for (const w of Array.isArray(want) ? want : []) {
+    const key = `${w?.staff}/${w?.file}`;
+    const r = byName.get(key);
+    if (!r) continue;
+    byName.delete(key);
+    try {
+      await postReport(cfg.endpoint, token, { reportBodies: [r] }, fetchImpl);
+    } catch (err) {
+      console.error(`report ${key} failed: ${err.message}`);
     }
   }
 }
@@ -505,10 +650,25 @@ export async function tick(cfg, token, state, deps = {}) {
       return null;
     });
   }
+  const outbox = cfg.outboxDir
+    ? await readOutbox(cfg.outboxDir).catch((err) => {
+      console.error(`outbox folder unreadable: ${err.message}`);
+      return null;
+    })
+    : null;
+  const reports = cfg.reportsDir
+    ? await readReports(cfg.reportsDir).catch((err) => {
+      console.error(`reports folder unreadable: ${err.message}`);
+      return null;
+    })
+    : null;
+  const reportList = reports && withinBytes(reports.map(({ text, ...meta }) => meta), REPORTS_BYTES);
   const data = await postReport(cfg.endpoint, token, {
     agents: await snapshot(cfg, deps),
     results: Object.values(state.results),
     ...(proposals && { proposals: proposals.map(({ file, sha }) => ({ file, sha })) }),
+    ...(outbox?.length && { outbox }),
+    ...(reportList && { reports: reportList }),
   }, fetchImpl);
   for (const id of sent) delete state.results[id];
   await saveState(cfg, state);
@@ -516,6 +676,9 @@ export async function tick(cfg, token, state, deps = {}) {
     await syncProposals(cfg, token, proposals, data.proposals, fetchImpl).catch((err) => console.error(`proposal sync failed: ${err.message}`));
   }
   if (cfg.answersDir) await syncAnswers(cfg, token, fetchImpl);
+  if (outbox?.length) await syncOutbox(cfg, outbox, data.outbox);
+  // The list is a front part of `reports`, so its length says how many were offered.
+  if (reportList) await syncReports(cfg, token, reports.slice(0, reportList.length), data.wantReports, fetchImpl);
   const commands = Array.isArray(data.commands) ? data.commands : [];
   for (const cmd of commands) {
     if (!cmd || typeof cmd.id !== "string") continue;
