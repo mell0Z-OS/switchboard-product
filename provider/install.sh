@@ -63,6 +63,9 @@ if [ "$ROLE" = hub ]; then
     switchboard-hub enrol --backend "$BACKEND" --code "$CODE"
   fi
   systemctl enable --now switchboard-hub.service switchboard-update.timer switchboard-backup.timer
+  # The hub's screens, where the i2c and gpio groups exist (Raspberry Pi OS); systemd will not start the unit without
+  # them. On their own line, and allowed to fail: a screen fault must not stop the install before the setup link.
+  if getent group i2c > /dev/null && getent group gpio > /dev/null; then systemctl enable --now switchboard-display.service || true; fi
   ADDR=$(hostname -I 2>/dev/null | awk '{print $1}')
   echo "http://${ADDR:-localhost}:7420" > /etc/switchboard/hub-url
   say "Finish setting up in your browser"

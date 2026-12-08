@@ -7,3 +7,4 @@ packaging/.cache/
 packaging/dist/
 provider/deploy/dist/
 packaging/cards/
+__pycache__/

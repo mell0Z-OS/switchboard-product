@@ -14,10 +14,13 @@
 #   3. installs the hub from the backend, without enrolling it
 #   4. with --ship, stores that tenant's box token so the hub can email them
 #      from the moment it is plugged in
-#   5. makes a setup link that works for 30 days
-#   6. removes this SSH key and turns SSH off: you keep no way into the
+#   5. sets up the I2C bus for the hub's screens (400 kHz, the screen
+#      multiplexer's reset line held high, i2c-dev loaded) in config.txt and
+#      /etc/modules; it takes effect at the customer's first boot
+#   6. makes a setup link that works for 30 days
+#   7. removes this SSH key and turns SSH off: you keep no way into the
 #      customer's hub (--keep-ssh skips this, for testing only)
-#   7. writes a card for the box to packaging/cards/ (it holds the setup link:
+#   8. writes a card for the box to packaging/cards/ (it holds the setup link:
 #      print it, put it in the box, delete the file)
 #
 # The customer then plugs in power and a network cable, opens the link on the
@@ -127,6 +130,55 @@ if [ -n "$SHIP" ]; then
   pi "printf '%s\n' 'SWITCHBOARD_SHIP_TOKEN=$SHIP' | sudo tee -a /etc/switchboard/hub.env >/dev/null"
 fi
 pi 'sudo chown root:switchboard /etc/switchboard/hub.env && sudo chmod 0640 /etc/switchboard/hub.env'
+
+echo "== Setting up the bus for the hub's screens"
+pi 'sudo sh -s /boot/firmware/config.txt /etc/modules' <<'EOF'
+set -eu
+CONFIG=$1 MODULES=$2
+[ -f "$CONFIG" ] || { echo "   no $CONFIG" >&2; exit 1; }
+NEW=$(mktemp)
+trap 'rm -f "$NEW"' EXIT
+# A line in config.txt only applies where its section does: lines before the first
+# [filter], and lines under [all], apply to every board; the rest only to the
+# boards the filter names (an i2c_arm line under [pi4] is no use on a Pi 5).
+# 400 kHz on the ARM I2C bus, replacing any i2c_arm line in an unconditional
+# section. Lines under other filters are left alone.
+BUS=dtparam=i2c_arm=on,i2c_arm_baudrate=400000
+awk -v bus="$BUS" 'BEGIN { all = 1 }
+  /^\[/ { h = $0; sub(/[ \t\r]+$/, "", h); all = (h == "[all]") }
+  all && /^dtparam=i2c_arm=/ { print bus; next }
+  { print }' "$CONFIG" > "$NEW"
+present() { # is this exact line in an unconditional section of $NEW?
+  awk -v want="$1" 'BEGIN { all = 1 }
+    /^\[/ { h = $0; sub(/[ \t\r]+$/, "", h); all = (h == "[all]"); next }
+    all && $0 == want { found = 1 }
+    END { exit !found }' "$NEW"
+}
+add() { # a line at the end of the file, under [all] and not under whatever filter the file ends in
+  present "$1" && return 0
+  [ -z "$(tail -c1 "$NEW")" ] || echo >> "$NEW"
+  [ "$(grep '^\[' "$NEW" | tail -n 1)" = "[all]" ] || echo "[all]" >> "$NEW"
+  echo "$1" >> "$NEW"
+}
+add "$BUS"
+# GPIO17 is the screen multiplexer's reset: an output, driven high from the start of boot.
+add gpio=17=op,dh
+if cmp -s "$CONFIG" "$NEW"; then
+  echo "   $CONFIG is already set up"
+else
+  BACKUP="$CONFIG.bak-$(date +%F)-switchboard"
+  [ -e "$BACKUP" ] || cp "$CONFIG" "$BACKUP"
+  cat "$NEW" > "$CONFIG"
+  echo "   $CONFIG updated (the old one is $BACKUP)"
+fi
+if [ -f "$MODULES" ] && grep -qx i2c-dev "$MODULES"; then
+  echo "   $MODULES already loads i2c-dev"
+else
+  [ -z "$(tail -c1 "$MODULES" 2>/dev/null)" ] || echo >> "$MODULES"
+  echo i2c-dev >> "$MODULES"
+  echo "   $MODULES now loads i2c-dev"
+fi
+EOF
 
 echo "== Clearing preparation-network observations"
 pi 'sudo systemctl stop switchboard-hub.service && sudo switchboard-hub prepare-shipment'

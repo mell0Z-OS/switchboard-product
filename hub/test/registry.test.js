@@ -109,6 +109,25 @@ test("ack with no result fails, and a late result still closes it", async () => 
   assert.equal(row.output, "session ses_1");
 });
 
+test("failedSince lists the orders that failed in the window, however far back they were made", () => {
+  const reg = createRegistry();
+  reg.report({ machine: "mellonbot", agents: [agent("filekeeper-bot")], now: 1_000 });
+  const send = (message, now) => reg.enqueue({ action: "direct", agentId: "mellonbot/filekeeper-bot", message, now }).commands[0].id;
+  const failed = send("fails", 2_000);
+  const expires = send("expires", 2_001);
+  const fine = send("fine", 2_002);
+  const old = send("failed long ago", 2_003);
+  reg.report({ machine: "mellonbot", acks: [failed, expires, fine, old], results: [{ id: old, ok: false, output: "old news" }], now: 3_000 });
+  reg.report({ machine: "mellonbot", results: [{ id: failed, ok: false, output: "boom" }, { id: fine, ok: true, output: "ok" }], now: 50_000 });
+  for (let i = 0; i < 60; i++) send(`later ${i}`, 60_000 + i);          // the failed order is now far out of the latest 50
+  assert.equal(reg.history(60_100).commands.some((c) => c.id === failed), false);
+  assert.deepEqual(reg.failedSince(40_000, 60_100).map((c) => [c.id, c.output]), [[failed, "boom"]]);
+  assert.deepEqual(reg.failedSince(0, 60_100).map((c) => c.id).sort(), [failed, old].sort());
+  const late = 3_000 + ACK_TIMEOUT_MS;
+  assert.deepEqual(reg.failedSince(late, late).map((c) => [c.id, c.output]), [[expires, "reporter acked but sent no result"]], "an expiry counts, and is found without a history() call first");
+  assert.equal(reg.failedSince(late + 1, late + 1).length, 0, "and the window is by finish time");
+});
+
 test("broadcast reaches only online agents", async () => {
   const reg = createRegistry();
   await reg.report({ machine: "mellonbot", agents: [agent("filekeeper-bot"), agent("other-bot")], now: 1_000 });

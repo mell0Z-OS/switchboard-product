@@ -2,6 +2,6 @@
 # Before the package is removed (not before an update).
 set -e
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-  systemctl disable --now switchboard-hub.service switchboard-update.timer switchboard-backup.timer 2>/dev/null || true
+  systemctl disable --now switchboard-display.service switchboard-hub.service switchboard-update.timer switchboard-backup.timer 2>/dev/null || true
 fi
 exit 0

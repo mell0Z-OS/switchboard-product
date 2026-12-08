@@ -213,6 +213,7 @@ export class Registry {
       allAgents: db.prepare("SELECT * FROM agents"),
       queued: db.prepare("SELECT * FROM commands WHERE machine = ? AND state = 'queued' ORDER BY seq LIMIT ?"),
       recent: db.prepare("SELECT * FROM commands ORDER BY seq DESC LIMIT 50"),
+      failedSince: db.prepare("SELECT * FROM commands WHERE state = 'failed' AND finished_at >= ?"),
       addCommand: db.prepare(
         "INSERT INTO commands (id, machine, agent_id, agent_name, action, via, message, state, created_at, sent_by, sent_by_name, sent_role, batch, risk, conversation, from_lead) " +
           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -286,6 +287,14 @@ export class Registry {
   history(now) {
     tx(this.db, () => this.#expireAcks(Number(now) || Date.now()));
     return { commands: this.q.recent.all().map(publicCommand), pending: this.q.pending.all().map(publicCommand) };
+  }
+
+  // Every work order that failed, or expired, at or after `since` (epoch ms), in no
+  // particular order. Unlike history() this is not limited to the latest 50: an
+  // order acked and then pushed out of that window can still fail.
+  failedSince(since, now) {
+    tx(this.db, () => this.#expireAcks(Number(now) || Date.now()));
+    return this.q.failedSince.all(since).map(publicCommand);
   }
 
   // The owner signs off or declines a pending work order. An all-staff memo is
