@@ -76,6 +76,7 @@ class Frame:
         return spans
 
     def dirty_pages(self) -> list[int]:
+        """The pages that differ from the last mark_clean() (the pages of dirty_spans())."""
         return [page for page, _, _ in self.dirty_spans()]
 
     def mark_clean(self) -> None:

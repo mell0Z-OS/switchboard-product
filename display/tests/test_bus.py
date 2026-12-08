@@ -27,6 +27,36 @@ def data_writes(bus):
     return [e[1] for e in bus.log if e[0] == "data"]
 
 
+def glass(bus, size=1024, stride=128):
+    """What the panel's RAM holds after the writes in bus.log (horizontal addressing, as init sets it)."""
+    ram = bytearray(size)
+    c0, c1, p0, p1 = 0, stride - 1, 0, size // stride - 1
+    col, page = c0, p0
+    for kind, payload in bus.log:
+        if kind == "cmd" and payload[0] == 0x21:
+            c0, c1, p0, p1 = payload[1], payload[2], payload[4], payload[5]
+            col, page = c0, p0
+        elif kind == "data":
+            for byte in payload:
+                ram[page * stride + col] = byte
+                col += 1
+                if col > c1:
+                    col, page = c0, page + 1
+                    if page > p1:
+                        page = p0
+    return ram
+
+
+class JamsAfterAData(FakeBus):
+    """Once armed, the selected channel jams right after a data write goes through."""
+    armed = False
+
+    def data(self, payload):
+        super().data(payload)
+        if self.armed:
+            self.raise_on.add(self.selected)
+
+
 class FakeBusTests(unittest.TestCase):
     def test_records_select_cmd_and_data_in_order(self):
         bus = FakeBus()
@@ -303,11 +333,29 @@ class PanelTests(unittest.TestCase):
         bus.raise_on.add(7)
         with self.assertRaises(OSError):
             p.flush()
-        self.assertEqual(p.frame.dirty_pages(), [0, 5])
+        self.assertEqual(p.frame.dirty_pages(), list(range(8)))
         bus.raise_on.clear()
         bus.log.clear()
         p.flush()
-        self.assertEqual(len(data_writes(bus)), 2)
+        self.assertEqual([len(d) for d in data_writes(bus)], [128] * 8)
+        self.assertEqual(p.frame.dirty_pages(), [])
+
+    def test_a_flush_that_fails_part_way_is_sent_again_in_full_even_if_the_pixel_is_put_back(self):
+        bus = JamsAfterAData()
+        p = Panel(bus, "b")
+        p.init()
+        p.flush()
+        p.frame.px(0, 0)    # page 0: sent before the jam
+        p.frame.px(0, 40)   # page 5: its address write fails
+        bus.armed = True
+        with self.assertRaises(OSError):
+            p.flush()
+        self.assertEqual(glass(bus)[0], 0x01)   # page 0 on the glass now has the pixel
+        bus.armed = False
+        bus.raise_on.clear()
+        p.frame.px(0, 0, False)  # the frame goes back to what the last good flush left
+        p.flush()
+        self.assertEqual(bytes(glass(bus)), bytes(p.frame.buf))
         self.assertEqual(p.frame.dirty_pages(), [])
 
     def test_set_contrast_twice_sends_one_0x81(self):

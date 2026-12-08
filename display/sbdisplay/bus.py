@@ -166,7 +166,7 @@ class Panel:
 
     Draw into `frame`, then `flush()` writes only the columns that changed, page by page.
     `up` is True after a successful init(). I/O errors (OSError) are the
-    caller's to handle: the panel does not catch them or change `up` for them.
+    caller's to handle: the panel re-raises them and does not change `up` for them.
     """
 
     def __init__(self, bus, name: str, contrast: int = 0x40):
@@ -195,16 +195,22 @@ class Panel:
         """Write the changed span of each changed page: set column c0..c1 and page p..p, then those bytes.
 
         Spans are in stored coordinates (the strip's are landscape). The frame is marked clean only once
-        every span went out, so a failed flush is sent again, whole, next time.
+        every span went out. If a write fails part way the panel may already hold some of this flush, which
+        the frame's last-clean copy no longer describes, so the whole frame is marked dirty and the retry
+        sends every page in full.
         """
         f = self.frame
         spans = f.dirty_spans()
         if not spans:
             return
         self.bus.select(self.channel)
-        for p, c0, c1 in spans:
-            self.bus.command(0x21, c0, c1, 0x22, p, p)
-            self.bus.data(f.buf[p * f.stride + c0:p * f.stride + c1 + 1])
+        try:
+            for p, c0, c1 in spans:
+                self.bus.command(0x21, c0, c1, 0x22, p, p)
+                self.bus.data(f.buf[p * f.stride + c0:p * f.stride + c1 + 1])
+        except OSError:
+            f.mark_all_dirty()
+            raise
         f.mark_clean()
 
     def set_contrast(self, v: int) -> None:
