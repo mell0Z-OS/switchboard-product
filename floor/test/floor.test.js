@@ -841,11 +841,11 @@ test("a report the hub asked for but did not get is offered first again", async 
     const logged = mock.method(console, "error", () => {});
     try {
       for (let i = 0; i < 8 && !f.bodies.some((b) => b.reportBodies); i++) await tick(f.cfg, TOKEN, f.state);
+      assert.ok(f.bodies.some((b) => b.reportBodies));
+      await tick(f.cfg, TOKEN, f.state);
     } finally {
       logged.mock.restore();
     }
-    assert.ok(f.bodies.some((b) => b.reportBodies));
-    await tick(f.cfg, TOKEN, f.state);
     const last = f.bodies.filter((b) => b.reports).at(-1);
     assert.equal(last.reports[0].file, lost);
   } finally {
