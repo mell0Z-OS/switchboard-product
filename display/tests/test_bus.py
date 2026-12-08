@@ -14,6 +14,12 @@ STRIP_INIT_AT_8F = [0xAE, 0xD5, 0x80, 0xA8, 0x1F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 
 
 
 def cmds(bus):
+    """Every command byte sent, in order, whichever write it was in."""
+    return [byte for e in bus.log if e[0] == "cmd" for byte in e[1]]
+
+
+def cmd_writes(bus):
+    """The command writes: one bytes object per bus.command() call."""
     return [e[1] for e in bus.log if e[0] == "cmd"]
 
 
@@ -28,8 +34,21 @@ class FakeBusTests(unittest.TestCase):
         bus.command(0xAE, 0x8D, 0x14)
         bus.data(b"\x01\x02")
         bus.select(None)
-        self.assertEqual(bus.log, [("select", 4), ("cmd", 0xAE), ("cmd", 0x8D), ("cmd", 0x14),
+        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\xae\x8d\x14"),
                                    ("data", b"\x01\x02"), ("select", None)])
+
+    def test_one_command_call_is_one_record_holding_every_byte(self):
+        bus = FakeBus()
+        bus.command(0x21, 10, 10, 0x22, 0, 0)
+        bus.command(0xAF)
+        self.assertEqual(bus.log, [("cmd", bytes([0x21, 10, 10, 0x22, 0, 0])), ("cmd", b"\xaf")])
+        self.assertIsInstance(bus.log[0][1], bytes)
+
+    def test_a_command_with_no_bytes_is_not_a_write(self):
+        bus = FakeBus(raise_on={7})
+        bus.select(7)
+        bus.command()  # nothing to send, so nothing to jam on either
+        self.assertEqual(bus.log, [("select", 7)])
 
     def test_data_is_recorded_as_bytes_and_in_one_piece(self):
         bus = FakeBus()
@@ -55,7 +74,7 @@ class FakeBusTests(unittest.TestCase):
         with self.assertRaises(OSError) as cm:
             bus.data(b"x")
         self.assertEqual(cm.exception.errno, 121)
-        self.assertEqual(bus.log, [("select", 4), ("cmd", 0xAE), ("data", b"x"), ("select", 7)])
+        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\xae"), ("data", b"x"), ("select", 7)])
         bus.select(4)
         bus.command(0xAE)  # other channels still work
 
@@ -97,7 +116,7 @@ class FakeBusTests(unittest.TestCase):
         bus.command(0xAE)  # the reset disconnected ch7, so the jam is gone from the main bus
         bus.reset_mux()
         self.assertEqual(bus.resets, 2)
-        self.assertEqual(bus.log, [("select", 7), ("cmd", 0xAE)])
+        self.assertEqual(bus.log, [("select", 7), ("cmd", b"\xae")])
 
 
 class PanelTests(unittest.TestCase):
@@ -130,6 +149,7 @@ class PanelTests(unittest.TestCase):
         p.init()
         self.assertEqual(bus.log[0], ("select", 4))
         self.assertEqual(cmds(bus), SQUARE_INIT)
+        self.assertEqual(cmd_writes(bus), [bytes(SQUARE_INIT)])  # the whole sequence in one transaction
         self.assertEqual(data_writes(bus), [])
         c = cmds(bus)
         i = c.index(0x8D)
@@ -183,22 +203,44 @@ class PanelTests(unittest.TestCase):
             p.init()
         self.assertFalse(p.up)
 
-    def test_flush_with_only_page_1_dirty_sends_one_128_byte_write(self):
+    def test_flush_after_one_pixel_sends_one_address_write_and_one_byte(self):
         bus = FakeBus()
         p = Panel(bus, "a")
         p.init()
         p.flush()
         bus.log.clear()
-        p.frame.px(3, 10)
+        p.frame.px(10, 3)
         p.flush()
-        expected = bytearray(128)
-        expected[3] = 0x04
         self.assertEqual(bus.log, [
             ("select", 4),
-            ("cmd", 0x21), ("cmd", 0), ("cmd", 127),
-            ("cmd", 0x22), ("cmd", 1), ("cmd", 1),
-            ("data", bytes(expected)),
+            ("cmd", bytes([0x21, 10, 10, 0x22, 0, 0])),
+            ("data", b"\x08"),
         ])
+        self.assertEqual(p.frame.dirty_spans(), [])
+
+    def test_flush_sends_the_columns_from_the_first_to_the_last_change_in_a_page(self):
+        bus = FakeBus()
+        p = Panel(bus, "a")
+        p.init()
+        p.flush()
+        bus.log.clear()
+        p.frame.px(10, 11)  # page 1, bit 3
+        p.frame.px(14, 12)  # page 1, bit 4
+        p.flush()
+        self.assertEqual(cmd_writes(bus), [bytes([0x21, 10, 14, 0x22, 1, 1])])
+        self.assertEqual(data_writes(bus), [b"\x08\x00\x00\x00\x10"])
+
+    def test_flush_sends_a_whole_page_when_it_changed_end_to_end(self):
+        bus = FakeBus()
+        p = Panel(bus, "a")
+        p.init()
+        p.flush()
+        bus.log.clear()
+        p.frame.px(0, 10)
+        p.frame.px(127, 10)
+        p.flush()
+        self.assertEqual(cmd_writes(bus), [bytes([0x21, 0, 127, 0x22, 1, 1])])
+        self.assertEqual([len(d) for d in data_writes(bus)], [128])
 
     def test_a_second_flush_sends_nothing_at_all(self):
         bus = FakeBus()
@@ -221,10 +263,9 @@ class PanelTests(unittest.TestCase):
         p.frame.px(127, 1)  # page 0
         p.flush()
         self.assertEqual(bus.log.count(("select", 7)), 1)
-        self.assertEqual(cmds(bus), [0x21, 0, 127, 0x22, 0, 0, 0x21, 0, 127, 0x22, 7, 7])
-        page0, page7 = data_writes(bus)
-        self.assertEqual(page0, bytes(127) + b"\x02")
-        self.assertEqual(page7, b"\x10" + bytes(127))
+        self.assertEqual(cmd_writes(bus), [bytes([0x21, 127, 127, 0x22, 0, 0]),
+                                           bytes([0x21, 0, 0, 0x22, 7, 7])])
+        self.assertEqual(data_writes(bus), [b"\x02", b"\x10"])
 
     def test_strip_flush_addresses_four_pages_of_128_columns(self):
         bus = FakeBus()
@@ -238,6 +279,19 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(cmds(bus)[:6], [0x21, 0, 127, 0x22, 0, 0])
         self.assertEqual(cmds(bus)[-6:], [0x21, 0, 127, 0x22, 3, 3])
         self.assertEqual(data_writes(bus)[0], bytes(127) + b"\x01")
+
+    def test_strip_spans_are_in_stored_landscape_columns(self):
+        bus = FakeBus()
+        p = Panel(bus, "strip")
+        p.init()
+        p.flush()
+        bus.log.clear()
+        p.frame.px(0, 0)    # stored column 127, page 0
+        p.frame.px(31, 127)  # stored column 0, page 3
+        p.flush()
+        self.assertEqual(cmd_writes(bus), [bytes([0x21, 127, 127, 0x22, 0, 0]),
+                                           bytes([0x21, 0, 0, 0x22, 3, 3])])
+        self.assertEqual(data_writes(bus), [b"\x01", b"\x80"])
 
     def test_a_failed_flush_leaves_the_pages_dirty_for_the_retry(self):
         bus = FakeBus()
@@ -261,7 +315,7 @@ class PanelTests(unittest.TestCase):
         p = Panel(bus, "a")
         p.set_contrast(0x40)
         p.set_contrast(0x40)
-        self.assertEqual(bus.log, [("select", 4), ("cmd", 0x81), ("cmd", 0x40)])
+        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\x81\x40")])
         self.assertEqual(p.contrast, 0x40)
 
     def test_contrast_sent_by_init_counts_as_set(self):
@@ -273,11 +327,11 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(bus.log, [])
         p.set_contrast(0x20)
         p.set_contrast(0x20)
-        self.assertEqual(bus.log, [("select", 4), ("cmd", 0x81), ("cmd", 0x20)])
+        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\x81\x20")])
         self.assertEqual(p.contrast, 0x20)
         bus.log.clear()
         p.set_contrast(0x40)
-        self.assertEqual(bus.log, [("select", 4), ("cmd", 0x81), ("cmd", 0x40)])
+        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\x81\x40")])
 
     def test_set_contrast_rejects_values_outside_a_byte(self):
         bus = FakeBus()
@@ -296,7 +350,7 @@ class PanelTests(unittest.TestCase):
         bus.raise_on.clear()
         bus.log.clear()
         p.set_contrast(0x10)
-        self.assertEqual(bus.log, [("select", 4), ("cmd", 0x81), ("cmd", 0x10)])
+        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\x81\x10")])
         self.assertEqual(p.contrast, 0x10)
 
     def test_power(self):
@@ -304,7 +358,7 @@ class PanelTests(unittest.TestCase):
         p = Panel(bus, "b")
         p.power(False)
         p.power(True)
-        self.assertEqual(bus.log, [("select", 7), ("cmd", 0xAE), ("select", 7), ("cmd", 0xAF)])
+        self.assertEqual(bus.log, [("select", 7), ("cmd", b"\xae"), ("select", 7), ("cmd", b"\xaf")])
 
     def test_every_method_selects_its_own_channel_first(self):
         bus = FakeBus()
@@ -387,11 +441,31 @@ class BusTests(unittest.TestCase):
                     bus.select(ch)
             self.assertEqual(io.events, [])
 
-    def test_command_writes_00_then_the_byte_for_each_byte(self):
+    def test_command_is_one_write_of_00_then_every_byte(self):
         with FakeIO() as io:
-            Bus().command(0xAE, 0x8D, 0x14)
-            self.assertEqual(io.events, [("addr", 0x3C, 0x0703),
-                                         ("write", b"\x00\xae"), ("write", b"\x00\x8d"), ("write", b"\x00\x14")])
+            Bus().command(0xAE, 0xAF)
+            self.assertEqual(io.events, [("addr", 0x3C, 0x0703), ("write", b"\x00\xAE\xAF")])
+
+    def test_a_single_command_byte_is_one_write_too(self):
+        with FakeIO() as io:
+            Bus().command(0xAE)
+            self.assertEqual(io.writes(), [b"\x00\xae"])
+
+    def test_a_whole_init_sequence_is_one_write(self):
+        with FakeIO() as io:
+            Bus().command(*SQUARE_INIT)
+            self.assertEqual(io.writes(), [b"\x00" + bytes(SQUARE_INIT)])
+
+    def test_a_command_with_no_bytes_writes_nothing(self):
+        with FakeIO() as io:
+            Bus().command()
+            self.assertEqual(io.events, [])
+
+    def test_a_command_byte_outside_a_byte_is_refused_before_anything_is_written(self):
+        with FakeIO() as io:
+            with self.assertRaises(ValueError):
+                Bus().command(0xAE, 256)
+            self.assertEqual(io.writes(), [])
 
     def test_data_of_one_page_is_one_write_prefixed_0x40(self):
         with FakeIO() as io:

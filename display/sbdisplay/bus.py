@@ -59,10 +59,12 @@ class Bus:
         self._write(bytes([0 if ch is None else 1 << ch]))
 
     def command(self, *b: int) -> None:
-        """Send command bytes to the selected panel, one 0x00-prefixed write each (as oled.py does)."""
+        """Send command bytes to the selected panel as one write: 0x00 (command stream), then every byte."""
+        if not b:
+            return
+        payload = bytes([0x00, *b])   # refuses a byte outside 0-255 before anything is sent
         self._addr(OLED_ADDR)
-        for byte in b:
-            self._write(bytes([0x00, byte]))
+        self._write(payload)
 
     def data(self, payload: bytes) -> None:
         """Send display data to the selected panel in writes of up to CHUNK bytes, each prefixed 0x40."""
@@ -98,7 +100,9 @@ class Bus:
 
 
 class FakeBus:
-    """A bus for tests. `log` records ("select", ch) / ("cmd", byte) / ("data", bytes), in order.
+    """A bus for tests. `log` records ("select", ch) / ("cmd", bytes) / ("data", bytes), in order.
+
+    One command() call is one "cmd" record holding all of its bytes, as it is one write on the real bus.
 
     `mux` is what mux_present() returns. `raise_on` is a set of channels (kept by
     reference, so a test can change it while running): a command or data write
@@ -124,9 +128,10 @@ class FakeBus:
         self.log.append(("select", ch))
 
     def command(self, *b: int) -> None:
-        for byte in b:
-            self._fail_if_jammed()
-            self.log.append(("cmd", byte))
+        if not b:
+            return
+        self._fail_if_jammed()
+        self.log.append(("cmd", bytes(b)))
 
     def data(self, payload: bytes) -> None:
         self._fail_if_jammed()
@@ -159,7 +164,7 @@ def _init_square(contrast: int) -> tuple:
 class Panel:
     """One SSD1306 on one mux channel, with the frame to draw into.
 
-    Draw into `frame`, then `flush()` writes only the pages that changed.
+    Draw into `frame`, then `flush()` writes only the columns that changed, page by page.
     `up` is True after a successful init(). I/O errors (OSError) are the
     caller's to handle: the panel does not catch them or change `up` for them.
     """
@@ -187,15 +192,19 @@ class Panel:
         self.up = True
 
     def flush(self) -> None:
-        """Write the dirty pages: column range 0..stride-1, page p..p, then that page's bytes."""
+        """Write the changed span of each changed page: set column c0..c1 and page p..p, then those bytes.
+
+        Spans are in stored coordinates (the strip's are landscape). The frame is marked clean only once
+        every span went out, so a failed flush is sent again, whole, next time.
+        """
         f = self.frame
-        pages = f.dirty_pages()
-        if not pages:
+        spans = f.dirty_spans()
+        if not spans:
             return
         self.bus.select(self.channel)
-        for p in pages:
-            self.bus.command(0x21, 0, f.stride - 1, 0x22, p, p)
-            self.bus.data(f.buf[p * f.stride:(p + 1) * f.stride])
+        for p, c0, c1 in spans:
+            self.bus.command(0x21, c0, c1, 0x22, p, p)
+            self.bus.data(f.buf[p * f.stride + c0:p * f.stride + c1 + 1])
         f.mark_clean()
 
     def set_contrast(self, v: int) -> None:

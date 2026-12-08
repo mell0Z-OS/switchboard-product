@@ -87,6 +87,69 @@ class FrameTests(unittest.TestCase):
         f.mark_clean()
         self.assertEqual(f.dirty_pages(), [])
 
+    def test_dirty_spans_run_from_the_first_to_the_last_changed_column_of_a_page(self):
+        f = Frame(128, 64)
+        f.px(10, 3)
+        f.px(40, 5)
+        self.assertEqual(f.dirty_spans(), [(0, 10, 40)])
+        f.mark_clean()
+        self.assertEqual(f.dirty_spans(), [])
+
+    def test_a_new_frame_has_no_spans(self):
+        self.assertEqual(Frame(128, 64).dirty_spans(), [])
+
+    def test_dirty_spans_are_one_per_changed_page_in_page_order(self):
+        f = Frame(128, 64)
+        f.px(5, 63)
+        f.px(100, 56)
+        f.px(7, 0)
+        f.px(3, 9)
+        self.assertEqual(f.dirty_spans(), [(0, 7, 7), (1, 3, 3), (7, 5, 100)])
+        self.assertEqual(f.dirty_pages(), [0, 1, 7])
+
+    def test_setting_a_pixel_that_is_already_on_is_not_dirty(self):
+        f = Frame(128, 64)
+        f.px(10, 3)
+        f.mark_clean()
+        f.px(10, 3)
+        f.px(11, 3, False)
+        self.assertEqual(f.dirty_spans(), [])
+
+    def test_a_pixel_put_back_as_the_panel_has_it_is_not_dirty(self):
+        f = Frame(128, 64)
+        f.px(10, 3)
+        f.mark_clean()
+        f.px(10, 3, False)
+        f.px(60, 3)
+        f.px(60, 3, False)
+        self.assertEqual(f.dirty_spans(), [(0, 10, 10)])
+        f.px(10, 3)
+        self.assertEqual(f.dirty_spans(), [])
+
+    def test_a_page_changed_end_to_end_is_the_full_width_span(self):
+        f = Frame(128, 64)
+        f.px(0, 20)
+        f.px(127, 20)
+        self.assertEqual(f.dirty_spans(), [(2, 0, 127)])
+
+    def test_clear_dirties_the_span_of_what_was_on(self):
+        f = Frame(128, 64)
+        f.px(4, 0)
+        f.px(9, 1)
+        f.px(70, 24)
+        f.mark_clean()
+        f.clear()
+        self.assertEqual(f.dirty_spans(), [(0, 4, 9), (3, 70, 70)])
+
+    def test_mark_all_dirty_makes_every_page_a_full_width_span_even_if_unchanged(self):
+        f = Frame(128, 64)
+        f.mark_all_dirty()
+        self.assertEqual(f.dirty_spans(), [(p, 0, 127) for p in range(8)])
+        f.px(3, 10)
+        self.assertEqual(f.dirty_spans(), [(p, 0, 127) for p in range(8)])
+        f.mark_clean()
+        self.assertEqual(f.dirty_spans(), [])
+
     def test_copy_from_copies_pixels_and_dirties_only_changed_pages(self):
         src, dst = Frame(128, 64), Frame(128, 64)
         src.px(10, 2)    # page 0
@@ -97,12 +160,15 @@ class FrameTests(unittest.TestCase):
         dst.copy_from(src)
         self.assertEqual(bytes(dst.buf), bytes(src.buf))
         self.assertEqual(dst.dirty_pages(), [3, 6])
+        self.assertEqual(dst.dirty_spans(), [(3, 20, 20), (6, 50, 50)])
 
     def test_copy_from_keeps_earlier_dirty_pages(self):
         src, dst = Frame(128, 64), Frame(128, 64)
-        dst.px(0, 0)
+        dst.px(0, 0)     # changed since the last mark_clean, and src agrees
+        src.px(0, 0)
+        src.px(0, 30)    # page 3 is new
         dst.copy_from(src)
-        self.assertEqual(dst.dirty_pages(), [0])
+        self.assertEqual(dst.dirty_pages(), [0, 3])
 
     def test_copy_from_does_not_alias_the_source(self):
         src, dst = Frame(128, 64), Frame(128, 64)
@@ -171,10 +237,18 @@ class PortraitFrameTests(unittest.TestCase):
         f.px(31, 60)  # Y = 31: stored page 3
         self.assertEqual(f.dirty_pages(), [1, 3])
 
+    def test_dirty_spans_are_in_stored_landscape_columns(self):
+        f = PortraitFrame()
+        f.px(0, 0)     # X = 127, Y = 0: page 0, column 127
+        f.px(31, 127)  # X = 0, Y = 31: page 3, column 0
+        f.px(5, 20)    # X = 107, Y = 5: page 0, column 107
+        self.assertEqual(f.dirty_spans(), [(0, 107, 127), (3, 0, 0)])
+
     def test_mark_all_dirty_covers_the_four_stored_pages(self):
         f = PortraitFrame()
         f.mark_all_dirty()
         self.assertEqual(f.dirty_pages(), [0, 1, 2, 3])
+        self.assertEqual(f.dirty_spans(), [(p, 0, 127) for p in range(4)])
 
     def test_copy_from_another_portrait_frame(self):
         src, dst = PortraitFrame(), PortraitFrame()
