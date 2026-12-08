@@ -12,7 +12,8 @@ import { Auth } from "../src/auth.js";
 import { Site } from "../src/site.js";
 import { createApp } from "../src/app.js";
 import { RUN_LIMIT_MS } from "../src/runs.js";
-import { OUTBOX_MAX_AGE_MS } from "../src/conversation.js";
+import { Conversation, OUTBOX_MAX_AGE_MS } from "../src/conversation.js";
+import { Lead } from "../src/lead.js";
 
 const HQ = "mellonbot-dev-token-000000000000";
 const LAB = "labfloor-dev-token-0000000000000";
@@ -492,4 +493,63 @@ test("a member of staff absent when the owner saves keeps their applies-changes 
   await floor({ outbox: [order("o1.json", "operator", "Check the timers")] });
   const cmd = lastTo("hq/operator");
   assert.deepEqual([cmd.state, cmd.risk], ["pending", "applies a change"]);
+});
+
+test("reading the conversation ends a run past the time limit, even when no floor reports", async () => {
+  const { owner, say, start, tick, items, lastTo } = await setup();
+  const first = (await say(owner, "First question")).item;
+  await start(first.commandId);
+  const second = (await say(owner, "Second question")).item;
+  tick(RUN_LIMIT_MS);
+  // Every floor has gone quiet; the page polling the thread is enough.
+  const all = await items();
+  assert.equal(all.find((i) => i.id === first.id).state, "failed");
+  assert.match(all.find((i) => i.kind === "reply").text, /no answer after 2 hours/i);
+  assert.equal(all.find((i) => i.id === second.id).state, "sent");
+  assert.equal(lastTo("hq/chief-of-staff").message, "Second question");
+});
+
+// A Conversation on its own registry, with one lead and two staff on hq.
+function bareConversation() {
+  const db = openDb(":memory:");
+  const registry = new Registry(db);
+  registry.report({ machine: "hq", agents: [staff("chief-of-staff"), staff("fleet-steward")], now: T });
+  const agents = () => registry.agents(T).agents.map((a) => ({ ...a, displayName: a.name, kind: "staff" }));
+  const conv = new Conversation({
+    db, registry, lead: new Lead(db), agents, isStaff: () => true,
+    usableLead: () => ({ agentId: "hq/chief-of-staff", name: "chief-of-staff", machine: "hq", answers: true }),
+  });
+  const count = (sql) => db.prepare(sql).get().n;
+  return { db, registry, conv, count };
+}
+
+test("a crash in a pump pass leaves no work order behind without its line, and the next pass sends it once", () => {
+  const { conv, count, db } = bareConversation();
+  const set = conv.q.set;
+  conv.q.set = { run: () => { throw new Error("crash"); } };
+  assert.throws(() => conv.post({ text: "Why did the timers skip?", who: { username: "ethan", displayName: "Ethan" }, now: T }), /crash/);
+  // The message is kept, waiting; the work order made before the crash is not.
+  assert.equal(count("SELECT COUNT(*) AS n FROM commands"), 0);
+  assert.equal(db.prepare("SELECT state FROM conversation WHERE kind = 'message'").get().state, "waiting");
+  conv.q.set = set;
+  conv.pump(T + 1);
+  assert.equal(count("SELECT COUNT(*) AS n FROM commands"), 1);
+  assert.equal(db.prepare("SELECT state FROM conversation WHERE kind = 'message'").get().state, "sent");
+});
+
+test("a crash while settling a turn keeps the turn open, so its reply is not lost", () => {
+  const { conv, registry, count, db } = bareConversation();
+  conv.post({ text: "Why?", who: { username: "ethan", displayName: "Ethan" }, now: T });
+  const { command_id: id } = db.prepare("SELECT command_id FROM conversation WHERE kind = 'message'").get();
+  registry.report({ machine: "hq", acks: [id], now: T + 1 });
+  registry.report({ machine: "hq", results: [{ id, ok: true, output: "started" }], now: T + 2 });
+  registry.report({ machine: "hq", answers: [{ id, text: "They ran." }], now: T + 3 });
+  const add = conv.q.add;
+  conv.q.add = { run: () => { throw new Error("crash"); } };
+  assert.throws(() => conv.pump(T + 4), /crash/);
+  assert.equal(db.prepare("SELECT state FROM conversation WHERE kind = 'message'").get().state, "sent");
+  conv.q.add = add;
+  conv.pump(T + 5);
+  assert.equal(db.prepare("SELECT state FROM conversation WHERE kind = 'message'").get().state, "answered");
+  assert.equal(count("SELECT COUNT(*) AS n FROM conversation WHERE kind = 'reply'"), 1);
 });

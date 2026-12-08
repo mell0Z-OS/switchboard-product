@@ -112,6 +112,9 @@ export class Conversation {
   // With after, the lines after that seq (the oldest first, at most 500).
   // Without, the newest 500, still oldest first, so a long thread keeps moving.
   list({ after = 0, now }) {
+    // The page's poll may be the only thing calling: on a single-floor hub
+    // whose floor went quiet, this is what ends a run at its time limit.
+    this.pump(now);
     const from = Number.parseInt(after, 10);
     const rows = from > 0 ? this.q.after.all(from, LIST_LIMIT) : this.q.newest.all(LIST_LIMIT);
     const items = rows.map((row) => this.#item(row));
@@ -165,17 +168,21 @@ export class Conversation {
 
   // Settle every open line from its work order, send waiting orders whose
   // member of staff is free, add due follow-ups, then the next turn to the lead.
+  // One transaction: a work order is never made without the line that links
+  // it, and a turn never closes without its reply.
   pump(now, ended = []) {
-    const lastLogs = new Map(ended.map((e) => [e.commandId, e.lastLog]));
-    // The two-hour limit, so a floor gone quiet cannot hold up the conversation.
-    for (const e of this.runs.sweep(now)) lastLogs.set(e.commandId, null);
-    this.#settleTurns(now, lastLogs);
-    this.#settleOrders(now, lastLogs);
-    for (const order of this.q.waitingOrders.all()) {
-      if (!this.runs.busy(order.who, now)) this.#sendOrder(order, now);
-    }
-    for (const message of this.q.dueFollowUps.all()) this.#followUp(message, now);
-    this.#sendNextTurn(now);
+    tx(this.db, () => {
+      const lastLogs = new Map(ended.map((e) => [e.commandId, e.lastLog]));
+      // The two-hour limit, so a floor gone quiet cannot hold up the conversation.
+      for (const e of this.runs.sweep(now)) lastLogs.set(e.commandId, null);
+      this.#settleTurns(now, lastLogs);
+      this.#settleOrders(now, lastLogs);
+      for (const order of this.q.waitingOrders.all()) {
+        if (!this.runs.busy(order.who, now)) this.#sendOrder(order, now);
+      }
+      for (const message of this.q.dueFollowUps.all()) this.#followUp(message, now);
+      this.#sendNextTurn(now);
+    });
   }
 
   #add({ now, kind, who, whoName = null, text = null, commandId = null, parent = null, state = null, note = null }) {
