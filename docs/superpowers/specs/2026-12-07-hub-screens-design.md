@@ -1,6 +1,7 @@
 # Hub screens: three OLEDs on the supplied hub
 
-Status: design, for Ethan's approval. Written 7 December 2026.
+Status: approved 7 December 2026. Look revised with Ethan on the panels, 8 December 2026
+(see "The look").
 
 ## Why
 
@@ -13,17 +14,19 @@ of people will see it:
    person, another contractor, whoever replaces the switch.
 
 The hub carries three small OLED screens. Ethan wants them to give a glimpse
-into the tenant's Switchboard, its agents and services, and to look like an
-old CRT terminal (cool-retro-term). Every image is made only from terminal
-characters and shading. No free-drawn pixels.
+into the tenant's Switchboard, its agents and services. Words look like an
+old CRT terminal (cool-retro-term). **Visual appeal matters to the product's
+design (Ethan, 8 December): things may move on the screens for no other
+reason than to look good.** The three screens read as one picture: data
+flows from both squares into the strip in the middle and up it as a stream.
 
 ## What the screens do (decided with Ethan)
 
 - **At install and first boot**: a welcome and intro.
 - **After install**: updates from the hub's dashboard. Each update animates
   on and animates off.
-- **Images at three moments only**: power-up and welcome, an agent starting a
-  task, and a failure being reported.
+- **Always moving**: the strip is always flowing, Square A always shows the
+  animated Switchboard mark, and Square B rotates through the agents.
 - **Names are shown.** Agent names, machine names and task titles may appear:
   tenant sites are secured.
 - **Burn-in rest**: in every 15 minutes, each screen is switched fully off
@@ -44,7 +47,8 @@ characters and shading. No free-drawn pixels.
 - No input: no buttons, no touch, no menus.
 - No colour, glow or curvature. The panels are 1-bit.
 - No change to the provider, the floor, or the Staff page.
-- No continuous network scanning, and no new data leaving the site.
+- No continuous network scanning, and no new data leaving the site. (The
+  strip reads the hub's own interface byte counters. That is not scanning.)
 
 ## Anti-goals: a failure even if it works
 
@@ -54,7 +58,8 @@ characters and shading. No free-drawn pixels.
   install codes, floor tokens, passwords or session cookies. Names and task
   titles are fine; credentials never are.
 - **Burn-in.** Static content sitting for months.
-- **Unreadable.** Art for its own sake that hides what happened.
+- **Unreadable.** Decoration is welcome, but it never sits on top of words.
+  Every agent card is held still and crisp for 8 seconds.
 
 ## Constraints and hardware (verified on tenant-seeder-1)
 
@@ -106,7 +111,7 @@ characters and shading. No free-drawn pixels.
 | Event feed | `hub/src/display.js` (new) | In-memory ring of recent screen events, filled from what the hub already sees |
 | Endpoint | `GET /api/display` in `hub/src/app.js` | Snapshot plus events since a cursor; answers only on loopback |
 | Screen service | `display/` (new top-level folder, Python 3 stdlib) | Drives the mux and panels, renders the character grid, runs animations |
-| Art | `display/art/*.txt` | Images as plain text in the screen font's characters |
+| Art | `display/art/*.txt` | Small pixel icons as plain-text bitmaps |
 | Unit | `packaging/files/switchboard-display.service` | Runs the screen service on hubs only |
 | Pi setup | `packaging/provision-pi.sh` | Sets the `config.txt` and module lines below |
 
@@ -138,8 +143,10 @@ feed records changes as the hub sees them (my calls, from the code):
     `disk_low`, `provider_unreachable`, `dns_error`, `second_hub`,
     `setup_expired`, `setup_missing`), plus `temperature_high` and
     `power_low`. Carries the code and the issue text.
-- **`notice`**: shown as one dim line on Square B while idle, with no
-  warning image and no `!`:
+- **`notice`**: not a failure. **My call (8 December):** shown as the status
+  line of the matching agent's card (`unknown`) or as one short card in B's
+  rotation after the agents (floor quiet, non-blocking issues), with no
+  warning icon:
   - `floor_quiet`: a floor (not revoked, reported at least once) has not
     reported for 2 minutes. This covers laptops that sleep.
   - `agent_unknown`: an agent whose status is `unknown`.
@@ -196,78 +203,214 @@ provider.
 - **One bad panel never blanks the others**: on an I/O error, pulse GPIO17
   (as `oled.py` does), mark that panel down, keep drawing the others, and
   retry the panel every 60 s.
-- **Hub down**: if the endpoint does not answer, the strip shows `HUB?` and
-  the squares show a "waiting for hub" card. The service keeps polling.
+- **Hub down**: if the endpoint does not answer, the strip slows to a
+  trickle, A keeps the mark, and B shows a "waiting for hub" card. The service keeps polling.
 - It owns the bus alone. The bench script in `tenant-seeder` must not also
   run at boot on a hub. See Migration.
 
-### Character grid and font
+### The look (decided with Ethan on the panels, 8 December 2026)
 
-- **Text cell: 6x8 pixels.** A square is 21 columns x 8 rows. The strip is 5
-  columns x 16 rows in portrait.
-- **Art cell: 4x6 pixels**, for images only. A square is 32 x 10, a
-  denser grid for shade art.
-- One bitmap font, drawn for both cell sizes, covering: printable ASCII with
-  real lowercase; shades `░ ▒ ▓ █`; half blocks `▀ ▄ ▌ ▐`; box drawing
-  `─ │ ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼`; and `▲ ● ♥ · …`. Shade and block glyphs must tile
-  seamlessly so shading reads as continuous. Unknown characters draw as `?`.
-- Style: chunky and terminal-like, in the spirit of cool-retro-term's old
-  terminal fonts. The font is original work, drawn in a text file in the repo.
+A working reference sketch is
+`docs/superpowers/specs/assets/2026-12-08-hub-screens-demo.py`: a throwaway,
+single-file version that Ethan watched and approved on tenant-seeder-1. It
+writes the bus directly and is not product code, but its constants and motion
+are the approved look. Where this section and the sketch disagree, this
+section wins.
 
-### Art
-
-- Each image is a text file in `display/art/`. Its first line says the cell
-  size (`cell 4x6` or `cell 6x8`), and the rest is the picture in the font's
-  characters. Anyone can draw or edit art in a text editor.
-- Needed for the first version:
-  - `logo.txt`: Switchboard mark, for power-up.
-  - `agent.txt`: a small figure for "task started".
-  - `warning.txt`: a warning sign for failures.
-- Art is original. No copied logos or characters.
-
-### Animations (all on whole characters)
-
-- **CRT warm-up (enter)**: a bright line across the middle row, opening out
-  to the full card while contrast ramps from 0 to the set level.
-- **CRT switch-off (exit)**: the picture collapses to a centre line, then a
-  dot, then fades to off.
-- **Typing**: text appears a character at a time with a blinking `█` cursor.
-- **Dissolve**: characters step `█ → ▓ → ▒ → ░ → space`.
-- **Flicker**: brief contrast dips, used on failures.
-- **Scanlines**: blank alternate pixel rows. For big headline text only.
-- Target about 20 frames a second while animating. Redraw only the changed
-  pages. When nothing moves, write nothing.
-
-### What each screen does
+**Physical layout, left to right: Square B (ch7), the strip (ch0), Square A
+(ch4).** Both squares are taken as centred vertically on the strip (Ethan
+confirmed the hand-off heights look right).
 
 ```
- strip (portrait)   Square A: image            Square B: words
- ┌─────┐            ┌─────────────────────┐    ┌─────────────────────┐
- │  ♥  │ heartbeat  │      ▄▓▓▄           │    │ Researcher          │
- │ OK  │ or !       │      ▓░░▓           │    │ on service-bot      │
- │B  2 │ busy       │      ▀▓▓▀           │    │ > drafting Q4 summa█│
- │I  5 │ idle       └─────────────────────┘    └─────────────────────┘
- │F  0 │ failed
- └─────┘
+   Square B (ch7)            strip (ch0)        Square A (ch4)
+ ┌──────────────────────┐   ┌──────┐   ┌──────────────────────┐
+ │ ☻ SCOUT              │   │ ·  : │   │ ··   ┌───────┐   ··· │
+ │ ···················· │   │  :·  │   │ ···■ │   █   │ ■···· │
+ │ drafting the weekly  │ → │ · ·: │ ← │ ···■ │   █   │ ■···· │
+ │ network report       │   │  ·:  │   │ ···■ │   █   │ ■···· │
+ │  ·  ·   ·  ·  ·  ·   │   │ :· · │   │ ··   └──   ──┘   ··· │
+ │ busy 4m ------------ │   │ ░▒░▒ │   │                      │
+ └──────────────────────┘   └──────┘   └──────────────────────┘
+   dust flows right →        ↑ up       ← dust flows left
 ```
 
-- **Strip: always-on status.** A heartbeat character that pulses while the
-  hub answers, then `OK`, or `!` when any failure is active, or `HUB?`. Below
-  that, counts: `B` for busy assignments, `I` for idle assignments, and `F`
-  for active failures of any kind. During setup,
-  it shows the current install phase instead.
-- **Square A: the image** for the current card.
-- **Square B: the words** for the current card, typed out.
-- **Cards** enter and exit on both squares together.
+#### Strip: the main stream
+
+Always flowing upward, pictures only, no text. Layers:
+
+- **Dust**: single dots drifting up slowly with a slight sway.
+- **Two lanes**: dashed lines near each edge that bend gently while dots run up them.
+- **Packets**: faster bright dots, some 2x2, with broken trails.
+- **Source**: a shimmering band in the bottom 10 rows.
+- **Top fade**: specks thin out over the top 22 rows instead of hitting an edge.
+
+**Density follows the network.** Once every 0.5 s, read `rx_bytes + tx_bytes`
+of the hub's wired interface. The level is
+`clamp((log10(bytes per s) - 3) / 4, 0, 1)`, so about 1 KB/s maps to 0 and
+10 MB/s to 1. Smooth it: rising, move 0.6 of the way to the target each
+reading; falling, move 0.15. The level scales:
+
+- the number of dust specks: 10 to 90;
+- the number of packets: 1 to 14;
+- the flow speed: x1 to x2.5;
+- the source band;
+- how often calls arrive on Square A.
+
+Measured on tenant-seeder-1, an idle hub sits around 0.1. **Builder's
+call:** which interface. Use the default-route interface, falling back to `eth0`.
+
+**My calls (not yet seen by Ethan):**
+
+- **Hub not answering:** the stream slows to a trickle, and Square B shows a
+  "waiting for hub" card.
+- **Failure active:** the stream stutters, pausing for a few frames every couple
+  of seconds. The failure itself is shown in words on Square B.
+
+#### Square A: the Switchboard mark
+
+The animated mark from `hub/public/brand/favicon-animated.svg`, ported to
+1-bit. **Nothing else on A.** No text, so that less is on screen at once
+(Ethan).
+
+**The mark.** Drawn at 1.25 px per SVG unit, centred:
+
+- the open frame `M18 41 H7 V7 H41 V41 H30`, with a 3 px stroke;
+- the centre bar;
+- three jacks a side, about 6 px, with clipped corners.
+
+**Cords.** One cord per jack, at SVG y = 16, 24 and 32, running to the panel
+edges. They are dotted, with one pixel in three lit, and the dots creep
+toward the strip at 0.5 px per frame.
+
+**Patched calls.** A new call starts every 14–34 frames, divided by the flow
+speed. Each call runs:
+
+- a pulse (6 px, with a 3 px-tall head) comes in on a random cord on the
+  side away from the strip, at 4 px per frame;
+- that jack shows hollow, with a 2x2 centre dot, for 6 frames;
+- a dark notch slides through the bar to a random jack on the strip side, over 6 frames;
+- that jack goes hollow for 6 frames;
+- the pulse leaves on that jack's cord toward the strip.
+
+**Loose dust.** 6 to 30 specks drift toward the strip at 0.6–1.6 px per frame.
+They are never drawn over the mark's box. Past about 70% of the way across,
+they pull onto the outgoing cords' heights and speed up.
+
+**Mirroring.** A sits right of the strip, so everything on A flows left. The
+mark is mirrored as a whole. Keep the side as one setting.
+
+#### Square B: the agents, one at a time
+
+B rotates through the agents, one card each.
+
+**The card layout:**
+
+- **Icon:** 16 px wide, top left. Busy is a filled figure with a dot orbiting
+  its head. Idle is an outlined figure. Failure is a warning triangle whose
+  `!` blinks about 3 times a second.
+- **Name:** 2x the 6x8 font (12x16 per letter), to the right of the icon.
+  Names of up to 8 characters use it. **My call:** a longer name drops to the
+  1x font, up to 17 characters, then cuts off with `…`.
+- **Divider:** a dotted line on row 21.
+- **Task title:** the 6x8 font, wrapped to at most 2 lines of 21 characters
+  on rows 26 and 36. **My call:** if it is longer, the second line ends with `…`.
+- **Status line:** row 55, in the 6x8 font: `busy 4m`, `idle` or
+  `failed 2m ago`. When busy, marching dashes fill the rest of the row.
+- **Words:** always in the 6x8 font, at 1x or 2x. Never the 4x6 font.
+
+**Rotation timing (Ethan):**
+
+1. **Materialise, about 5 s.** Every lit pixel of the card is a speck. It
+   starts up to 110 px left of the edge, at any height from -6 to 70, and
+   wanders as it comes in. Its delay grows with its target x, up to 2.3 s,
+   plus up to 0.4 s of random. It eases out over 1.5–2.2 s onto its pixel.
+2. **Hold, 8 s.** Crisp and readable, with only the icon and dashes moving.
+3. **Dematerialise, about 5 s.** Pixels leave from the left edge first: the
+   delay grows with x, up to 1.6 s, plus up to 0.9 s of random. Each one
+   accelerates right and drifts toward the middle row. About 55% burn out on
+   the way, so the strip isn't flooded. The rest cross into the strip.
+4. **Overlap.** The next card starts materialising 2 s into the exit, so it
+   builds up behind the wave.
+
+**A small stream always flows past.** 16 specks run left to right along rows
+46–53, with a slight wave and faint tails. About 1 in 8 strays at any
+height. A speck is never drawn on a lit pixel, so it can't cover words.
+Every speck that reaches the right edge crosses into the strip.
+
+**What rotates.** **My call:**
+
+- Active failures first, then busy agents, then idle agents. Agents whose
+  presence is `offline` are left out.
+- A `task started` event moves that agent to the front of the queue.
+- During setup, the rotation is the install phase cards instead, in the same
+  card format.
+
+#### Hand-off: exact in time and place (Ethan)
+
+Every speck that leaves a square's edge toward the strip enters the strip:
+
+- **When:** in the same frame.
+- **Where:** at strip row `Y0 + y * K`, where `K = 1.31` (square pixel pitch
+  about 0.23 mm, strip about 0.175 mm) and `Y0 = 64 - 32 * K`. It enters
+  past the edge by its overshoot times K.
+- **Speed:** its horizontal speed times K, and its vertical speed carried over.
+- **After entering:** horizontal speed decays by 0.88 a frame, and it
+  accelerates upward by 0.16 px per frame per frame, up to 3 px per frame.
+
+Pulses from calls enter as 2 px specks, and dust as 1 px specks. Nothing
+enters the strip from the side that didn't leave a square. A speck crossing
+the bezel gap appears at once (Ethan was happy with that).
+
+**Order within a frame:** compute both squares, then the strip, then write all
+three. That way a hand-off lands in the same frame, even when a frame runs
+late.
+
+#### Frame rate and the bus
+
+The target is 16 frames a second on all three screens, with no late frames.
+
+**Measured on tenant-seeder-1 with the sketch:** computing a frame took
+2.8 ms. Writing it took 50.8 ms, while sending whole 128-byte pages for every
+changed page. 339 of 1,200 frames were late, all during transitions. **The
+bus is the limit.** 400 kHz is the most the mux and panels allow.
+
+**The service must send only the changed column span within each changed
+page.** The dust is sparse, so that cuts bytes several times over. Each write
+also sends its address commands in one transaction, not one byte at a time.
+Measure late frames during a full rotation on the Pi, and report the count.
+
+### Fonts and icons
+
+- **Text: 6x8**, as built (`display/font/text6x8.txt`). It is used at 1x and
+  at 2x. All words use it.
+- The **4x6 art font is no longer used** for pictures. The look is drawn in
+  pixels. It may be deleted or left unused: **builder's call.**
+- **Icons** (`display/art/*.txt`) are plain-text pixel bitmaps: `#` for lit
+  and `.` for dark, with a `size WxH` first line. Needed:
+  - `busy.txt` and `idle.txt`: 16x11 figures;
+  - `warning.txt`: a 16x13 triangle.
+- **The Switchboard mark** is drawn from geometry in code, from the SVG's
+  coordinates, so it scales cleanly.
+
+### Animations
+
+- **CRT warm-up** at power-up, and **CRT switch-off** going into a burn-in rest
+  (as before): a bright middle line opening out with a contrast ramp, and the
+  reverse.
+- **Particles**, as in "The look", everywhere else.
+- **Typing, dissolve and scanlines are dropped.**
+- The earlier strip design (heartbeat, `OK`, `B/I/F` counts in text) is
+  superseded by the stream.
 
 ### Sequences
 
 **Power-up and welcome**, on every boot:
 
-1. Warm-up animation on all three screens.
-2. A shows `logo.txt`. B types `SWITCHBOARD HUB v<version>`.
-3. B runs the self-test from the install run, one line per phase, ticking
-   live:
+1. Warm-up animation on all three screens. The strip starts flowing.
+2. A shows the mark. B materialises a card: `SWITCHBOARD` at 2x, `hub
+   v<version>` below.
+3. B runs the self-test from the install run, one line per phase in the 6x8
+   font, ticking live:
    ```
    > POWER ...... OK
    > LINK ....... OK
@@ -275,8 +418,8 @@ provider.
    > REACH ...... OK
    > READY_█
    ```
-4. If setup is complete: B types the site name and `READY`, then goes to
-   normal running. **Builder's call:** on boots after setup is complete, run
+4. If setup is complete: B materialises the site name and `READY`, then goes
+   to the agent rotation. **Builder's call:** on boots after setup is complete, run
    a shortened version (steps 1, 2 and 4) so restarts don't take long.
 
 **First install, until setup is complete**: the intro continues. B shows the
@@ -285,21 +428,18 @@ while waiting for enrol, `Create the owner account` after that. It never
 shows the link or token themselves. Any install issue becomes a failure card
 with its plain-words text.
 
-**Task started**: card enters, A shows `agent.txt`, B types agent name, `on
-<machine>` and the task title (scrolling if long). Hold 20 s, then exit. If
-several queue, show each for 8 s. If more than 3 are waiting, the last card
-reads `+N more`.
+**Task started**: that agent moves to the front of B's rotation and is next
+to materialise. A shows an extra patched call.
 
-**Failure**: card enters with flicker, A shows `warning.txt`, B types what
-failed and the plain-words reason. **Persistent failures** (`agent_stopped`, `install_issue`) stay until
-cleared. They yield to new
-"task started" cards for those cards' hold time, then come back.
-**`command_failed`** shows for 10 minutes, then lives on only as the strip's
-`F` count. **Builder's call** on timings. A `cleared` event plays a short
-`OK` card.
+**Failure**: a failure card (warning icon, what failed, the plain-words
+reason) leads B's rotation for as long as it is active. **Persistent
+failures** (`agent_stopped`, `install_issue`) stay until cleared.
+**`command_failed`** leads the rotation for 10 minutes. The strip stutters
+while any failure is active. A `cleared` event materialises a short `OK` card
+once.
 
-**Idle**: between cards the squares go dim. A slowly drifting site name, or
-a slowly shifting `░` pattern, at low contrast. Never full brightness.
+**Nothing to show** (no agents yet): B shows a site-name card. The strip and
+A keep moving as always.
 
 ### Burn-in
 
@@ -308,12 +448,13 @@ a slowly shifting `░` pattern, at low contrast. Never full brightness.
   strip at minute 0, Square A at minute 5, Square B at minute 10. At most one
   is dark at a time.
 - **During a rest with a failure active (my call)**: the rest still happens.
-  The failure shows on the screens that are awake. If A is resting, B shows
-  the words; if B is resting, A shows the image with a one-line reason
-  underneath. The strip's `!` continues except during the strip's own
-  minute.
-- Static elements shift by one pixel every few minutes.
-- Idle stays dim.
+  B carries the failure in words, so when B rests, A shows the warning icon
+  and a one-line reason, in the 6x8 font, in place of the mark for that
+  minute. The strip keeps stuttering except during its own rest.
+- **Motion does most of the work.** The strip, the dust and the calls never
+  stand still.
+- **Static parts move.** The mark, the cords' rows and the card's text
+  position shift by one pixel every few minutes, cycling over a small square.
 
 ### Pi setup
 
@@ -343,7 +484,12 @@ screens must not affect the hub.
   endpoint (loopback allowed, LAN address refused, no secrets in the body).
   They run inside `npm test`.
 - **Screen service**: the renderer draws into an in-memory framebuffer, so
-  tests run on any machine. Snapshot tests compare rendered cards against
+  tests run on any machine. Seed the randomness so frames are repeatable.
+  Pin the **hand-off rule**: every speck that leaves a square's edge appears
+  in the strip in the same frame, at `Y0 + y * K` and on the right side, and
+  nothing enters the strip from the side otherwise. Pin the **rotation
+  timing** (5 s, 8 s, 5 s, with a 2 s overlap) and **density from bytes per
+  second**. Pin that the **bus writes only changed spans**. Snapshot tests compare rendered cards against
   stored text dumps. `--preview` writes frames as text or PNG for
   development, without hardware.
 - **On the Pi**: watch every sequence on the real panels, including a pulled
