@@ -13,7 +13,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { discoverClaudeAgents, discoverClaudeCode, discoverSystemd } from "./discover.mjs";
@@ -392,9 +392,13 @@ async function syncAnswers(cfg, token, fetchImpl) {
   }
 }
 
-// The outbox and the reports ride in the heartbeat as lists, so each is held to
-// a share of the hub's 64 KB. Bodies do not ride there: a report's text goes in
-// a request of its own, and only when the hub asks for it.
+// The outbox and the reports ride in the heartbeat as lists. The hub refuses a
+// body over 64 KB and the rest of the heartbeat (agent logs, proposals) has no
+// bound of its own, so tick() builds that first and gives these two what is
+// left under BODY_TARGET, outbox first, each also held to its own cap. Report
+// bodies do not ride there: a report's text goes in a request of its own, and
+// only when the hub asks for it.
+const BODY_TARGET = 56 * 1024;
 
 // Strings go out cut to `max` characters, never between the halves of a pair.
 function clip(v, max) {
@@ -404,15 +408,13 @@ function clip(v, max) {
   return v.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
 
-// The front of `list` that serialises to at most `maxBytes`. The first item
-// always goes, however big: it is already cut small, and holding it back would
-// block everything behind it for good.
+// The front of `list` that serialises to at most `maxBytes`.
 function withinBytes(list, maxBytes) {
   const out = [];
   let used = 2;
   for (const item of list) {
     used += Buffer.byteLength(JSON.stringify(item)) + 1;
-    if (out.length && used > maxBytes) break;
+    if (used > maxBytes) break;
     out.push(item);
   }
   return out;
@@ -425,7 +427,8 @@ function withinBytes(list, maxBytes) {
 const OUTBOX_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.json$/;
 const OUTBOX_RESULTS = new Set(["sent", "refused", "expired"]);
 const OUTBOX_PER_REPORT = 20;
-const OUTBOX_BYTES = 16 * 1024;
+// Room for one entry of the longest text, which in CJK is about 16 KB.
+const OUTBOX_BYTES = 24 * 1024;
 
 function orderEntry(file, mtime, text) {
   let o;
@@ -442,7 +445,9 @@ async function readOutbox(dir) {
   const found = [];
   for (const file of (await readdir(dir)).filter((f) => OUTBOX_FILE.test(f))) {
     try {
-      found.push({ file, mtime: Math.floor((await stat(join(dir, file))).mtimeMs) });
+      // Only regular files: reading a FIFO would never finish, and a link may lead anywhere.
+      const st = await lstat(join(dir, file));
+      if (st.isFile()) found.push({ file, mtime: Math.floor(st.mtimeMs) });
     } catch (err) {
       console.error(`outbox file ${file} unreadable: ${err.message}`);
     }
@@ -456,7 +461,7 @@ async function readOutbox(dir) {
       console.error(`outbox file ${file} unreadable: ${err.message}`);
     }
   }
-  return withinBytes(out, OUTBOX_BYTES);
+  return out;
 }
 
 // Only files that went in this report can be renamed, whatever the reply names.
@@ -497,7 +502,8 @@ async function readReports(dir) {
     }
     for (const file of files) {
       try {
-        found.push({ staff, file, mtime: Math.floor((await stat(join(dir, staff, file))).mtimeMs) });
+        const st = await lstat(join(dir, staff, file));
+        if (st.isFile()) found.push({ staff, file, mtime: Math.floor(st.mtimeMs) });
       } catch (err) {
         console.error(`report ${staff}/${file} unreadable: ${err.message}`);
       }
@@ -662,13 +668,22 @@ export async function tick(cfg, token, state, deps = {}) {
       return null;
     })
     : null;
-  const reportList = reports && withinBytes(reports.map(({ text, ...meta }) => meta), REPORTS_BYTES);
-  const data = await postReport(cfg.endpoint, token, {
+  const rest = {
     agents: await snapshot(cfg, deps),
     results: Object.values(state.results),
     ...(proposals && { proposals: proposals.map(({ file, sha }) => ({ file, sha })) }),
-    ...(outbox?.length && { outbox }),
-    ...(reportList && { reports: reportList }),
+  };
+  // If the rest alone is over the target, neither list has room this tick.
+  let room = BODY_TARGET - Buffer.byteLength(JSON.stringify(rest));
+  const outboxSent = outbox ? withinBytes(outbox, Math.min(OUTBOX_BYTES, room)) : [];
+  room -= Buffer.byteLength(JSON.stringify(outboxSent));
+  const reportList = reports && withinBytes(reports.map(({ text, ...meta }) => meta), Math.min(REPORTS_BYTES, room));
+  // A list with no room is left out, not sent empty: [] would say the folder is empty.
+  const reportsSent = reportList && (reportList.length || !reports.length) ? reportList : null;
+  const data = await postReport(cfg.endpoint, token, {
+    ...rest,
+    ...(outboxSent.length && { outbox: outboxSent }),
+    ...(reportsSent && { reports: reportsSent }),
   }, fetchImpl);
   for (const id of sent) delete state.results[id];
   await saveState(cfg, state);
@@ -676,9 +691,9 @@ export async function tick(cfg, token, state, deps = {}) {
     await syncProposals(cfg, token, proposals, data.proposals, fetchImpl).catch((err) => console.error(`proposal sync failed: ${err.message}`));
   }
   if (cfg.answersDir) await syncAnswers(cfg, token, fetchImpl);
-  if (outbox?.length) await syncOutbox(cfg, outbox, data.outbox);
+  if (outboxSent.length) await syncOutbox(cfg, outboxSent, data.outbox);
   // The list is a front part of `reports`, so its length says how many were offered.
-  if (reportList) await syncReports(cfg, token, reports.slice(0, reportList.length), data.wantReports, fetchImpl);
+  if (reportsSent) await syncReports(cfg, token, reports.slice(0, reportsSent.length), data.wantReports, fetchImpl);
   const commands = Array.isArray(data.commands) ? data.commands : [];
   for (const cmd of commands) {
     if (!cmd || typeof cmd.id !== "string") continue;
