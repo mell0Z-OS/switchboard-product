@@ -13,13 +13,19 @@
 //
 // Each end writes one order/ended ledger line. Only staff whose floor has an
 // answers folder (agents.answers = 1) are tracked; the others stop at started.
+// The two-hour limit is swept across every floor on every report, so a floor
+// that has gone quiet, or staff gone from its heartbeat, still end. A run whose
+// member of staff is no longer listed at all is ended too: the hub can no
+// longer tell whether that floor reported answers, and an unended run would
+// hold up the lead's queue.
 
 import { orderTitle } from "./ledger.js";
 
 export const RUN_LIMIT_MS = 2 * 3600_000;
 export const STOPPED_GRACE_MS = 30_000;
 const UNTRUSTED_STOP_MS = 120_000;
-// The floor cuts answers at 20 KB and adds a short note saying so.
+// The floor cuts answers at 20 KB and adds "… (cut short at 20 KB)" (floor.mjs,
+// cutText); the extra 256 bytes keep that note.
 const ANSWER_BYTES = 20 * 1024 + 256;
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
@@ -43,6 +49,11 @@ export class Runs {
           "WHERE c.machine = ? AND c.state = 'done' AND c.ended_at IS NULL AND c.action IN ('direct', 'broadcast') AND a.answers = 1 " +
           "ORDER BY c.seq",
       ),
+      overdue: db.prepare(
+        "SELECT c.* FROM commands c LEFT JOIN agents a ON a.id = c.agent_id " +
+          "WHERE c.state = 'done' AND c.ended_at IS NULL AND c.action IN ('direct', 'broadcast') " +
+          "AND (a.answers = 1 OR a.id IS NULL) AND ? - c.finished_at >= ? ORDER BY c.seq",
+      ),
       seen: db.prepare("UPDATE commands SET seen_running = ?, stopped_at = ? WHERE id = ?"),
       end: db.prepare("UPDATE commands SET ended_at = ?, end_note = ? WHERE id = ? AND ended_at IS NULL"),
       busy: db.prepare(
@@ -53,8 +64,9 @@ export class Runs {
     };
   }
 
-  // Called from report() inside its transaction, after the agents are stored.
-  // answers is the floor's list of { id, text }. Returns the runs ended now.
+  // Called from report() inside its transaction, after the agents are stored,
+  // and followed there by sweep(). answers is the floor's list of { id, text }.
+  // Ends runs by answer or stop; returns the runs ended now.
   update({ machine, answers, now }) {
     if (Array.isArray(answers)) {
       for (const raw of answers) {
@@ -74,17 +86,24 @@ export class Runs {
       if (row.answered) end = { commandId: row.id, note: "answered" };
       else if (stoppedAt !== null && now - stoppedAt >= STOPPED_GRACE_MS && (seenRunning || now - row.finished_at >= UNTRUSTED_STOP_MS)) {
         end = { commandId: row.id, note: "ended without an answer", lastLog: JSON.parse(row.agent_logs).at(-1) ?? null };
-      } else if (now - row.finished_at >= RUN_LIMIT_MS) end = { commandId: row.id, note: "no answer after 2 hours" };
-      if (!end) continue;
-
-      this.q.end.run(now, end.note, row.id);
-      this.ledger.record({
-        at: now, kind: "order", event: "ended", subject: row.id, title: orderTitle(row),
-        staff: row.agent_name, machine: row.machine, note: [end.note, end.lastLog].filter(Boolean).join(" · "),
-      });
-      ended.push(end);
+      }
+      if (end) ended.push(this.#end(row, end, now));
     }
     return ended;
+  }
+
+  // The two-hour limit, on every floor. Returns the runs ended now.
+  sweep(now) {
+    return this.q.overdue.all(now, RUN_LIMIT_MS).map((row) => this.#end(row, { commandId: row.id, note: "no answer after 2 hours" }, now));
+  }
+
+  #end(row, end, now) {
+    this.q.end.run(now, end.note, row.id);
+    this.ledger.record({
+      at: now, kind: "order", event: "ended", subject: row.id, title: orderTitle(row),
+      staff: row.agent_name, machine: row.machine, note: [end.note, end.lastLog].filter(Boolean).join(" · "),
+    });
+    return end;
   }
 
   // Busy while an order for this member of staff waits to be delivered, or

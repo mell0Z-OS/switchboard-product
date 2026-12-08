@@ -106,6 +106,30 @@ test("a run with no signal ends after two hours", () => {
   assert.equal(ended().length, 1);
 });
 
+test("a floor that went quiet still has its run ended at two hours, when another floor reports", () => {
+  const { reg, ended, row, start } = setup();
+  const { id, startedAt } = start();
+  reg.report({ machine: "lab", agents: [{ name: "helper", status: "running" }], now: startedAt + RUN_LIMIT_MS - 1 });
+  assert.equal(row(id).ended_at, null);
+  const out = reg.report({ machine: "lab", agents: [{ name: "helper", status: "running" }], now: startedAt + RUN_LIMIT_MS + 1 });
+  assert.deepEqual(out.ended, [{ commandId: id, note: "no answer after 2 hours" }]);
+  assert.equal(row(id).end_note, "no answer after 2 hours");
+  reg.report({ machine: "lab", agents: [{ name: "helper", status: "running" }], now: startedAt + RUN_LIMIT_MS + 2 });
+  assert.equal(ended().length, 1);
+  assert.equal(ended()[0].machine, "hq");
+});
+
+test("a run whose member of staff left the heartbeat still ends at two hours", () => {
+  const { reg, ended, row, start, runs } = setup();
+  const { id, startedAt } = start();
+  reg.report({ machine: "hq", agents: [{ name: "other", status: "running" }], now: startedAt + 1_000 });
+  assert.deepEqual(reg.report({ machine: "hq", now: startedAt + RUN_LIMIT_MS - 1 }).ended, []);
+  assert.deepEqual(runs.sweep(startedAt + RUN_LIMIT_MS), [{ commandId: id, note: "no answer after 2 hours" }]);
+  assert.equal(row(id).ended_at, startedAt + RUN_LIMIT_MS);
+  assert.deepEqual(runs.sweep(startedAt + RUN_LIMIT_MS + 1), []);
+  assert.equal(ended().length, 1);
+});
+
 test("floors without answers never write order/ended", () => {
   const { reg, beat, ended, row, start, runs } = setup({ answers: false });
   const { id, startedAt } = start();

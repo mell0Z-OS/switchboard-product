@@ -442,8 +442,10 @@ const LEDGER_EVENTS = {
   "order/declined": { state: "Declined", pill: "ms-pill--off", glyph: "ms-glyph--hollow", mark: "" },
   "order/done": { state: "Done", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
   "order/failed": { state: "Not done", pill: "ms-pill--fail", glyph: "ms-glyph--x", mark: "×" },
-  "order/ended": { state: "Ended", pill: "ms-pill--off", glyph: "ms-glyph--check", mark: "✓" },
+  "order/ended": { state: "Answered", pill: "ms-pill--ok", glyph: "ms-glyph--check", mark: "✓" },
 };
+
+const ENDED_UNANSWERED = { state: "Ended, no answer", pill: "ms-pill--warn", glyph: "ms-glyph--bang", mark: "!" };
 
 // "Today", "Yesterday", or "Mon 24 Nov": the heading a ledger line sits under.
 export function dayOf(at, now) {
@@ -457,7 +459,10 @@ export function dayOf(at, now) {
 export function buildLedger(lines = [], now) {
   const days = [];
   for (const l of lines) {
-    const look = LEDGER_EVENTS[`${l.kind}/${l.event}`] || { state: l.event, pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" };
+    const key = `${l.kind}/${l.event}`;
+    // A run that ended without its answer is no success: no tick.
+    const look = key === "order/ended" && !l.note?.startsWith("answered") ? ENDED_UNANSWERED
+      : LEDGER_EVENTS[key] || { state: l.event, pill: "ms-pill--off", glyph: "ms-glyph--dashed", mark: "" };
     const item = {
       ...look,
       seq: l.seq,

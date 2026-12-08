@@ -255,7 +255,7 @@ export class Registry {
           this.q.putAgent.run(a.id, a.machine, a.name, a.status, a.lastSeen, a.version, a.playgroundUrl, a.currentTask, JSON.stringify(a.logs), a.source, a.detail, JSON.stringify(a.assignments), a.can === null ? null : JSON.stringify(a.can), a.schedule ? JSON.stringify(a.schedule) : null, a.answers ? 1 : 0);
         }
       }
-      const ended = this.runs.update({ machine, answers, now: at });
+      const ended = [...this.runs.update({ machine, answers, now: at }), ...this.runs.sweep(at)];
       this.q.touchFloor.run(at, machine);
       const commands = this.q.queued.all(machine, MAX_DELIVER).map(deliver);
       return { ok: true, machine, commands, ended };

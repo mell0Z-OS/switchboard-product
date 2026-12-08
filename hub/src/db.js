@@ -233,7 +233,8 @@ const MIGRATIONS = [
   -- ('answered', 'ended without an answer', 'no answer after 2 hours').
   -- stopped_at is the first time the agent was seen stopped after the order
   -- started; seen_running that it was seen running at all. agents.answers
-  -- counts the answers a member of staff has given.
+  -- is 1 when the member of staff's floor reports answers (an answers folder
+  -- and a direct hook), else 0.
   ALTER TABLE commands ADD COLUMN conversation TEXT;
   ALTER TABLE commands ADD COLUMN from_lead TEXT;
   ALTER TABLE commands ADD COLUMN ended_at INTEGER;
