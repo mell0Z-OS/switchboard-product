@@ -178,7 +178,7 @@ class RunTests(unittest.TestCase):
         rig = Rig(self)
         self.assertEqual(rig.run(20), 0)
         self.assertEqual({n: p.up for n, p in rig.panels.items()}, {"strip": True, "a": True, "b": True})
-        self.assertEqual({n: p.contrast for n, p in rig.panels.items()}, {"strip": 0x8F, "a": 0x40, "b": 0x40})
+        self.assertEqual({n: p.contrast for n, p in rig.panels.items()}, {"strip": 0x30, "a": 0x8F, "b": 0x8F})
         self.assertEqual({ch: init_commands(rig.bus, ch) for ch in (0, 4, 7)}, {0: 1, 4: 1, 7: 1})
         self.assertEqual(rig.writes(10, 19), {0: 10, 4: 10, 7: 10})       # all three flush every tick
 
@@ -677,7 +677,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual({sig: signal.getsignal(sig) for sig in before}, before)
 
     def test_the_strip_and_squares_get_their_contrast(self):
-        self.assertEqual(sd.CONTRAST, {"strip": 0x8F, "a": 0x40, "b": 0x40})
+        self.assertEqual(sd.CONTRAST, {"strip": 0x30, "a": 0x8F, "b": 0x8F})
 
 
 if __name__ == "__main__":

@@ -50,7 +50,7 @@ MAX_LAG = 1.0                            # more than this behind, the schedule s
 REPORT_SECONDS = 60                      # the late-frame count goes to the journal once a minute
 I2C_DEV = "/dev/i2c-1"
 WAIT_SECONDS = 30                        # how long to wait for the device at start
-CONTRAST = {"strip": 0x8F, "a": 0x40, "b": 0x40}
+CONTRAST = {"strip": 0x30, "a": 0x8F, "b": 0x8F}      # equal brightness to the eye (8 December)
 STATE_DIR = "/var/lib/switchboard-display"
 
 # --preview pictures

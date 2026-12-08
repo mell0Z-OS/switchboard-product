@@ -6,12 +6,13 @@ from sbdisplay import bus as busmod
 from sbdisplay.bus import PANELS, Bus, FakeBus, Panel
 from sbdisplay.fb import Frame, PortraitFrame
 
-# tenant-seeder/oled/oled.py at b1442cc, ssd1306_64(flip=False) and ssd1306_32,
-# with the 0x81 operand (contrast) shown as the value Panel is given.
+# tenant-seeder/oled/oled.py at b1442cc, ssd1306_64(flip=False) and ssd1306_32, with the 0x81 operand (contrast)
+# shown as the value Panel is given, and the squares on the strip's drive (precharge 0xF1, VCOMH 0x40) rather
+# than oled.py's soft drive (0x22, 0x20), for equal brightness.
 SQUARE_INIT = [0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8,
-               0xDA, 0x12, 0x81, 0x40, 0xD9, 0x22, 0xDB, 0x20, 0xA4, 0xA6, 0xAF]
-STRIP_INIT_AT_8F = [0xAE, 0xD5, 0x80, 0xA8, 0x1F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8,
-                    0xDA, 0x02, 0x81, 0x8F, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF]
+               0xDA, 0x12, 0x81, 0x8F, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF]
+STRIP_INIT_AT_30 = [0xAE, 0xD5, 0x80, 0xA8, 0x1F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8,
+                    0xDA, 0x02, 0x81, 0x30, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF]
 
 
 def cmds(bus):
@@ -170,10 +171,10 @@ class PanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Panel(FakeBus(), "c")
 
-    def test_a_new_panel_is_down_and_defaults_to_soft_drive(self):
+    def test_a_new_panel_is_down_and_defaults_to_the_squares_level(self):
         p = Panel(FakeBus(), "a")
         self.assertFalse(p.up)
-        self.assertEqual(p.contrast, 0x40)
+        self.assertEqual(p.contrast, 0x8F)
         self.assertEqual(p.name, "a")
         self.assertEqual(Panel(FakeBus(), "b", contrast=0x20).contrast, 0x20)
 
@@ -198,9 +199,9 @@ class PanelTests(unittest.TestCase):
 
     def test_strip_init_is_the_32_row_sequence_on_ch0(self):
         bus = FakeBus()
-        Panel(bus, "strip", contrast=0x8F).init()
+        Panel(bus, "strip", contrast=0x30).init()
         self.assertEqual(bus.log[0], ("select", 0))
-        self.assertEqual(cmds(bus), STRIP_INIT_AT_8F)
+        self.assertEqual(cmds(bus), STRIP_INIT_AT_30)
 
     def test_init_uses_the_panels_contrast(self):
         bus = FakeBus()
@@ -375,15 +376,15 @@ class PanelTests(unittest.TestCase):
         p = Panel(bus, "a")
         p.init()
         bus.log.clear()
-        p.set_contrast(0x40)
+        p.set_contrast(0x8F)
         self.assertEqual(bus.log, [])
         p.set_contrast(0x20)
         p.set_contrast(0x20)
         self.assertEqual(bus.log, [("select", 4), ("cmd", b"\x81\x20")])
         self.assertEqual(p.contrast, 0x20)
         bus.log.clear()
-        p.set_contrast(0x40)
-        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\x81\x40")])
+        p.set_contrast(0x8F)
+        self.assertEqual(bus.log, [("select", 4), ("cmd", b"\x81\x8f")])
 
     def test_set_contrast_rejects_values_outside_a_byte(self):
         bus = FakeBus()
@@ -398,7 +399,7 @@ class PanelTests(unittest.TestCase):
         p = Panel(bus, "a")
         with self.assertRaises(OSError):
             p.set_contrast(0x10)
-        self.assertEqual(p.contrast, 0x40)
+        self.assertEqual(p.contrast, 0x8F)
         bus.raise_on.clear()
         bus.log.clear()
         p.set_contrast(0x10)

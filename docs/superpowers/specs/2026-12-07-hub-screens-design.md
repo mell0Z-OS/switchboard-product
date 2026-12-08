@@ -73,10 +73,10 @@ flows from both squares into the strip in the middle and up it as a stream.
 - **ch7: Square B.** 1.3" SSD1306, 128x64. Replaced on 7 December 2026: the
   new panel is undamaged and draws with the same SSD1306 init. The
   bottom-rows-only layout was for the cracked panel and goes away.
-- Drive settings: soft drive (contrast `0x40`, precharge `0x22`, VCOMH
-  `0x20`) was needed for the old cracked B. **Builder's call:** try normal
-  drive on the new B and on A and pick by eye. Brightness can come down in
-  software; burn-in favours lower anyway.
+- Drive settings: equal brightness (Ethan, on the glass, 8 December): strip
+  contrast `0x30`; squares contrast `0x8F` with precharge `0xF1` and VCOMH
+  `0x40`. Square A's white is a slightly different tint (panel batch); that
+  is hardware.
 - Orientation is as set on 6 December 2026 (all three flipped 180 degrees).
   The working init sequences are in `tenant-seeder/oled/oled.py`.
 - **Bus speed: 400 kHz** (Ethan's decision), for smooth animation. One full
@@ -312,7 +312,7 @@ B rotates through the agents, one card each.
 
 - **Icon:** 16 px wide, top left. Busy is a filled figure with a dot orbiting
   its head. Idle is an outlined figure. Failure is a warning triangle whose
-  `!` blinks about 3 times a second.
+  `!` blinks about once a second (on 6 ticks, off 6).
 - **Name:** 2x the 6x8 font (12x16 per letter), to the right of the icon.
   Names of up to 8 characters use it. **My call:** a longer name drops to the
   1x font, up to 17 characters, then cuts off with `…`.

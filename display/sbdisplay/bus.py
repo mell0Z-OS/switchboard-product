@@ -168,9 +168,9 @@ def _init_strip(contrast: int) -> tuple:
 
 def _init_square(contrast: int) -> tuple:
     # ssd1306_64(flip=False) in oled.py: 128x64, 0xA1/0xC8, charge pump on (the "SH1106" squares
-    # are SSD1306), soft drive: precharge 0x22, VCOMH 0x20
+    # are SSD1306). Precharge 0xF1 and VCOMH 0x40 as on the strip, so the three panels match in brightness.
     return (0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8,
-            0xDA, 0x12, 0x81, contrast, 0xD9, 0x22, 0xDB, 0x20, 0xA4, 0xA6, 0xAF)
+            0xDA, 0x12, 0x81, contrast, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF)
 
 
 class Panel:
@@ -181,7 +181,7 @@ class Panel:
     caller's to handle: the panel re-raises them and does not change `up` for them.
     """
 
-    def __init__(self, bus, name: str, contrast: int = 0x40):
+    def __init__(self, bus, name: str, contrast: int = 0x8F):
         if name not in PANELS:
             raise ValueError("no panel called %r (have %s)" % (name, ", ".join(PANELS)))
         self.bus = bus

@@ -109,7 +109,7 @@ class StubRotation:
 
 def make(state_dir, rng=None, clock=None, bus=None, up=True):
     bus = bus or FakeBus()
-    panels = {"strip": Panel(bus, "strip", contrast=0x8F), "a": Panel(bus, "a"), "b": Panel(bus, "b")}
+    panels = {"strip": Panel(bus, "strip", contrast=0x30), "a": Panel(bus, "a"), "b": Panel(bus, "b")}
     if up:
         for p in panels.values():
             p.init()
@@ -287,7 +287,7 @@ class BootTests(unittest.TestCase):
         for ch in (0, 4, 7):
             ramp = contrasts(bus, ch)
             self.assertEqual(ramp, sorted(ramp))
-            self.assertEqual(ramp[-1], 0x8F if ch == 0 else 0x40, "ends at the panel's own level")
+            self.assertEqual(ramp[-1], 0x30 if ch == 0 else 0x8F, "ends at the panel's own level")
             self.assertEqual(power_cmds(bus, ch), [], "boot sends no power command, init turned the panel on")
 
     def test_setup_shows_the_next_step_and_never_the_link_or_token(self):
@@ -631,7 +631,7 @@ class RestTests(unittest.TestCase):
             up.append(power_cmds(self.bus, 4))
             self.clock.now += 1 / FPS
         self.assertEqual(up[0], [False, True], "power comes on first, then it warms up")
-        self.assertEqual(contrasts(self.bus, 4)[-1], 0x40)
+        self.assertEqual(contrasts(self.bus, 4)[-1], 0x8F)
 
     def test_handoffs_into_a_resting_strip_are_dropped(self):
         h = Handoff(30.0, 3.0, 0.0, False, False, 1.0)
@@ -723,7 +723,7 @@ class RestTests(unittest.TestCase):
         self.assertEqual(contrasts(self.bus, 4), before, "nothing sent while it is down")
         self.panels["a"].init()
         run(self.show, self.clock, 9)
-        self.assertEqual(contrasts(self.bus, 4)[len(before):], [8, 16, 24, 32, 40, 48, 56, 64], "a fresh warm-up to its own level")
+        self.assertEqual(contrasts(self.bus, 4)[len(before):], [0x8F * n // 8 for n in range(1, 9)], "a fresh warm-up to its own level")
 
 
 # ---------------------------------------------------------------- pixel shift
