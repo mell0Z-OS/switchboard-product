@@ -6,6 +6,14 @@
 //   - instructions whose wording suggests something hard to undo or that
 //     leaves the company: deleting, sending, spending, credentials, shipping
 //
+// The lead's orders (given as `lead`) are never let through more easily than a
+// manager's. Whoever asked the lead, the lead is held as a manager, and also:
+//
+//   - an order to staff who apply changes always waits
+//   - an order written while summing up results always waits
+//
+// `askerRole` is recorded in the ledger note only; it changes nothing here.
+//
 // The wording check is deliberately simple and errs towards asking. It reads
 // the instruction's words only; it does not know what the staff member will
 // actually do. The reason is shown to the owner on the sign-off.
@@ -25,7 +33,12 @@ const WORD_REASONS = [
 ];
 
 // A reason string when the order must wait for sign-off, otherwise null.
-export function holdReason({ role, action, message }) {
+export function holdReason({ role, action, message, lead = null }) {
+  if (lead) {
+    if (lead.appliesChanges) return "applies a change";
+    if (lead.followUp) return "written while summing up results";
+    role = "manager";
+  }
   if (role === "owner") return null;
   if (ACTION_REASONS[action]) return ACTION_REASONS[action];
   if (action === "direct" && typeof message === "string") {
