@@ -479,3 +479,17 @@ test("without after, the newest 500 lines come back, oldest first; with after, t
   const zero = await (await owner.get("/api/conversation?after=0")).json();
   assert.deepEqual(zero.items.map((i) => i.seq), all.slice(-500));
 });
+
+test("a member of staff absent when the owner saves keeps their applies-changes mark, so the lead's order to them is still held", async () => {
+  const { owner, asked, floor, order, lastTo } = await setup();
+  await owner.post("/api/settings/applies-changes", { agentIds: ["hq/operator"] });
+  // operator drops out of the heartbeat; the page saves with its hidden mark kept.
+  await floor({ agents: HQ_AGENTS.filter((a) => a.name !== "operator") });
+  const res = await owner.post("/api/settings/applies-changes", { agentIds: ["hq/operator", "hq/fleet-steward", "hq/ghost"] });
+  assert.deepEqual((await res.json()).appliesChanges, ["hq/operator", "hq/fleet-steward"]);
+  await floor({ agents: HQ_AGENTS });
+  await asked();
+  await floor({ outbox: [order("o1.json", "operator", "Check the timers")] });
+  const cmd = lastTo("hq/operator");
+  assert.deepEqual([cmd.state, cmd.risk], ["pending", "applies a change"]);
+});

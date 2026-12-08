@@ -433,12 +433,14 @@ export function createApp({ registry, auth, site, profiles, link = null, backend
       return json({ ok: true });
     }),
 
-    // Body: { agentIds }. Ids the hub has not heard of are dropped.
+    // Body: { agentIds }. Ids the hub has not heard of are dropped. One already
+    // marked stays allowed while its agent is missing from the heartbeat, or
+    // the mark would be lost and the lead's orders to it sent without sign-off.
     "POST /api/settings/applies-changes": owner(async (who, request) => {
       const read = await readJson(request);
       if (read.error) return read.error;
       if (!Array.isArray(read.body.agentIds)) return json({ error: "agent_ids_required" }, { status: 400 });
-      const known = new Set(registry.agents(clock()).agents.map((a) => a.id));
+      const known = new Set([...registry.agents(clock()).agents.map((a) => a.id), ...lead.appliesChanges()]);
       const appliesChanges = [...new Set(read.body.agentIds.filter((id) => known.has(id)))];
       lead.setAppliesChanges(appliesChanges);
       return json({ ok: true, appliesChanges });
