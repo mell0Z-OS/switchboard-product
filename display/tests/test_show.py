@@ -425,6 +425,56 @@ class RunningTests(unittest.TestCase):
         self.update(events=[failed_order(1, at - 5000, reason="first"), failed_order(2, at - 1000, reason="second")], next=3)
         self.assertEqual([c["task"] for c in self.rot.cards if c["kind"] == "fail"], ["second"])
 
+    def test_a_failure_that_arrives_is_fronted_so_it_is_the_next_card(self):
+        a, b = agent("Scout", assignments=[work("drafting", "busy", 1)]), agent("Indexer")
+        self.update(agents=[a, b], events=[], next=1)
+        self.assertIsNone(self.rot.sets[-1][1])
+        at = now_ms(self.clock)
+        self.update(agents=[a, b], events=[failed_order(1, at - 1000, agent="Indexer")], next=2)
+        self.assertEqual(self.rot.sets[-1][1], "fail:command_failed:pc/Indexer")
+        self.assertEqual(self.rot.cards[0]["key"], "fail:command_failed:pc/Indexer")
+        self.update(agents=[a, b], events=[failed_order(1, at - 1000, agent="Indexer")], next=2)
+        self.assertIsNone(self.rot.sets[-1][1], "the same failure again is not news")
+
+    def test_a_failure_in_the_active_list_that_was_not_there_before_is_fronted_once(self):
+        a = agent("Scout", assignments=[work("drafting", "busy", 1)])
+        self.update(agents=[a])
+        self.update(agents=[a], active=[stopped("Scout", since=now_ms(self.clock))])
+        self.assertEqual(self.rot.sets[-1][1], "fail:agent_stopped:pc/Scout")
+        self.update(agents=[a], active=[stopped("Scout", since=now_ms(self.clock))], counts={"x": 1})
+        self.assertIsNone(self.rot.sets[-1][1])
+
+    def test_a_failure_already_shown_is_not_fronted_again_when_another_arrives(self):
+        a = agent("Scout")
+        at = now_ms(self.clock)
+        self.update(agents=[a], events=[], next=1)
+        self.update(agents=[a], events=[failed_order(1, at - 3000, agent="Scout")], next=2)
+        self.update(agents=[a], events=[failed_order(2, at - 1000, agent="Indexer")], next=3)
+        self.assertEqual(self.rot.sets[-1][1], "fail:command_failed:pc/Indexer", "only the new one")
+
+    def test_several_new_failures_front_the_newest_and_the_rest_follow_it(self):
+        self.update(events=[], next=1)
+        at = now_ms(self.clock)
+        self.update(events=[failed_order(1, at - 3000, agent="First"), failed_order(2, at - 2000, agent="Second"),
+                            failed_order(3, at - 1000, agent="Third")], next=4)
+        keys = [c["key"] for c in self.rot.cards]
+        self.assertEqual(keys[:3], ["fail:command_failed:pc/Third", "fail:command_failed:pc/Second", "fail:command_failed:pc/First"])
+        self.assertEqual(self.rot.sets[-1][1], keys[0])
+
+    def test_a_new_failure_beats_a_task_that_started_in_the_same_update(self):
+        a = agent("Scout", assignments=[work("drafting", "busy", 1)])
+        self.update(agents=[a], events=[], next=1)
+        at = now_ms(self.clock)
+        self.update(agents=[a], events=[started(1, at), failed_order(2, at, agent="Indexer")], next=3)
+        self.assertEqual(self.rot.sets[-1][1], "fail:command_failed:pc/Indexer")
+
+    def test_a_task_started_still_fronts_when_no_failure_is_new(self):
+        a = agent("Scout", assignments=[work("drafting", "busy", 1)])
+        at = now_ms(self.clock)
+        self.update(agents=[a], events=[failed_order(1, at - 1000, agent="Indexer")], next=2)
+        self.update(agents=[a], events=[failed_order(1, at - 1000, agent="Indexer"), started(2, at)], next=3)
+        self.assertEqual(self.rot.sets[-1][1], agent_key("Scout", "pc"))
+
     def test_an_active_failure_stutters_the_strip_until_it_clears(self):
         self.update(active=[stopped("Scout", since=now_ms(self.clock))], agents=[agent("Scout", status="stopped")])
         self.show.tick()
@@ -449,6 +499,31 @@ class RunningTests(unittest.TestCase):
     def test_garbage_is_the_hub_not_answering(self):
         self.show.update(["not", "a", "body"])
         self.assertEqual(self.show.mode, "hub_down")
+
+
+class FailureArrivalTests(unittest.TestCase):
+    """With the real Rotation: a failure that arrives mid-rotation is the next card, not one behind the other agents."""
+
+    def test_a_failure_arriving_mid_rotation_is_the_next_card_shown(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "welcomed"), "w").close()
+            show, panels, bus, clock = make(d)
+            show._booted = True
+            agents = [agent(f"Agent{i}", assignments=[work("drafting", "busy", 1)]) for i in range(8)]
+            show.update(body(agents=agents, events=[], next=1))
+            seen = []
+
+            def watch():
+                if show.rotation.showing and (not seen or seen[-1] != show.rotation.showing):
+                    seen.append(show.rotation.showing)
+
+            run(show, clock, 230, watch)                       # the first card is still held; the second is not picked yet
+            self.assertEqual(seen, ["agent:pc/Agent0"])
+            before = len(seen)
+            at = now_ms(clock)
+            show.update(body(agents=agents, events=[failed_order(1, at - 500, agent="Agent7")], next=2))
+            run(show, clock, 500, watch)
+            self.assertEqual(seen[before], "fail:command_failed:pc/Agent7")
 
 
 # ---------------------------------------------------------------- the strip, hand-offs

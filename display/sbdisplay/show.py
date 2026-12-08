@@ -6,8 +6,8 @@ hub and the clock:
   boot       warm-up on all three; B plays the welcome cards (the version, on a first boot the self-test phases,
              then the site name and READY); then setup or running.
   setup      B's cards are the install steps in plain words (and any install issue as a failure card).
-  running    B rotates the agents; a task starting fronts that agent and gives A an extra call; a `cleared`
-             event gives one short OK card.
+  running    B rotates the agents; a task starting fronts that agent and gives A an extra call; a failure
+             that has just appeared fronts its card (ahead of that); a `cleared` event gives one short OK card.
   hub_down   the hub is not answering: the strip trickles and B says `waiting for hub`. A keeps the mark.
 
 Rest and burn-in: every 15 minutes the strip (minute 0), A (5) and B (10) are each switched off for a minute,
@@ -225,20 +225,24 @@ class Show:
         v = self._version
         return _card("info:site", self._site or "Switchboard", "READY", f"hub v{v}" if v else "online")
 
-    def _rebuild(self) -> None:
-        """Rebuild the running cards from the last body, with the recent failed orders as active failures."""
+    def _rebuild(self) -> str | None:
+        """Rebuild the running cards from the last body, with the recent failed orders (newest first) as active
+        failures. Returns the key of the first failure card that was not in the cards before, else None."""
         if self._body is None:
-            return
+            return None
         try:
             active = list(self._body.get("active") or [])
             have = {(e.get("sub"), e.get("machine"), e.get("agent")) for e in active}
-            active += [e for k, e in self._failed.items() if ("command_failed", *k) not in have]
+            recent = sorted(self._failed.items(), key=lambda kv: kv[1]["since"], reverse=True)
+            active += [e for k, e in recent if ("command_failed", *k) not in have]
             cards = cards_from({**self._body, "active": active}, int(self._wall() * 1000)) or [self._site_card()]
         except Exception as e:
             self._complain(BAD_CARDS, e)
-            return
+            return None
         self._complained.discard(BAD_CARDS)
+        known = {c["key"] for c in self._real if c["kind"] == "fail"}
         self._real = cards
+        return next((c["key"] for c in cards if c["kind"] == "fail" and c["key"] not in known), None)
 
     def _wanted(self) -> list:
         if self.mode == "hub_down":
@@ -251,8 +255,9 @@ class Show:
         self.rotation.set_cards(self._wanted(), front=front)
 
     def _refresh(self, front: str | None = None) -> None:
-        self._rebuild()
-        self._apply(front)
+        """Rebuild and apply. A failure that has just appeared goes to the front, ahead of `front` (the card
+        showing finishes first; the rotation picks the front card next, not whichever follows the last one)."""
+        self._apply(self._rebuild() or front)
 
     def _expire(self) -> None:
         """Drop failed orders older than 10 minutes (the hub is polled every 2 s, but a body can be late)."""
