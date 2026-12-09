@@ -925,7 +925,7 @@ function drawHome(now) {
   $("home-strip-busy").textContent = String(s.busy);
   $("home-strip-idle").textContent = String(s.idle);
   $("home-strip-failed").textContent = String(s.failed);
-  dust.set({ ...s, stale: !$("stale").hidden });
+  dust.set({ ...s, stale: !$("stale").hidden, floors: (data.floors || []).length });
 
   const r = home.roster;
   patch($("home-rost-sum"), [

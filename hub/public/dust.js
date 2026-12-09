@@ -11,8 +11,11 @@
 //    over and carried up at that size, the way Square A hands its specks to
 //    the strip. It has no lanes and no edges: it thins out sideways.
 //
-// The level follows the share of staff who are busy, where the screens use
-// the network's bytes a second. A failure stutters it as it does there, and a
+// Two numbers set how much there is. The level follows the share of staff
+// who are busy, where the screens use the network's bytes a second: it makes
+// the flow denser and faster, as there. The amount is how much Switchboard
+// has to move at all: a hub with no floors yet has next to no dust, and it
+// fills toward the full density by the sixth floor. A failure stutters it as it does there, and a
 // hub that is not answering slows it to a trickle. 16 fps, the show's rate.
 
 const PX = 2;                       // CSS pixels per canvas pixel: a field speck
@@ -26,6 +29,11 @@ const FIELD_MIN = 6, FIELD_MAX = 30; // Square A's loose dust, per 128 x 64
 const FIELD_DENSITY = 0.5;
 const STUTTER_PERIOD = 32, STUTTER_FROZEN = 4, TRICKLE = 0.4;
 const RISE = 0.6, FALL = 0.15;
+const FULL_AT_FLOORS = 6;
+const BARE = 0.04;                  // the amount with no floors: barely there
+
+// How much dust a hub with this many floors carries, 0..1.
+export const amountFor = (floors) => (floors > 0 ? Math.min(1, 0.15 + 0.85 * floors / FULL_AT_FLOORS) : BARE);
 const TRAIL = 10;
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -36,7 +44,7 @@ const fadeOk = (y) => y > FADE_ROWS || Math.random() < Math.max(0, y / FADE_ROWS
 class Flow {
   constructor() {
     this.cols = FLOW_COLS; this.rows = PANEL_ROWS;
-    this.t = 0; this.level = 0;
+    this.t = 0; this.level = 0; this.amount = BARE;
     this.dust = []; this.packets = []; this.merges = [];
   }
 
@@ -69,12 +77,13 @@ class Flow {
     if (this.merges.length > 800) this.merges.shift();
   }
 
-  tick(level, dt) {
+  tick(level, dt, amount) {
     const flow = 1 + 1.5 * level;
-    const nDust = Math.round((MIN_DUST + (MAX_DUST - MIN_DUST) * level) * this.scale);
-    const nPackets = Math.max(1, Math.round((MIN_PACKETS + (MAX_PACKETS - MIN_PACKETS) * level) * this.scale));
+    const nDust = Math.round((MIN_DUST + (MAX_DUST - MIN_DUST) * level) * this.scale * amount);
+    const nPackets = Math.round((MIN_PACKETS + (MAX_PACKETS - MIN_PACKETS) * level) * this.scale * amount);
     this.t += dt;
     this.level = level;
+    this.amount = amount;
     for (const d of this.dust) {
       if (!d.on) {
         if (d.i < nDust) Object.assign(d, this.newDust(this.rows + rnd(1, 30), d.i), { on: true });
@@ -110,7 +119,7 @@ class Flow {
   draw(dot) {
     const { cols, rows } = this;
     const top = rows - SOURCE_ROWS;
-    const base = 0.04 + 0.2 * this.level;
+    const base = (0.04 + 0.2 * this.level) * this.amount;
     for (let y = top; y < rows; y++) {         // the source shimmer, fading out to the sides
       const p = base * ((y - top) / SOURCE_ROWS) ** 2;
       for (let x = 0; x < cols; x++) if (Math.random() < p * Math.exp(-(((x - cols / 2) / (cols * 0.3)) ** 2))) dot(x, y);
@@ -156,8 +165,8 @@ class Field {
   }
 
   // `target` is the flow's middle and half-width in canvas pixels, or null.
-  tick(level, dt, target, flow) {
-    const want = Math.round((FIELD_MIN + (FIELD_MAX - FIELD_MIN) * level) * (this.cols * this.rows) / (128 * 64) * FIELD_DENSITY);
+  tick(level, dt, target, flow, amount) {
+    const want = Math.round((FIELD_MIN + (FIELD_MAX - FIELD_MIN) * level) * (this.cols * this.rows) / (128 * 64) * FIELD_DENSITY * amount);
     while (this.specks.length < want) { const s = {}; this.spawn(s, true); this.specks.push(s); }
     this.specks.length = Math.min(this.specks.length, Math.max(want, this.specks.length - 2));   // thin out gently
     for (const s of this.specks) {
@@ -248,7 +257,7 @@ class Leavers {
 export function startDust(canvas, anchor) {
   const ctx = canvas.getContext("2d");
   const flow = new Flow(), field = new Field(), leavers = new Leavers();
-  const state = { target: 0, failed: false, stale: false };
+  const state = { target: 0, amount: BARE, failed: false, stale: false, known: false };
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let level = 0, ticks = 0, timer = null;
 
@@ -256,7 +265,10 @@ export function startDust(canvas, anchor) {
     const r = anchor.getBoundingClientRect();
     if (!r.width) return null;
     const c = canvas.getBoundingClientRect();
-    return { x: (r.left + r.width / 2 - c.left) / PX, half: (FLOW_COLS * Z) / 2 };
+    // The flow runs up the strip's left edge, so its readings sit at the
+    // flow's fringe rather than in the thick of it; never off the glass.
+    const half = (FLOW_COLS * Z) / 2;
+    return { x: Math.max(half, (r.left - c.left) / PX), half };
   };
 
   const step = (t) => {
@@ -265,8 +277,8 @@ export function startDust(canvas, anchor) {
     const frozen = state.failed && ticks % STUTTER_PERIOD >= STUTTER_PERIOD - STUTTER_FROZEN;
     ticks += 1;
     if (frozen) return;
-    if (t) flow.tick(lv, dt);
-    field.tick(lv, dt, t, flow);
+    if (t) flow.tick(lv, dt, state.amount);
+    field.tick(lv, dt, t, flow, state.amount);
     leavers.tick(dt, t, flow);
   };
 
@@ -278,9 +290,11 @@ export function startDust(canvas, anchor) {
     canvas.width = cols; canvas.height = rows;
     flow.resize(Math.ceil(rows / Z));
     field.resize(cols, rows);
-    // Open on dust already flowing, not on specks still below the edge.
-    if (first) { const t = target(); for (let i = 0; i < rows; i++) step(t); }
+    if (first) warm();
   };
+
+  // Open on dust already flowing, not on specks still below the edge.
+  const warm = () => { const t = target(); for (let i = 0; i < canvas.height; i++) step(t); };
 
   const draw = (t) => {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -323,8 +337,12 @@ export function startDust(canvas, anchor) {
   reduced.addEventListener("change", run);
   run();
 
-  const set = ({ busy = 0, idle = 0, failed = 0, stale = false }) => {
+  const set = ({ busy = 0, idle = 0, failed = 0, stale = false, floors = 0 }) => {
     state.target = busy + idle ? busy / (busy + idle) : 0;
+    state.amount = amountFor(floors);
+    // The first word from the hub: run the dust in again at the real amount,
+    // rather than have it fill in from below over half a minute.
+    if (!state.known) { state.known = true; level = state.target; warm(); }
     state.failed = failed > 0;
     state.stale = stale;
     if (reduced.matches) still();
