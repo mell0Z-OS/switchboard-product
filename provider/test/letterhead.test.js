@@ -6,7 +6,8 @@ import { letterTransport } from "../src/mail.js";
 test("a letter keeps its text and gains an English HTML part with the logo inline", () => {
   const text = "Hello Pat,\n\nYour hub is on the network.\n\nStill in the way:\n- Check the <cable> & port.\n- Open https://hubs.example/setup.";
   const out = letterhead({ subject: "Setup & you", text });
-  assert.equal(out.text, text);
+  assert.equal(out.text, `${text}\n\n-- \nThanks for your interest in the Switchboard,\n— yours truly, Mail-Bot`);
+  assert.match(out.html, /<div>Thanks for your interest in the Switchboard,<\/div>\n<div>— yours truly, Mail-Bot<\/div>/);
   assert.equal(out.headers["Content-Language"], "en");
   assert.match(out.html, /<html lang="en"/);
   assert.match(out.html, /<title>Setup &amp; you<\/title>/);
@@ -30,7 +31,7 @@ test("mail-bot sends both parts and marks its letters as automatic", async () =>
   const sent = [];
   const send = letterTransport({ transport: { sendMail: async (m) => sent.push(m) }, from: "Switchboard <bot@example.com>", replyTo: "bot@example.com" });
   assert.deepEqual(await send({ to: "pat@example.com", subject: "Hi", body: "Hello Pat,\n\nAll set." }), { status: "sent" });
-  assert.equal(sent[0].text, "Hello Pat,\n\nAll set.");
+  assert.match(sent[0].text, /^Hello Pat,\n\nAll set\.\n\n-- \nThanks for your interest in the Switchboard,\n/);
   assert.match(sent[0].html, /All set\./);
   assert.equal(sent[0].headers["Auto-Submitted"], "auto-generated");
   assert.equal(sent[0].headers["Content-Language"], "en");

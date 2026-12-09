@@ -44,7 +44,7 @@ test("an operator's message goes to the tenant's contact, from the mailbox, and 
   assert.equal(sent[0].replyTo, "mail-bot@melltron.services");
   assert.deepEqual(sent[0].to, { name: "Pat Doe", address: "pat@acme.example" });
   assert.equal(sent[0].subject, "Welcome Bcc: x@evil.example");
-  assert.equal(sent[0].text, "Your hub ships Monday.");
+  assert.match(sent[0].text, /^Your hub ships Monday\.\n\n-- \n/);
 
   const rec = (await list(db, { limit: 1 })).records[0];
   assert.equal(rec.action, "mail.send");

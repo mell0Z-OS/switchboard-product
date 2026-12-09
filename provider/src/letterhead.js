@@ -11,6 +11,14 @@ const LOGO = readFileSync(new URL("../public/brand/mail-logo.gif", import.meta.u
 const LOGO_CID = "logo@switchboard";
 const CABLES = ["#12a5a5", "#d3227a", "#bad411", "#b42dbe", "#2badee", "#8550e2"];
 const FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+// The sign-off under every letter. site is the web address shown between the
+// two lines; it is left out while empty.
+export const SIGNATURE = {
+  thanks: "Thanks for your interest in the Switchboard,",
+  site: "",
+  name: "— yours truly, Mail-Bot",
+};
+const signatureLines = () => [SIGNATURE.thanks, SIGNATURE.site, SIGNATURE.name].filter(Boolean);
 
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const linkify = (s) => s.replace(/https:\/\/[^\s<]+[^\s<.,;:!?)]/g, (url) => `<a href="${url}" style="color:#0f6e6a">${url}</a>`);
@@ -60,8 +68,8 @@ export function letterhead({ subject, text }) {
 <tr><td style="padding:28px 24px 12px;font-family:${FONT};font-size:15px;line-height:1.55;color:#1d2327">
 ${blocks(text)}
 </td></tr>
-<tr><td style="padding:16px 24px 22px;border-top:1px solid #e3e6e8;font-family:${FONT};font-size:12px;line-height:1.5;color:#6b7378">
-Sent by Switchboard&rsquo;s mail-bot. Reply to this email to reach a person.
+<tr><td style="padding:16px 24px 22px;border-top:1px solid #e3e6e8;font-family:${FONT};font-size:13px;line-height:1.6;color:#4a5358">
+${signatureLines().map((l) => `<div>${linkify(escape(l))}</div>`).join("\n")}
 </td></tr>
 </table>
 </td></tr>
@@ -69,7 +77,7 @@ Sent by Switchboard&rsquo;s mail-bot. Reply to this email to reach a person.
 </body>
 </html>`;
   return {
-    text,
+    text: `${text}\n\n-- \n${signatureLines().join("\n")}`,
     html,
     attachments: [{ filename: "switchboard.gif", content: LOGO, contentType: "image/gif", cid: LOGO_CID, contentDisposition: "inline" }],
     headers: { "Content-Language": "en" },
