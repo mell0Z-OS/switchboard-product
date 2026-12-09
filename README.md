@@ -207,7 +207,7 @@ sudo runuser -u switchboard -- /opt/mell0z-switchboard/backup.sh
 
 As root it stops at `pg_dump` with `role "root" does not exist` and leaves an empty `db-<stamp>.dump` behind. Delete that file: it is not a backup, and it counts as one of the 14 kept.
 
-Checked so far without a server: the bundle against PostgreSQL 16 over a socket (migrate, key, release add, serve, backup). `setup-server.sh` itself has not run on a real server yet.
+Verified live on 9 December 2026: `setup-server.sh` upgraded a running Debian 13 server from inside a new bundle. Settings, data and the signing key were kept, migrations had nothing to apply, and the backend restarted on the new version.
 
 ### Releases
 
