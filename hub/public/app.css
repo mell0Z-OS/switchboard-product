@@ -322,8 +322,8 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 .wall__panel { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 /* Calm when things are normal, loud when a person is needed. */
 .wall__panel.is-busy { border-color: var(--accent); }
-.wall__panel.is-asking { border-color: var(--status-warn); box-shadow: 0 0 0 1px var(--status-warn); background: var(--status-warn-soft); }
-.wall__panel.is-stopped { border-color: var(--status-fail); box-shadow: 0 0 0 1px var(--status-fail); background: var(--status-fail-soft); }
+.wall__panel.is-asking { border-color: var(--status-warn); --ring: 0 0 0 1px var(--status-warn); background: var(--status-warn-soft); }
+.wall__panel.is-stopped { border-color: var(--status-fail); --ring: 0 0 0 1px var(--status-fail); background: var(--status-fail-soft); }
 .wall__panel.is-out { background: var(--raised); }
 .wall__panel.is-out .wall__name, .wall__panel.is-out .wall__now { color: var(--muted); }
 .wall__head { display: flex; align-items: center; gap: var(--space-3); }

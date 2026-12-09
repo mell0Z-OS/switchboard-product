@@ -4,11 +4,13 @@
 import { buildView, buildDirectory, buildLedger, buildProposals, initials, livePanel, liveRun, RISKS, span } from "/staff.js";
 import { buildHome } from "/home.js";
 import { watch as watchHeadings } from "/scramble.js";
+import { startDust } from "/dust.js";
 import { FACES, FACE_NAMES, H as FACE_H, W as FACE_W, facePath, faceRows } from "/face.js";
 import { buildThread, formatText, buildHandoffLines, textKept } from "/conversation.js";
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
+const dust = startDust($("home-strip-dust"));
 
 const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), openMenus: new Set(), tab: "home", archive: "proposals", queueAt: 0, proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
 // Four tabs are in the bar; Conversation and Directory keep working as
@@ -918,6 +920,7 @@ function drawHome(now) {
   $("home-strip-busy").textContent = String(s.busy);
   $("home-strip-idle").textContent = String(s.idle);
   $("home-strip-failed").textContent = String(s.failed);
+  dust({ ...s, stale: !$("stale").hidden });
 
   const r = home.roster;
   patch($("home-rost-sum"), [
