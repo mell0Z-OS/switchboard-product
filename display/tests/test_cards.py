@@ -32,8 +32,18 @@ def art(name):
     return load_icon(os.path.join(ART_DIR, name))
 
 
-def card(kind="idle", name="SCOUT", task="drafting the weekly network report", status="idle", key=None):
-    return {"kind": kind, "name": name, "task": task, "status": status, "key": key or f"agent:pc/{name}"}
+def card(kind="idle", name="SCOUT", task="drafting the weekly network report", status="idle", key=None, face=None):
+    return {"kind": kind, "name": name, "task": task, "status": status, "key": key or f"agent:pc/{name}", "face": face}
+
+
+# A face as the hub sends it: 16 x 12 of "#" and ".". This one is a plain box,
+# which no icon in display/art/ is, so a test can tell it apart from them.
+FACE = ["#" * 16] + ["#" + "." * 14 + "#"] * 10 + ["#" * 16]
+
+
+def box(frame, x=2, y=3, w=16, h=12):
+    """The icon slot as rows of "#" and ".", to compare against a face."""
+    return ["".join("#" if frame.get(x + c, y + r) else "." for c in range(w)) for r in range(h)]
 
 
 class Fixed:
@@ -97,7 +107,9 @@ class CardsFromTests(unittest.TestCase):
         self.assertEqual([c["name"] for c in cards], ["Indexer", "Scout", "Ledger", "Courier", "laptop"])
         self.assertNotIn("Ghost", json.dumps(cards))
         for c in cards:
-            self.assertEqual(sorted(c), ["key", "kind", "name", "status", "task"])
+            # An agent card also carries its face; a failure or a notice is not an agent.
+            want = ["key", "kind", "name", "status", "task"]
+            self.assertEqual(sorted(c), sorted([*want, "face"]) if c["kind"] in ("busy", "idle") else want)
 
     def test_an_agent_with_an_active_failure_is_not_repeated_as_busy_or_idle(self):
         b = body(
@@ -831,3 +843,39 @@ class RotationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentFaces(unittest.TestCase):
+    """The hub sends each agent's icon as pixels; the card stamps them where the kind's art used to go."""
+
+    def test_an_idle_card_draws_the_agents_own_face_in_the_icon_slot(self):
+        self.assertEqual(box(rendered(card(kind="idle", face=FACE))), FACE)
+
+    def test_a_busy_card_draws_the_face_and_keeps_the_dot_going_round_it(self):
+        want = blank()
+        icon(want, 2, 3, FACE)
+        for tick in (0, 3, 7):
+            drawn = lit(rendered(card(kind="busy", status="busy 4m", face=FACE), tick))
+            self.assertTrue(lit(want) <= drawn, tick)
+            self.assertTrue(drawn - lit(want), f"no orbiting dot at tick {tick}")
+
+    def test_a_failure_keeps_the_warning_whatever_face_the_agent_has(self):
+        drawn = rendered(card(kind="fail", status="failed 2m ago", face=FACE))
+        want = blank()
+        icon(want, 2, 3, art("warning.txt"))
+        self.assertTrue(lit(want) <= lit(drawn))
+        self.assertNotEqual(box(drawn), FACE)
+
+    def test_a_card_with_no_face_still_draws_the_kinds_art(self):
+        # An older hub, or one that has not answered yet: never a blank slot.
+        want = blank()
+        icon(want, 2, 3, art("idle.txt"))
+        self.assertTrue(lit(want) <= lit(rendered(card(kind="idle", face=None))))
+
+    def test_the_face_comes_through_from_the_endpoint_body(self):
+        out = cards_from(body(agents=[{
+            "name": "Scout", "machine": "pc", "status": "running", "presence": "online",
+            "face": FACE, "assignments": [],
+        }]), NOW)
+        self.assertEqual([c["kind"] for c in out], ["idle"])
+        self.assertEqual(out[0]["face"], FACE)

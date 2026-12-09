@@ -84,9 +84,9 @@ REPO_DIR="/var/lib/mell0z-switchboard/repo"
 RELEASE_GNUPGHOME="/var/lib/mell0z-switchboard/gnupg"
 INSTALL_CODE_DAYS="7"
 QUIET_AFTER_MIN="10"
-# Mail the tenant contact until first setup finishes. Leave unset to keep the letters unsent.
-# SMTP_URL="smtp://user:password@smtp.example.com:587"
-# MAIL_FROM="switchboard@example.com"
+# The mailbox for console email and mail-bot's setup letters. Leave unset to keep mail off.
+# SMTP_URL="smtps://user%40example.com:password@smtp.example.com"
+# MAIL_FROM="Switchboard <switchboard@example.com>"
 HOST="127.0.0.1"
 PORT="7430"
 EOF

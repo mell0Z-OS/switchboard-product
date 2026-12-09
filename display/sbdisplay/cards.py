@@ -109,7 +109,13 @@ def _agent_card(agent: dict, now_ms: int) -> Card:
     else:
         kind, task = "idle", work[0]["title"] if work else IDLE_TASK
         status = "unknown" if unknown else "idle"
-    return {"kind": kind, "name": agent["name"], "task": task, "status": status, "key": agent_key(agent["name"], agent["machine"])}
+    return {
+        "kind": kind, "name": agent["name"], "task": task, "status": status,
+        "key": agent_key(agent["name"], agent["machine"]),
+        # The agent's own icon, as the hub worked it out (hub/public/face.js).
+        # Absent from an older hub, and then the kind's art stands in.
+        "face": agent.get("face"),
+    }
 
 
 def _notice_card(notice: dict, now_ms: int) -> Card:
@@ -185,7 +191,12 @@ def draw_card(frame, card: Card, tick: int, shift: tuple[int, int] = (0, 0)) -> 
     kind, name = card["kind"], card["name"]
     name_x = 2
     if kind in _ICON_FILES:
-        rows = _icon_rows(kind)
+        # The agent's own face takes the slot, so the same icon stands for it
+        # here and on the pages. A failure keeps the warning: it is the one
+        # thing on these screens that must never be missed, and the blinking
+        # `!` is how it says so. With no face, the kind's art stands in.
+        face = card.get("face")
+        rows = face if face and kind != "fail" else _icon_rows(kind)
         if kind == "fail" and tick // BLINK_TICKS % 2:
             rows = _without_bang(rows)
         icon(f, ICON_X, ICON_Y, rows)

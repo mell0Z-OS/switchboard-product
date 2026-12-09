@@ -1,12 +1,11 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import net from "node:net";
 import { migrate } from "../src/db.js";
 import { testDb } from "./db.js";
 import { createTenants } from "../src/tenants.js";
-import { createMail, createMailBot } from "../src/mail.js";
+import { createMail, createMailBot, letterTransport, smtpFromEnv } from "../src/mail.js";
 import { createApp } from "../src/app.js";
-import { sendSmtp } from "../src/smtp.js";
+
 
 const JSON_TYPE = { "content-type": "application/json" };
 const OP = { "x-test-operator": "1", ...JSON_TYPE };
@@ -116,58 +115,29 @@ test("check-in keeps the letters going until setup is finished, then sends one l
   assert.deepEqual([row.floor_count, row.staff_count], [0, 0]);
 });
 
-test("smtp sends one plain letter and insists on STARTTLS", async () => {
-  const server = net.createServer((socket) => {
-    let mode = "greet";
-    let data = "";
-    socket.write("220 ready\r\n");
-    socket.on("data", (chunk) => {
-      data += chunk.toString("utf8");
-      const line = data.trim().split(/\r?\n/).at(-1);
-      const reply = (text) => socket.write(`${text}\r\n`);
-      if (mode === "data") {
-        if (data.endsWith("\r\n.\r\n")) {
-          assert.match(data, /Subject: Hello/);
-          assert.match(data, /a line/);
-          reply("250 queued");
-          mode = "done";
-          data = "";
-        }
-        return;
-      }
-      data = "";
-      if (line.startsWith("EHLO") && mode === "greet") reply("250-switchboard\r\n250-STARTTLS\r\n250 AUTH LOGIN");
-      else if (line === "STARTTLS") {
-        reply("220 go ahead");
-        mode = "secure";
-      } else if (line.startsWith("EHLO") && mode === "secure") reply("250-switchboard\r\n250 AUTH LOGIN");
-      else if (line === "AUTH LOGIN") reply("334 user");
-      else if (line === Buffer.from("mailer").toString("base64")) reply("334 pass");
-      else if (line === Buffer.from("secret").toString("base64")) reply("235 ok");
-      else if (line.startsWith("MAIL FROM")) {
-        assert.equal(line, "MAIL FROM:<switchboard@example.com>");
-        reply("250 ok");
-      }
-      else if (line.startsWith("RCPT TO")) reply("250 ok");
-      else if (line === "DATA") {
-        reply("354 go on");
-        mode = "data";
-      } else if (line === "QUIT") reply("221 bye");
-      else reply("500 no");
-    });
-  });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address();
-  try {
-    await sendSmtp({
-      url: `smtp://mailer:secret@127.0.0.1:${port}`,
-      from: "Switchboard <switchboard@example.com>",
-      to: "pat@example.com",
-      subject: "Hello",
-      body: "a line",
-      upgrade: async (plain) => plain,
-    });
-  } finally {
-    server.close();
-  }
+// One mail setup for both console email and mail-bot: either form turns both on.
+test("SMTP_URL alone sets up the same mailbox console email uses", async () => {
+  const smtp = await smtpFromEnv({ SMTP_URL: "smtp://mail-bot%40melltron.services:s%40cret@smtp.example.com", MAIL_FROM: "Switchboard <mail-bot@melltron.services>" });
+  const o = smtp.transport.options;
+  assert.deepEqual([o.host, o.port, o.secure, o.requireTLS], ["smtp.example.com", 587, false, true], "smtp:// insists on STARTTLS");
+  assert.deepEqual(o.auth, { user: "mail-bot@melltron.services", pass: "s@cret" });
+  assert.equal(smtp.from, "Switchboard <mail-bot@melltron.services>");
+  assert.equal(smtp.replyTo, "mail-bot@melltron.services");
+
+  const tls = (await smtpFromEnv({ SMTP_URL: "smtps://u:p@smtp.example.com" })).transport.options;
+  assert.deepEqual([tls.port, tls.secure], [465, true]);
+});
+
+test("SMTP_HOST settings and SMTP_URL together, or a bad URL, refuse to start", async () => {
+  await assert.rejects(smtpFromEnv({ SMTP_URL: "smtp://u:p@a.example", SMTP_HOST: "b.example", SMTP_USER: "u", SMTP_PASS: "p" }), /not both/);
+  await assert.rejects(smtpFromEnv({ SMTP_URL: "http://a.example" }), /smtp:\/\/ or smtps:\/\//);
+  await assert.rejects(smtpFromEnv({ SMTP_URL: "not a url" }), /not a URL/);
+});
+
+test("mail-bot sends through the shared mailbox, and keeps letters when mail is off", async () => {
+  const sent = [];
+  const send = letterTransport({ transport: { sendMail: async (m) => (sent.push(m), {}) }, from: "Switchboard <mail-bot@melltron.services>", replyTo: "mail-bot@melltron.services" });
+  assert.deepEqual(await send({ to: "pat@example.com", subject: "Hello", body: "a line" }), { status: "sent" });
+  assert.deepEqual(sent, [{ from: "Switchboard <mail-bot@melltron.services>", replyTo: "mail-bot@melltron.services", to: "pat@example.com", subject: "Hello", text: "a line" }]);
+  assert.deepEqual(await letterTransport(null)({ to: "pat@example.com", subject: "Hello", body: "a line" }), { status: "held" });
 });

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/ds/components.css">
   <link rel="stylesheet" href="/site.css">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/home.css">
   <script src="/app.js" type="module"></script>
 </head>
 <body class="ms-root">
@@ -41,25 +42,27 @@
 </main>
 
 <div id="app" hidden>
+  <svg class="px-defs" aria-hidden="true" focusable="false" width="0" height="0"><symbol id="px-busy" viewBox="0 0 16 11"><rect x="6" y="0" width="4" height="1"/><rect x="5" y="1" width="6" height="1"/><rect x="5" y="2" width="6" height="1"/><rect x="5" y="3" width="6" height="1"/><rect x="6" y="4" width="4" height="1"/><rect x="7" y="5" width="2" height="1"/><rect x="3" y="6" width="10" height="1"/><rect x="2" y="7" width="12" height="1"/><rect x="1" y="8" width="14" height="1"/><rect x="1" y="9" width="14" height="1"/><rect x="1" y="10" width="14" height="1"/></symbol><symbol id="px-idle" viewBox="0 0 16 11"><rect x="6" y="0" width="4" height="1"/><rect x="5" y="1" width="1" height="1"/><rect x="10" y="1" width="1" height="1"/><rect x="5" y="2" width="1" height="1"/><rect x="10" y="2" width="1" height="1"/><rect x="5" y="3" width="1" height="1"/><rect x="10" y="3" width="1" height="1"/><rect x="6" y="4" width="4" height="1"/><rect x="7" y="5" width="2" height="1"/><rect x="3" y="6" width="10" height="1"/><rect x="2" y="7" width="1" height="1"/><rect x="13" y="7" width="1" height="1"/><rect x="1" y="8" width="1" height="1"/><rect x="14" y="8" width="1" height="1"/><rect x="1" y="9" width="1" height="1"/><rect x="14" y="9" width="1" height="1"/><rect x="1" y="10" width="14" height="1"/></symbol><symbol id="px-fail" viewBox="0 0 16 13"><rect x="7" y="0" width="2" height="1"/><rect x="6" y="1" width="4" height="1"/><rect x="6" y="2" width="1" height="1"/><rect x="9" y="2" width="1" height="1"/><rect x="5" y="3" width="1" height="1"/><rect x="7" y="3" width="2" height="1"/><rect x="10" y="3" width="1" height="1"/><rect x="5" y="4" width="1" height="1"/><rect x="7" y="4" width="2" height="1"/><rect x="10" y="4" width="1" height="1"/><rect x="4" y="5" width="1" height="1"/><rect x="7" y="5" width="2" height="1"/><rect x="11" y="5" width="1" height="1"/><rect x="4" y="6" width="1" height="1"/><rect x="7" y="6" width="2" height="1"/><rect x="11" y="6" width="1" height="1"/><rect x="3" y="7" width="1" height="1"/><rect x="7" y="7" width="2" height="1"/><rect x="12" y="7" width="1" height="1"/><rect x="3" y="8" width="1" height="1"/><rect x="12" y="8" width="1" height="1"/><rect x="2" y="9" width="1" height="1"/><rect x="7" y="9" width="2" height="1"/><rect x="13" y="9" width="1" height="1"/><rect x="2" y="10" width="1" height="1"/><rect x="7" y="10" width="2" height="1"/><rect x="13" y="10" width="1" height="1"/><rect x="1" y="11" width="1" height="1"/><rect x="14" y="11" width="1" height="1"/><rect x="1" y="12" width="14" height="1"/></symbol></svg>
   <header class="ms-bar">
     <span class="ms-bar__brand"><span class="ms-bar__logo ms-bar__logo--mark" id="site-logo" aria-hidden="true"><svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg></span><span id="site-name">Switchboard</span></span>
     <nav class="ms-bar__nav" aria-label="Pages">
-      <a href="#staff" data-tab="staff" aria-current="page">Staff</a>
-      <a href="#conversation" data-tab="conversation">Conversation</a>
-      <a href="#proposals" data-tab="proposals">Proposals <span class="ms-count" id="proposals-count" hidden></span></a>
-      <a href="#decisions" data-tab="decisions">Decisions</a>
-      <a href="#org" data-tab="org">Directory</a>
+      <a href="#home" data-tab="home" aria-current="page">Home <span class="ms-count" id="needs-count" hidden></span></a>
+      <a href="#staff" data-tab="staff">Staff</a>
+      <a href="#archive" data-tab="archive">Archive <span class="ms-count" id="proposals-count" hidden></span></a>
       <a href="#settings" data-tab="settings">Settings</a>
     </nav>
     <span class="ms-spacer"></span>
     <span class="ms-bar__who"><span class="ms-avatar" id="who-avatar" aria-hidden="true"></span><span class="ms-bar__who-name" id="who-name"></span></span>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="theme">Theme: auto</button>
     <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="signout">Sign out</button>
+    <span class="ms-bar__sep" aria-hidden="true"></span>
+    <span class="ms-bar__product" title="Switchboard"><img class="logo-anim" src="/brand/favicon-animated.svg" width="20" height="20" alt="" aria-hidden="true"><span>Switchboard</span></span>
   </header>
 
   <div class="roster">
+    <canvas class="oled-dust" id="oled-dust" aria-hidden="true"></canvas>
     <main class="page">
-      <section class="page__head">
+      <section class="page__head" id="page-head">
         <div class="page__side">
           <div class="page__heading">
             <h1 class="page__title" id="page-title">Staff</h1>
@@ -104,6 +107,90 @@
           <p class="ms-alert__title">The hub is not answering</p>
           <p class="ms-alert__text">This page shows what the hub last said. It will catch up by itself when the hub answers again.</p>
         </div>
+      </div>
+
+      <div class="page__view home home--fixed term" id="view-home" hidden>
+        <div class="home__head">
+          <div class="page__heading">
+            <h1 class="page__title" id="home-title">Switchboard</h1>
+            <span class="ms-meta" id="home-summary">Loading…<span class="caret" aria-hidden="true"></span></span>
+          </div>
+          <span class="ms-spacer"></span>
+          <button type="button" class="ms-btn ms-btn--secondary" id="home-memo">All-staff memo…</button>
+          <button type="button" class="ms-btn ms-btn--secondary" id="home-floor" hidden>Add a floor</button>
+        </div>
+
+        <div class="home__main">
+
+          <section class="home__sec" id="home-queue-sec" aria-labelledby="h-needs">
+            <h2 class="ms-label section-head" id="h-needs">Needs you</h2>
+            <div class="rule" aria-hidden="true"></div>
+            <p class="q__keys" id="q-keys">
+              <span><kbd>j</kbd> <kbd>k</kbd> move</span>
+              <span><kbd>enter</kbd> open</span>
+              <span><kbd>y</kbd> yes</span>
+              <span><kbd>n</kbd> no</span>
+              <span><kbd>/</kbd> ask the lead</span>
+            </p>
+            <div class="q" id="home-queue" role="list"></div>
+            <p class="quiet" id="home-queue-none" hidden>Nothing is waiting on you.</p>
+          </section>
+
+          <section class="home__sec" aria-labelledby="h-ask">
+            <h2 class="ms-label section-head" id="h-ask">Ask the lead</h2>
+            <div class="rule" aria-hidden="true"></div>
+            <p class="quiet" id="home-ask-sub">Press <kbd>/</kbd> anywhere to say something.</p>
+            <div class="conv__pane ask">
+              <div class="conv__scroll conv__scroll--short" id="home-scroll" hidden>
+                <ol class="conv__thread" id="home-thread"></ol>
+              </div>
+              <div id="home-empty"></div>
+              <p class="ms-meta conv__hint" id="home-hint" hidden></p>
+              <div class="ask__foot" id="home-ask-foot" hidden>
+                <span class="ms-meta" id="home-ask-count"></span>
+                <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#conversation">Open the whole conversation &rsaquo;</a>
+              </div>
+            </div>
+          </section>
+
+          <section class="home__sec" aria-labelledby="h-happening">
+            <h2 class="ms-label section-head" id="h-happening">What is happening</h2>
+            <div class="rule" aria-hidden="true"></div>
+
+            <h3 class="sub-head">On the glass right now</h3>
+            <div class="stream" aria-hidden="true"></div>
+            <div class="cards" id="home-cards"></div>
+
+            <h3 class="sub-head">Between staff &middot; last few handoffs</h3>
+            <ol class="feed feed--home" id="home-feed"></ol>
+            <div class="ask__foot"><a class="ms-btn ms-btn--quiet ms-btn--compact" href="#conversation" id="home-feed-link">Open Between staff &rsaquo;</a></div>
+
+            <h3 class="sub-head">This hub</h3>
+            <div class="leaders" id="home-hub"></div>
+          </section>
+        </div>
+
+        <aside class="strip strip--full" role="group" aria-label="Hub status">
+          <span class="strip__beat" aria-hidden="true">&#9829;</span>
+          <span class="strip__ok" id="home-strip-ok">OK</span>
+          <span class="strip__rule" aria-hidden="true"></span>
+          <div class="strip__counts">
+            <span class="strip__count"><span aria-hidden="true">B</span><span class="ms-sr">Busy</span><b id="home-strip-busy">0</b></span>
+            <span class="strip__count"><span aria-hidden="true">I</span><span class="ms-sr">Idle</span><b id="home-strip-idle">0</b></span>
+            <span class="strip__count"><span aria-hidden="true">F</span><span class="ms-sr">Failed</span><b id="home-strip-failed">0</b></span>
+          </div>
+        </aside>
+
+        <aside class="rost" role="group" aria-label="Staff right now">
+          <span class="ms-label rost__cap">Staff right now</span>
+          <div class="rost__sum" id="home-rost-sum"></div>
+          <div class="stream" aria-hidden="true"></div>
+          <ol class="rost__list" id="home-rost-list"></ol>
+          <div class="rost__foot">
+            <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#staff">Open Staff &rsaquo;</a>
+            <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#org">Directory &rsaquo;</a>
+          </div>
+        </aside>
       </div>
 
       <div class="page__view" id="view-staff">
@@ -209,8 +296,18 @@
         </section>
       </div>
 
+      <div class="page__view stack-4" id="view-archive" hidden>
+        <div class="toolbar">
+          <div class="segmented" id="archive-switch" role="group" aria-label="Archive">
+            <button type="button" class="ms-btn ms-btn--compact" data-archive="proposals" aria-pressed="true">Proposals <span class="ms-count" id="archive-waiting" hidden></span></button>
+            <button type="button" class="ms-btn ms-btn--compact" data-archive="decisions" aria-pressed="false">What changed</button>
+          </div>
+          <span class="ms-spacer"></span>
+          <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#org">Directory &rsaquo;</a>
+          <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#conversation">Between staff &rsaquo;</a>
+        </div>
       <div class="page__view stack-3" id="view-proposals" hidden>
-        <p class="lede">Changes your staff want made but are not allowed to make themselves. Each one says what to change, how, the risk and how to undo it. Your decision goes back to the floor as a file next to the proposal, where staff can read it. Every decision is kept on the Decisions tab.</p>
+        <p class="lede">Changes your staff want made but are not allowed to make themselves. Each one says what to change, how, the risk and how to undo it. Your decision goes back to the floor as a file next to the proposal, where staff can read it. Every decision is kept under What changed.</p>
         <div class="toolbar">
           <div class="chips" id="proposals-chips" role="group" aria-label="Show proposals from"></div>
         </div>
@@ -242,6 +339,7 @@
         </div>
         <div class="stack-4" id="ledger-list"></div>
         <button type="button" class="ms-btn ms-btn--secondary ledger__more" id="ledger-more" hidden>Show older</button>
+      </div>
       </div>
 
       <div class="page__view stack-6 settings" id="view-settings" hidden>
@@ -483,6 +581,39 @@
     </main>
   </div>
 
+  <dialog id="peek" class="drawer" aria-labelledby="peek-title">
+    <div class="drawer__top">
+      <span class="drawer__cap" id="peek-cap"></span>
+      <span class="ms-spacer"></span>
+      <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="peek-close">Close <kbd>esc</kbd></button>
+    </div>
+    <h2 id="peek-title"></h2>
+    <span class="ms-meta" id="peek-meta"></span>
+    <div class="drawer__body" id="peek-body"></div>
+    <div class="drawer__act" id="peek-act"></div>
+  </dialog>
+
+  <dialog id="ask-anywhere" class="palette" aria-labelledby="ask-anywhere-cap">
+    <form method="dialog" id="ask-anywhere-form">
+      <div class="palette__cap"><span id="ask-anywhere-cap">Ask the lead</span><span class="ms-spacer"></span><span id="ask-anywhere-where">from any page</span></div>
+      <label class="ms-sr" for="ask-anywhere-text" id="ask-anywhere-label">Message the lead</label>
+      <textarea class="ms-input" id="ask-anywhere-text" rows="2" maxlength="4000" autocomplete="off"></textarea>
+      <p class="palette__hint">
+        <span><kbd>enter</kbd> send</span><span><kbd>shift enter</kbd> new line</span><span><kbd>esc</kbd> close</span>
+        <span class="ms-spacer"></span><span id="ask-anywhere-busy"></span>
+      </p>
+    </form>
+  </dialog>
+
+  <div class="dock" id="dock" role="status" aria-live="polite" aria-atomic="true" hidden>
+    <span class="dock__who" id="dock-who"></span>
+    <p class="dock__text" id="dock-text"></p>
+    <div class="dock__act">
+      <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact" id="dock-reply">Reply</button>
+      <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact" id="dock-dismiss">Dismiss</button>
+    </div>
+  </div>
+
   <dialog id="confirm" class="dialog" aria-labelledby="confirm-title">
     <form method="dialog" class="dialog__form">
       <h2 class="dialog__title" id="confirm-title"></h2>
@@ -628,6 +759,11 @@
         <span class="ms-field__label">Department</span>
         <input class="ms-input" name="department" maxlength="64" autocomplete="off" placeholder="Records">
       </label>
+      <fieldset class="choices faces-set" data-for="staff equipment">
+        <legend class="ms-field__label">Picture</legend>
+        <p class="ms-meta">The icon for this one, here and on the hub's screens.</p>
+        <div class="faces" id="profile-faces"></div>
+      </fieldset>
       <label class="ms-field" data-for="equipment">
         <span class="ms-field__label">What it is</span>
         <input class="ms-input" name="note" maxlength="200" autocomplete="off" placeholder="Runs language models on this machine">

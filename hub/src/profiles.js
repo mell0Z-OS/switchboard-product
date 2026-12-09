@@ -10,6 +10,8 @@
 // until the owner says otherwise. A decision is kept even while the agent is
 // not being reported, so it does not have to be made twice.
 
+import { FACES } from "../public/face.js";
+
 const KINDS = new Set(["staff", "equipment", "ignored"]);
 const CONTROL = /[\u0000-\u001f\u007f]/g;
 const clip = (v, n) => (typeof v === "string" ? v.replace(CONTROL, "").trim().slice(0, n) || null : null);
@@ -23,9 +25,9 @@ export class Profiles {
       all: db.prepare("SELECT * FROM profiles"),
       get: db.prepare("SELECT * FROM profiles WHERE agent_id = ?"),
       put: db.prepare(
-        "INSERT INTO profiles (agent_id, kind, display_name, title, department, note, decided_by, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+        "INSERT INTO profiles (agent_id, kind, display_name, title, department, note, face, decided_by, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT (agent_id) DO UPDATE SET kind = excluded.kind, display_name = excluded.display_name, title = excluded.title, " +
-          "department = excluded.department, note = excluded.note, decided_by = excluded.decided_by, decided_at = excluded.decided_at",
+          "department = excluded.department, note = excluded.note, face = excluded.face, decided_by = excluded.decided_by, decided_at = excluded.decided_at",
       ),
       clear: db.prepare("DELETE FROM profiles WHERE agent_id = ?"),
       // Same rule as kindOf: a missing profile is staff unless discovery found a systemd service.
@@ -41,12 +43,19 @@ export class Profiles {
     return this.q.staffCount.get().n;
   }
 
+  // The emblems the owner has chosen, by agent id. Agents with no emblem are
+  // left out: their face is generated from their id, so there is nothing to
+  // look up. For the screens' feed, which asks once a poll.
+  faces() {
+    return new Map(this.q.all.all().filter((p) => p.face).map((p) => [p.agent_id, p.face]));
+  }
+
   // staff | equipment | ignored | review, for an agent row or public agent.
   kindOf(agent) {
     return this.q.get.get(agent.id)?.kind ?? defaultKind(agent.source);
   }
 
-  // Add kind, displayName, title, department and note to each public agent.
+  // Add kind, displayName, title, department, note and face to each public agent.
   decorate(agents) {
     const byId = new Map(this.q.all.all().map((p) => [p.agent_id, p]));
     return agents.map((a) => {
@@ -58,6 +67,8 @@ export class Profiles {
         title: p?.title ?? null,
         department: p?.department ?? null,
         note: p?.note ?? null,
+        // null means the face generated from the agent's id; see public/face.js.
+        face: p?.face ?? null,
         decided: Boolean(p),
       };
     });
@@ -73,6 +84,10 @@ export class Profiles {
       return { ok: true };
     }
     if (!KINDS.has(body.kind)) return { error: "bad_kind", status: 400 };
+    // An emblem the hub does not have would draw nothing, so it is refused
+    // rather than stored. null is the face generated from the agent's id.
+    const face = clip(body.face, 32);
+    if (face !== null && !Object.hasOwn(FACES, face)) return { error: "bad_face", status: 400 };
     const staff = body.kind === "staff";
     this.q.put.run(
       id,
@@ -81,6 +96,8 @@ export class Profiles {
       staff ? clip(body.title, 64) : null,
       staff ? clip(body.department, 64) : null,
       staff ? null : clip(body.note, 200),
+      // A face is kept whatever the kind: equipment shows in the Directory too.
+      face,
       who,
       this.clock(),
     );

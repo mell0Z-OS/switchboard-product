@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup — tenant home page</title>
+<link rel="stylesheet" href="../../hub/public/ds/tokens.css">
+<link rel="stylesheet" href="../../hub/public/ds/components.css">
+<link rel="stylesheet" href="../../hub/public/app.css">
+<link rel="stylesheet" href="tenant-home-ds.css">
+</head>
+<body class="ms-root">
+
+<header class="ms-bar">
+  <span class="ms-bar__brand">
+    <span class="ms-bar__logo ms-bar__logo--mark" aria-hidden="true">
+      <svg class="brand-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false"><rect x="21" y="12" width="6" height="24" rx="1.5"/><rect x="14" y="14" width="4" height="4" rx="1"/><rect x="14" y="22" width="4" height="4" rx="1"/><rect x="14" y="30" width="4" height="4" rx="1"/><rect x="30" y="14" width="4" height="4" rx="1"/><rect x="30" y="22" width="4" height="4" rx="1"/><rect x="30" y="30" width="4" height="4" rx="1"/><path d="M18 41H7V7h34v34H30" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="square"/></svg>
+    </span>
+    <span>Mellon Household</span>
+  </span>
+  <span class="ms-spacer"></span>
+  <span class="ms-bar__who"><span class="ms-avatar" aria-hidden="true">ET</span><span class="ms-bar__who-name">Ethan · owner</span></span>
+  <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Theme: auto</button>
+  <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Sign out</button>
+</header>
+
+<div class="shell">
+
+  <!-- ─────────────── sidebar folders ─────────────── -->
+  <nav class="shell__side" aria-label="Sections">
+    <div class="side">
+
+      <div class="side__group">
+        <a class="side__item" href="#" aria-current="page">Home</a>
+      </div>
+
+      <div class="side__group">
+        <h2 class="ms-label side__cap">Talk</h2>
+        <details class="side__folder" open>
+          <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>Conversation</summary>
+          <div class="side__kids">
+            <a class="side__item" href="#">You and chief-of-staff</a>
+            <a class="side__item" href="#">Between staff<span class="ms-spacer"></span><span class="side__tally">17</span></a>
+            <a class="side__item" href="#">All-staff memo…</a>
+          </div>
+        </details>
+      </div>
+
+      <div class="side__group">
+        <h2 class="ms-label side__cap">Your network</h2>
+        <details class="side__folder" open>
+          <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>Staff<span class="ms-spacer"></span><span class="side__tally">11</span></summary>
+          <div class="side__kids">
+            <details class="side__folder side__folder--sub" open>
+              <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>HQ · 6</summary>
+              <div class="side__kids">
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--disc ms-pill--run" aria-hidden="true"></span>chief-of-staff</a>
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>fleet-steward</a>
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>sentinel</a>
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>registrar</a>
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--disc ms-pill--run" aria-hidden="true"></span>operator</a>
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>switchboard-lead</a>
+              </div>
+            </details>
+            <details class="side__folder side__folder--sub">
+              <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>reinforce-bot · 2</summary>
+              <div class="side__kids">
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>night-runner</a>
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>wardroom-dev</a>
+              </div>
+            </details>
+            <details class="side__folder side__folder--sub">
+              <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>service-bot · 2</summary>
+              <div class="side__kids">
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>lab-ops</a>
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--dashed" aria-hidden="true"></span>mell0z-digest</a>
+              </div>
+            </details>
+            <details class="side__folder side__folder--sub">
+              <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>network-bot · 1</summary>
+              <div class="side__kids">
+                <a class="side__item" href="#"><span class="ms-glyph ms-glyph--dashed" aria-hidden="true"></span>vision-watch</a>
+              </div>
+            </details>
+            <a class="side__item" href="#">Subcontractors<span class="ms-spacer"></span><span class="side__tally">1</span></a>
+            <a class="side__item" href="#">Equipment<span class="ms-spacer"></span><span class="side__tally">3</span></a>
+            <a class="side__item" href="#">To review<span class="ms-spacer"></span><span class="ms-count">2</span></a>
+          </div>
+        </details>
+
+        <details class="side__folder">
+          <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>Floors<span class="ms-spacer"></span><span class="side__tally">4</span></summary>
+          <div class="side__kids">
+            <a class="side__item" href="#">HQ</a>
+            <a class="side__item" href="#">reinforce-bot · hub</a>
+            <a class="side__item" href="#">service-bot</a>
+            <a class="side__item" href="#">network-bot</a>
+            <a class="side__item" href="#">Add a floor…</a>
+          </div>
+        </details>
+      </div>
+
+      <div class="side__group">
+        <h2 class="ms-label side__cap">The record</h2>
+        <details class="side__folder" open>
+          <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>Decisions</summary>
+          <div class="side__kids">
+            <a class="side__item" href="#">Waiting on you<span class="ms-spacer"></span><span class="ms-count">3</span></a>
+            <a class="side__item" href="#">Proposals</a>
+            <a class="side__item" href="#">Work orders</a>
+            <a class="side__item" href="#">Sign-offs</a>
+          </div>
+        </details>
+        <details class="side__folder">
+          <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>Reports</summary>
+          <div class="side__kids">
+            <a class="side__item" href="#">chief-of-staff<span class="ms-spacer"></span><span class="side__tally">24</span></a>
+            <a class="side__item" href="#">sentinel<span class="ms-spacer"></span><span class="side__tally">11</span></a>
+            <a class="side__item" href="#">fleet-steward<span class="ms-spacer"></span><span class="side__tally">9</span></a>
+            <a class="side__item" href="#">registrar<span class="ms-spacer"></span><span class="side__tally">4</span></a>
+          </div>
+        </details>
+      </div>
+
+      <div class="side__group">
+        <h2 class="ms-label side__cap">This hub</h2>
+        <details class="side__folder">
+          <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>Directory</summary>
+          <div class="side__kids">
+            <a class="side__item" href="#">Org chart</a>
+            <a class="side__item" href="#">The words we use</a>
+          </div>
+        </details>
+        <details class="side__folder">
+          <summary><svg class="side__caret" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 1.5 7 5l-4 3.5"/></svg>Settings</summary>
+          <div class="side__kids">
+            <a class="side__item" href="#">Company</a>
+            <a class="side__item" href="#">Lead</a>
+            <a class="side__item" href="#">People</a>
+            <a class="side__item" href="#">Floors</a>
+            <a class="side__item" href="#">This hub</a>
+            <a class="side__item" href="#">Your password</a>
+          </div>
+        </details>
+        <a class="side__item" href="#">Send diagnostics…</a>
+        <a class="side__item" href="#">Remote support…</a>
+      </div>
+
+    </div>
+  </nav>
+
+  <!-- ─────────────── main column ─────────────── -->
+  <main class="shell__main">
+    <div class="home">
+
+      <section class="page__head">
+        <div class="page__side">
+          <div class="page__heading">
+            <h1 class="page__title">Good morning, Ethan</h1>
+            <span class="ms-meta">11 staff on 4 floors · 3 working now · hub 0.6.1 on reinforce-bot · every floor checked in within the minute</span>
+          </div>
+          <div class="page__stack">
+            <button type="button" class="ms-btn ms-btn--secondary">All-staff memo…</button>
+            <button type="button" class="ms-btn ms-btn--secondary">Add a floor</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1. Needs you -->
+      <section class="home__sec" aria-labelledby="h-needs">
+        <h2 class="ms-label section-head" id="h-needs">Needs you · 3</h2>
+        <p class="home__sub">Nothing here moves until you decide.</p>
+        <div class="ms-cmds">
+          <div class="ms-cmd ms-cmd--warn">
+            <span class="ms-pill ms-pill--warn"><span class="ms-glyph ms-glyph--half" aria-hidden="true"></span>Sign-off</span>
+            <div class="ms-cmd__body">
+              <p class="ms-cmd__what" style="margin:0">chief-of-staff (lead) → <b>operator</b> · apply <b>sentinel-2026-12-07-ufw.md</b></p>
+              <span class="ms-meta">Held because operator applies changes · asked 09:14 · from your 09:12 message</span>
+            </div>
+            <div class="ms-cmd__actions">
+              <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Send</button>
+              <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Decline</button>
+            </div>
+          </div>
+          <div class="ms-cmd">
+            <span class="ms-pill ms-pill--warn"><span class="ms-glyph ms-glyph--hollow" aria-hidden="true"></span>Proposal</span>
+            <div class="ms-cmd__body">
+              <p class="ms-cmd__what" style="margin:0">sentinel · <b>Close port 7420 on network-bot</b></p>
+              <span class="ms-meta">Medium risk · reversible · posted yesterday 22:40</span>
+            </div>
+            <div class="ms-cmd__actions">
+              <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Read it</button>
+            </div>
+          </div>
+          <div class="ms-cmd">
+            <span class="ms-pill ms-pill--off"><span class="ms-glyph ms-glyph--dashed" aria-hidden="true"></span>Review</span>
+            <div class="ms-cmd__body">
+              <p class="ms-cmd__what" style="margin:0">2 new services found on <b>service-bot</b> · staff or equipment?</p>
+              <span class="ms-meta">mell0z-digest.service, hailo-vision.service · found 06:02</span>
+            </div>
+            <div class="ms-cmd__actions">
+              <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Decide</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. The chat -->
+      <section class="home__sec" aria-labelledby="h-ask">
+        <h2 class="ms-label section-head" id="h-ask">Ask chief-of-staff</h2>
+        <p class="home__sub">Your lead. Ask it anything, or tell it what you want done and it will hand the work out. One running conversation — it remembers this morning.</p>
+
+        <div class="conv__pane ask">
+          <div class="conv__scroll">
+            <ol class="conv__thread">
+              <li class="conv__line conv__line--mine">
+                <div class="conv__head"><span class="conv__who">You</span><span class="ms-meta">09:12</span></div>
+                <div class="conv__body conv__plain">Why did network-bot's timers skip last night?</div>
+              </li>
+              <li class="conv__line conv__line--reply">
+                <div class="conv__head"><span class="conv__who">chief-of-staff</span><span class="ms-meta">09:12</span></div>
+                <div class="conv__body"><p class="conv__p">Not sure yet — the brief said they skipped, but I have not seen the journal. Asking fleet-steward, and I will get sentinel's UFW change applied while we are in there.</p></div>
+              </li>
+              <li class="conv__line conv__line--card">
+                <div class="ms-cmd conv__card">
+                  <div class="ms-cmd__body">
+                    <div class="conv__cardhead"><span class="conv__label">order → fleet-steward</span><span class="conv__label is-ok">sent</span></div>
+                    <p class="conv__p">Check network-bot's timers since the 12:06 reboot. Report what ran and what did not.</p>
+                    <details class="conv__why"><summary class="ms-meta">why this order</summary><p class="conv__p ms-meta">The brief says 02:00 and 03:00 skipped; the journal is the only record.</p></details>
+                  </div>
+                  <div class="ms-cmd__actions conv__actions"><span class="ms-meta">09:13</span></div>
+                </div>
+              </li>
+              <li class="conv__line conv__line--card">
+                <div class="ms-cmd conv__card ms-cmd--warn">
+                  <div class="ms-cmd__body">
+                    <div class="conv__cardhead"><span class="conv__label">order → operator</span><span class="conv__label is-warn">waiting: applies a change</span></div>
+                    <p class="conv__p">Apply <span class="conv__file">sentinel-2026-12-07-ufw.md</span> on network-bot.</p>
+                  </div>
+                  <div class="ms-cmd__actions conv__actions">
+                    <button type="button" class="ms-btn ms-btn--secondary ms-btn--compact">Send</button>
+                    <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Decline</button>
+                  </div>
+                </div>
+              </li>
+              <li class="conv__line conv__line--result">
+                <div class="conv__head"><span class="conv__who">fleet-steward</span><span class="conv__status is-ok"><span class="ms-glyph ms-glyph--check" aria-hidden="true">✓</span>done</span><span class="ms-meta">09:15</span></div>
+                <div class="conv__body conv__plain">Both timers ran: 02:00 and 03:00, exit 0. <button type="button" class="ms-btn ms-btn--quiet ms-btn--row conv__more">›</button></div>
+              </li>
+              <li class="conv__line conv__line--followup">
+                <div class="conv__head"><span class="conv__who">Results sent to chief-of-staff</span><span class="ms-meta">09:15</span></div>
+                <div class="conv__body conv__plain">1 of 2 orders finished · 1 waiting on you</div>
+              </li>
+              <li class="conv__line conv__line--reply">
+                <div class="conv__head"><span class="conv__who">chief-of-staff</span><span class="ms-meta">09:16</span></div>
+                <div class="conv__body"><p class="conv__p">They ran. The brief was stale — it read the log before the reboot finished. Nothing to fix on network-bot. The UFW change is still waiting on your sign-off above.</p></div>
+              </li>
+            </ol>
+          </div>
+          <form class="conv__composer">
+            <label class="ms-sr" for="ask">Message chief-of-staff</label>
+            <textarea class="ms-input conv__text" id="ask" rows="2" placeholder="Ask or tell chief-of-staff…"></textarea>
+            <button type="submit" class="ms-btn ms-btn--primary">Send</button>
+          </form>
+          <div class="ask__foot">
+            <span class="ms-meta">Last 7 lines of 112.</span>
+            <a class="ms-btn ms-btn--quiet ms-btn--compact" href="#">Open the whole conversation ›</a>
+            <span class="ms-spacer"></span>
+            <button type="button" class="ms-btn ms-btn--quiet ms-btn--compact">Start fresh</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. What's happening -->
+      <section class="home__sec" aria-labelledby="h-now">
+        <h2 class="ms-label section-head" id="h-now">What is happening</h2>
+
+        <h3 class="sub-head">Staff right now</h3>
+        <div class="ms-tiles">
+          <a class="ms-tile" href="#"><span class="ms-tile__stat">3</span><span class="ms-label">Working</span><span class="ms-meta">chief-of-staff, operator, lab-ops</span></a>
+          <a class="ms-tile" href="#"><span class="ms-tile__stat">6</span><span class="ms-label">Available</span><span class="ms-meta">on call through Claude Code</span></a>
+          <a class="ms-tile ms-tile--zero" href="#"><span class="ms-tile__stat">2</span><span class="ms-label">Out</span><span class="ms-meta">vision-watch, mell0z-digest</span></a>
+          <a class="ms-tile" href="#"><span class="ms-tile__stat">8</span><span class="ms-label">Orders today</span><span class="ms-meta">6 done · 1 waiting · 1 declined</span></a>
+        </div>
+
+        <h3 class="sub-head">Between staff · last few handoffs</h3>
+        <div class="conv__scroll" style="max-height:260px">
+          <ol class="feed">
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">sentinel</span><span class="conv__label">posted a report</span><span class="ms-meta">UFW audit on HQ · 22:31</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">sentinel</span><span class="conv__label is-warn">proposed</span><span class="ms-meta">Close port 7420 on network-bot · medium · 22:40</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">chief-of-staff</span><span class="conv__label">→ fleet-steward</span><span class="ms-meta">network-bot timers since the reboot · sent 09:13</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">fleet-steward</span><span class="conv__label is-ok">answered</span><span class="ms-meta">Both timers ran, exit 0 · 09:15</span></div></li>
+            <li class="conv__line"><div class="conv__head"><span class="conv__who">registrar</span><span class="conv__label">posted a report</span><span class="ms-meta">Stale names after the wardroom rename · 07:48</span></div></li>
+          </ol>
+        </div>
+        <div class="ask__foot"><a class="ms-btn ms-btn--quiet ms-btn--compact" href="#">Open Between staff ›</a></div>
+      </section>
+
+      <footer class="page__foot">
+        <span class="ms-meta">Mockup · not wired to anything</span>
+        <span class="ms-meta"><span class="powered">Powered by Switchboard · hub 0.6.1 · pilot channel</span></span>
+      </footer>
+
+    </div>
+  </main>
+</div>
+</body>
+</html>

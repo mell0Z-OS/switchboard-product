@@ -307,6 +307,12 @@ const MIGRATIONS = [
   -- than one could have written it); such an order always waits for sign-off.
   ALTER TABLE conversation ADD COLUMN unsure INTEGER;
   `,
+  `
+  -- An agent's face: the name of an emblem from the house set (hub/public/
+  -- face.js), or NULL for the one generated from the agent's id. The screens
+  -- and the pages draw the same icon from it.
+  ALTER TABLE profiles ADD COLUMN face TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
