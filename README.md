@@ -199,6 +199,14 @@ The backend checks the Access token itself on every console route, on either hos
    It installs PostgreSQL, makes the `switchboard` user and database (local socket, no password), installs the backend in `/opt/mell0z-switchboard`, writes `/etc/mell0z-switchboard/env`, creates the signing key, and starts the backend and a nightly backup (database, package repository and signing key; 14 kept, in `/var/lib/mell0z-switchboard/backups`). Copy `/var/lib/mell0z-switchboard/gnupg` somewhere safe once: hubs trust packages signed with that key.
 4. Upgrades: build a new bundle and run `setup-server.sh` again from it; settings, data and the key are kept.
 
+A backup by hand runs as the `switchboard` user, as the timer's does:
+
+```sh
+sudo runuser -u switchboard -- /opt/mell0z-switchboard/backup.sh
+```
+
+As root it stops at `pg_dump` with `role "root" does not exist` and leaves an empty `db-<stamp>.dump` behind. Delete that file: it is not a backup, and it counts as one of the 14 kept.
+
 Checked so far without a server: the bundle against PostgreSQL 16 over a socket (migrate, key, release add, serve, backup). `setup-server.sh` itself has not run on a real server yet.
 
 ### Releases
