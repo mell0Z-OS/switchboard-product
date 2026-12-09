@@ -11,6 +11,7 @@ import { buildThread, formatText, buildHandoffLines, textKept } from "/conversat
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
 const dust = startDust($("home-strip-dust"));
+const oled = startDust($("oled-dust"), { density: 0.1, lanes: false, drift: true });
 
 const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), openMenus: new Set(), tab: "home", archive: "proposals", queueAt: 0, proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
 // Four tabs are in the bar; Conversation and Directory keep working as
@@ -921,6 +922,7 @@ function drawHome(now) {
   $("home-strip-idle").textContent = String(s.idle);
   $("home-strip-failed").textContent = String(s.failed);
   dust({ ...s, stale: !$("stale").hidden });
+  oled({ ...s, stale: !$("stale").hidden });
 
   const r = home.roster;
   patch($("home-rost-sum"), [

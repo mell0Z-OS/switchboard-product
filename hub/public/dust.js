@@ -23,7 +23,12 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const fadeOk = (y) => y > FADE_ROWS || Math.random() < Math.max(0, y / FADE_ROWS) ** 1.4;
 
 class Stream {
-  constructor(cols, rows) {
+  // density: specks per 32x128 of panel, as a share of the screens' own.
+  // lanes: draw the two bending lanes. drift: specks from the right keep
+  // their push and rise gently, crossing the whole width (the page backdrop),
+  // where on the strip they stop within a few columns and rise.
+  constructor(cols, rows, { density = 1, lanes = true, drift = false } = {}) {
+    Object.assign(this, { density, drift, showLanes: lanes });
     this.t = 0; this.ticks = 0; this.level = 0;
     this.dust = []; this.packets = []; this.merges = [];
     this.lanes = [{ x: 7, speed: 0.55, ph: 0, off: 0 }, { x: 24, speed: 0.8, ph: 2.1, off: 0 }];
@@ -31,8 +36,9 @@ class Stream {
   }
 
   resize(cols, rows) {
+    if (cols !== this.cols) for (const d of this.dust) d.x = rnd(0, cols - 1);
     this.cols = cols; this.rows = rows;
-    const scale = rows / PANEL_ROWS;
+    const scale = this.area();
     this.maxDust = Math.round(MAX_DUST * scale);
     this.maxPackets = Math.round(MAX_PACKETS * scale);
     while (this.dust.length < this.maxDust) this.dust.push(this.newDust(rnd(0, rows), this.dust.length));
@@ -40,6 +46,8 @@ class Stream {
     this.dust.length = this.maxDust;
     this.packets.length = this.maxPackets;
   }
+
+  area() { return (this.rows / PANEL_ROWS) * (this.cols / 32) * this.density; }
 
   newDust(y, i) {
     return { i, x: rnd(0, this.cols - 1), y, vy: rnd(0.12, 0.45), ph: rnd(0, 6.28), on: i < MIN_DUST };
@@ -56,7 +64,7 @@ class Stream {
     const big = Math.random() < 0.12;
     this.merges.push({ x: this.cols - 1, y: rnd(this.rows * 0.15, this.rows - 2), vx: rnd(0.6, 1.6) * 1.31,
       vy: rnd(-0.3, 0.1), big, trail: [] });
-    if (this.merges.length > MAX_MERGES) this.merges.shift();
+    if (this.merges.length > MAX_MERGES * Math.max(1, this.rows / PANEL_ROWS)) this.merges.shift();
   }
 
   tick(level, { stutter = false, trickle = false } = {}) {
@@ -66,7 +74,7 @@ class Stream {
     const frozen = stutter && this.ticks % STUTTER_PERIOD >= STUTTER_PERIOD - STUTTER_FROZEN;
     this.ticks += 1;
     if (frozen) return;
-    const scale = this.rows / PANEL_ROWS;
+    const scale = this.area();
     const flow = 1 + 1.5 * level;
     const nDust = Math.round((MIN_DUST + (MAX_DUST - MIN_DUST) * level) * scale);
     const nPackets = Math.max(1, Math.round((MIN_PACKETS + (MAX_PACKETS - MIN_PACKETS) * level) * scale));
@@ -100,16 +108,20 @@ class Stream {
       m.trail.length = Math.min(m.trail.length, 6);
       m.x -= m.vx * dt;
       m.y += m.vy * dt;
-      m.vx *= 0.94 ** dt;                          // 0.88 on the screens, where they have crossed Square A first
-      m.vy = Math.max(m.vy - 0.16 * dt, -3);
-      if (m.x < 0) { m.x = 0; m.vx = 0; }
+      if (this.drift) {
+        m.vy = Math.max(m.vy - 0.02 * dt, -0.5);
+      } else {
+        m.vx *= 0.94 ** dt;                        // 0.88 on the screens, where they have crossed Square A first
+        m.vy = Math.max(m.vy - 0.16 * dt, -3);
+      }
+      if (m.x < 0 && !this.drift) { m.x = 0; m.vx = 0; }
     }
-    this.merges = this.merges.filter((m) => m.y > -10);
+    this.merges = this.merges.filter((m) => m.y > -10 && m.x > -2);
 
     // Square A's loose dust: 6 to 30 specks crossing about 100 frames each,
     // so this many reach the edge a frame.
-    const perTick = (6 + 24 * level) / 100 * dt;
-    if (Math.random() < perTick) this.arrive();
+    let perTick = (6 + 24 * level) / 100 * dt * (this.drift ? (this.rows / PANEL_ROWS) * this.density * 4 : 1);
+    for (; perTick > 0; perTick -= 1) if (Math.random() < perTick) this.arrive();
   }
 
   px(p) { return p.x0 + p.amp * Math.sin(p.y * 0.09 + p.ph); }
@@ -126,7 +138,7 @@ class Stream {
       for (let x = 0; x < cols; x++) if (Math.random() < p) dot(x, y);
     }
     for (const d of this.dust) if (d.on && fadeOk(d.y)) dot(d.x, d.y);
-    for (const lane of this.lanes) {
+    for (const lane of this.showLanes ? this.lanes : []) {
       for (let k = -1; k < rows / 7 + 2; k++) {
         const y = k * 7 - lane.off + 7;
         const x = lane.x + 2.5 * Math.sin(y * 0.045 + this.t * 0.045 + lane.ph);
@@ -154,11 +166,12 @@ class Stream {
   }
 }
 
-// Start the dust on `canvas`, which fills the strip. Returns set(state), to be
-// called with { busy, idle, failed, stale } whenever the page learns more.
-export function startDust(canvas) {
+// Start the dust on `canvas` (the strip, or with options the page backdrop).
+// Returns set(state), to be called with { busy, idle, failed, stale }
+// whenever the page learns more.
+export function startDust(canvas, options) {
   const ctx = canvas.getContext("2d");
-  const stream = new Stream(32, PANEL_ROWS);
+  const stream = new Stream(32, PANEL_ROWS, options);
   const state = { target: 0, failed: false, stale: false };
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let timer = null;
@@ -167,9 +180,12 @@ export function startDust(canvas) {
     const cols = Math.max(1, Math.round(canvas.clientWidth / PX));
     const rows = Math.max(1, Math.round(canvas.clientHeight / PX));
     if (cols === canvas.width && rows === canvas.height) return;
+    const first = canvas.width === 300 && canvas.height === 150;   // a canvas's default size: never drawn yet
     canvas.width = cols; canvas.height = rows;
     stream.resize(cols, rows);
     ctx.fillStyle = getComputedStyle(canvas).color;
+    // Open on a stream already flowing, not on specks still below the edge.
+    if (first) for (let i = 0; i < rows * 1.5; i++) stream.tick(stream.level);
   };
 
   const frame = () => {
