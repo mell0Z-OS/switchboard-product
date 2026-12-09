@@ -16,7 +16,12 @@
 // the flow denser and faster, as there. The amount is how much Switchboard
 // has to move at all: a hub with no floors yet has next to no dust, and it
 // fills toward the full density by the sixth floor. A failure stutters it as it does there, and a
-// hub that is not answering slows it to a trickle. 16 fps, the show's rate.
+// hub that is not answering slows it to a trickle.
+//
+// Motion is in the show's ticks (16 a second), but it is drawn at the
+// display's own rate with each step scaled to the time that passed, so the
+// cursor is felt at once. What the screens re-roll each tick (the fade at the
+// top, the shimmer, broken trails) is still re-rolled 16 times a second.
 
 const PX = 2;                       // CSS pixels per canvas pixel: a field speck
 const Z = 2;                        // canvas pixels per flow pixel: the flow is nearer
@@ -41,7 +46,15 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;   // about -1..1, most near 0
-const fadeOk = (y) => y > FADE_ROWS || Math.random() < Math.max(0, y / FADE_ROWS) ** 1.4;
+// Drawing's dice: the same throws for every frame within one tick.
+let roll = Math.random;
+const seeded = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const fadeOk = (y) => y > FADE_ROWS || roll() < Math.max(0, y / FADE_ROWS) ** 1.4;
 
 // The strip, without its glass: specks gather toward the middle and thin out.
 class Flow {
@@ -77,7 +90,7 @@ class Flow {
   // from it and carried along with it, harder the faster it moved; the knock
   // dies away and the speck drifts back to its line, never further out than
   // MAX_OFF. Up and down, the knock only speeds or slows the rise (see rise).
-  hit(p, x, y, c) {
+  hit(p, x, y, c, dt) {
     if (c) {
       const sx = c.bx - c.ax, sy = c.by - c.ay, len = sx * sx + sy * sy;
       const u = len ? clamp(((x - c.ax) * sx + (y - c.ay) * sy) / len, 0, 1) : 0;
@@ -85,14 +98,14 @@ class Flow {
       if (d < HIT_R) {
         const f = 1 - d / HIT_R;
         const away = d > 0.01 ? dx / d : Math.random() < 0.5 ? -1 : 1;
-        p.kx += (away * 1.8 + c.vx * 0.8) * f;
-        p.ky += c.vy * 0.6 * f;
+        p.kx += (away * 1.8 + c.vx * 0.8) * f * dt;
+        p.ky += c.vy * 0.6 * f * dt;
       }
     }
     p.kx = clamp(p.kx, -6, 6);
-    p.off = clamp((p.off + p.kx) * 0.96, -MAX_OFF, MAX_OFF);
-    p.kx *= 0.8;
-    p.ky *= 0.85;
+    p.off = clamp((p.off + p.kx * dt) * 0.96 ** dt, -MAX_OFF, MAX_OFF);
+    p.kx *= 0.8 ** dt;
+    p.ky *= 0.85 ** dt;
   }
 
   // A rise of `r` this tick, bent by the knock: pushed down it slows to a
@@ -114,12 +127,15 @@ class Flow {
     this.t += dt;
     this.level = level;
     this.amount = amount;
+    this.tc = (this.tc || 0) + dt;           // trails take a point once a tick, whatever the frame rate
+    const mark = this.tc >= 1;
+    if (mark) this.tc %= 1;
     for (const d of this.dust) {
       if (!d.on) {
         if (d.i < nDust) Object.assign(d, this.newDust(this.rows + rnd(1, 30), d.i), { on: true });
         continue;
       }
-      this.hit(d, d.x + d.off, d.y, c);
+      this.hit(d, d.x + d.off, d.y, c, dt);
       d.y -= this.rise(d, d.vy * flow * 1.5 * dt);
       d.x += 0.15 * Math.sin(this.t * 0.07 + d.ph) * dt;
       if (d.y < 0) {
@@ -129,16 +145,14 @@ class Flow {
     }
     for (const p of this.packets) {
       if (!p.on) { if (p.i < nPackets) this.resetPacket(p); continue; }
-      p.trail.unshift([this.px(p), p.y]);
-      p.trail.length = Math.min(p.trail.length, TRAIL);
-      this.hit(p, this.px(p), p.y, c);
+      if (mark) { p.trail.unshift([this.px(p), p.y]); p.trail.length = Math.min(p.trail.length, TRAIL); }
+      this.hit(p, this.px(p), p.y, c, dt);
       p.y -= this.rise(p, p.vy * flow * dt);
       if (p.y < -14) { if (p.i < nPackets) this.resetPacket(p); else p.on = false; }
     }
     for (const m of this.merges) {           // flow.py's Merge: the push fades, the rise takes over
-      m.trail.unshift([m.x + m.off, m.y]);
-      m.trail.length = Math.min(m.trail.length, 6);
-      this.hit(m, m.x + m.off, m.y, c);
+      if (mark) { m.trail.unshift([m.x + m.off, m.y]); m.trail.length = Math.min(m.trail.length, 6); }
+      this.hit(m, m.x + m.off, m.y, c, dt);
       m.x += m.vx * m.dir * dt;
       m.y += m.vy < 0 ? -this.rise(m, -m.vy * dt) : m.vy * dt;
       m.vx *= 0.88 ** dt;
@@ -155,7 +169,7 @@ class Flow {
     const base = (0.04 + 0.2 * this.level) * this.amount;
     for (let y = top; y < rows; y++) {         // the source shimmer, fading out to the sides
       const p = base * ((y - top) / SOURCE_ROWS) ** 2;
-      for (let x = 0; x < cols; x++) if (Math.random() < p * Math.exp(-(((x - cols / 2) / (cols * 0.3)) ** 2))) dot(x, y);
+      for (let x = 0; x < cols; x++) if (roll() < p * Math.exp(-(((x - cols / 2) / (cols * 0.3)) ** 2))) dot(x, y);
     }
     for (const d of this.dust) if (d.on && fadeOk(d.y)) dot(d.x + d.off, d.y);
     for (const p of this.packets) {
@@ -166,7 +180,7 @@ class Flow {
         if (p.big) { dot(x, p.y + 1); dot(x + 1, p.y + 1); }
       }
       p.trail.forEach(([tx, ty], i) => {
-        if (i % 2 === 1 && Math.random() < 1 - i / (TRAIL + 1) && fadeOk(ty)) dot(tx, ty + 1);
+        if (i % 2 === 1 && roll() < 1 - i / (TRAIL + 1) && fadeOk(ty)) dot(tx, ty + 1);
       });
     }
     for (const m of this.merges) {
@@ -293,7 +307,7 @@ export function startDust(canvas, anchor) {
   const flow = new Flow(), field = new Field(), leavers = new Leavers();
   const state = { target: 0, amount: BARE, failed: false, stale: false, known: false };
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let level = 0, ticks = 0, timer = null;
+  let level = 0, clock = 0, raf = 0, then = 0;
 
   const target = () => {
     const r = anchor.getBoundingClientRect();
@@ -305,11 +319,12 @@ export function startDust(canvas, anchor) {
     return { x: Math.max(half, (r.left - c.left) / PX - 2 * half), half };
   };
 
-  const step = (t, c = null) => {
+  // One step of `span` ticks (1 = a sixteenth of a second).
+  const step = (t, c = null, span = 1) => {
     const trickle = state.stale;
-    const lv = trickle ? 0 : level, dt = trickle ? TRICKLE : 1;
-    const frozen = state.failed && ticks % STUTTER_PERIOD >= STUTTER_PERIOD - STUTTER_FROZEN;
-    ticks += 1;
+    const lv = trickle ? 0 : level, dt = trickle ? TRICKLE * span : span;
+    clock += span;
+    const frozen = state.failed && clock % STUTTER_PERIOD >= STUTTER_PERIOD - STUTTER_FROZEN;
     if (frozen) return;
     if (t) flow.tick(lv, dt, state.amount, c);
     field.tick(lv, dt, t, flow, state.amount);
@@ -330,9 +345,12 @@ export function startDust(canvas, anchor) {
   // Open on dust already flowing, not on specks still below the edge.
   const warm = () => { const t = target(); for (let i = 0; i < canvas.height; i++) step(t); };
 
+  let ink = null;
   const draw = (t) => {
+    ink ??= getComputedStyle(canvas).color;
+    roll = seeded(Math.floor(clock));          // the same dice for every frame of this tick
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = getComputedStyle(canvas).color;
+    ctx.fillStyle = ink;
     ctx.globalAlpha = 0.42;                    // the field: far off, on the glass
     field.draw(ctx, t);
     ctx.globalAlpha = 0.9;                     // the flow: nearer, brighter
@@ -341,6 +359,7 @@ export function startDust(canvas, anchor) {
       const ox = Math.round(t.x - (FLOW_COLS * Z) / 2);
       flow.draw((x, y) => ctx.fillRect(ox + Math.round(x) * Z, Math.round(y) * Z, Z, Z));
     }
+    roll = Math.random;
   };
 
   // The pointer, for the flow to feel (the canvas itself takes no pointer
@@ -357,14 +376,19 @@ export function startDust(canvas, anchor) {
     const x = ((pointer.x - c.left) / PX - ox) / Z, y = (pointer.y - c.top) / PX / Z;
     const from = last || { x, y };
     last = { x, y };
-    return { ax: from.x, ay: from.y, bx: x, by: y, vx: clamp(x - from.x, -8, 8), vy: clamp(y - from.y, -8, 8) };
+    // Its speed per tick, so a knock is the same at any frame rate.
+    return { ax: from.x, ay: from.y, bx: x, by: y, vx: clamp((x - from.x) / span, -8, 8), vy: clamp((y - from.y) / span, -8, 8) };
   };
+  let span = 1;
 
-  const frame = () => {
+  const frame = (now) => {
+    raf = requestAnimationFrame(frame);
+    span = Math.min(4, Math.max(0.01, ((now - (then || now - 1000 / FPS)) * FPS) / 1000));   // ticks since the last frame
+    then = now;
     fit();
-    level += (state.target - level) * (state.target > level ? RISE : FALL) / (FPS / 2);
+    level += (state.target - level) * (state.target > level ? RISE : FALL) / (FPS / 2) * span;
     const t = target();
-    step(t, cursor(t));
+    step(t, cursor(t), span);
     draw(t);
   };
 
@@ -378,9 +402,9 @@ export function startDust(canvas, anchor) {
   };
 
   const run = () => {
-    clearInterval(timer); timer = null;
+    cancelAnimationFrame(raf); raf = 0; then = 0;
     if (reduced.matches) { still(); return; }
-    if (document.visibilityState === "visible") timer = setInterval(frame, 1000 / FPS);
+    if (document.visibilityState === "visible") raf = requestAnimationFrame(frame);
   };
 
   new ResizeObserver(() => { fit(); if (reduced.matches) still(); }).observe(canvas);
