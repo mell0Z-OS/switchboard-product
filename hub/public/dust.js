@@ -35,8 +35,8 @@ const BARE = 0.04;                  // the amount with no floors: barely there
 // How much dust a hub with this many floors carries, 0..1.
 export const amountFor = (floors) => (floors > 0 ? Math.min(1, 0.15 + 0.85 * floors / FULL_AT_FLOORS) : BARE);
 const TRAIL = 10;
-const HIT_R = 3;                    // the cursor's reach in the flow, in flow pixels (12 CSS px)
-const MAX_OFF = 6;                  // how far a knock can carry a speck out of its line
+const HIT_R = 4;                    // the cursor's reach in the flow, in flow pixels (16 CSS px)
+const MAX_OFF = 10;                 // how far a knock can carry a speck out of its line (40 CSS px)
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -85,12 +85,12 @@ class Flow {
       if (d < HIT_R) {
         const f = 1 - d / HIT_R;
         const away = d > 0.01 ? dx / d : Math.random() < 0.5 ? -1 : 1;
-        p.kx += (away * 0.9 + c.vx * 0.35) * f;
-        p.ky += c.vy * 0.3 * f;
+        p.kx += (away * 1.8 + c.vx * 0.8) * f;
+        p.ky += c.vy * 0.6 * f;
       }
     }
-    p.kx = clamp(p.kx, -3, 3);
-    p.off = clamp((p.off + p.kx) * 0.93, -MAX_OFF, MAX_OFF);
+    p.kx = clamp(p.kx, -6, 6);
+    p.off = clamp((p.off + p.kx) * 0.96, -MAX_OFF, MAX_OFF);
     p.kx *= 0.8;
     p.ky *= 0.85;
   }
@@ -299,10 +299,10 @@ export function startDust(canvas, anchor) {
     const r = anchor.getBoundingClientRect();
     if (!r.width) return null;
     const c = canvas.getBoundingClientRect();
-    // The flow runs up the strip's left edge, so its readings sit at the
-    // flow's fringe rather than in the thick of it; never off the glass.
+    // The flow runs a whole flow's width left of the strip, so its readings
+    // sit clear of it; never so far that half of it leaves the glass.
     const half = (FLOW_COLS * Z) / 2;
-    return { x: Math.max(half, (r.left - c.left) / PX), half };
+    return { x: Math.max(half, (r.left - c.left) / PX - 2 * half), half };
   };
 
   const step = (t, c = null) => {
