@@ -15,7 +15,7 @@ const FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 // two lines; it is left out while empty.
 export const SIGNATURE = {
   thanks: "Thanks for your interest in the Switchboard,",
-  site: "",
+  site: "https://switchboard.melltron.build",
   name: "— yours truly, Mail-Bot",
 };
 const signatureLines = () => [SIGNATURE.thanks, SIGNATURE.site, SIGNATURE.name].filter(Boolean);

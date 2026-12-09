@@ -6,8 +6,8 @@ import { letterTransport } from "../src/mail.js";
 test("a letter keeps its text and gains an English HTML part with the logo inline", () => {
   const text = "Hello Pat,\n\nYour hub is on the network.\n\nStill in the way:\n- Check the <cable> & port.\n- Open https://hubs.example/setup.";
   const out = letterhead({ subject: "Setup & you", text });
-  assert.equal(out.text, `${text}\n\n-- \nThanks for your interest in the Switchboard,\n— yours truly, Mail-Bot`);
-  assert.match(out.html, /<div>Thanks for your interest in the Switchboard,<\/div>\n<div>— yours truly, Mail-Bot<\/div>/);
+  assert.equal(out.text, `${text}\n\n-- \nThanks for your interest in the Switchboard,\nhttps://switchboard.melltron.build\n— yours truly, Mail-Bot`);
+  assert.match(out.html, /<div>Thanks for your interest in the Switchboard,<\/div>\n<div><a href="https:\/\/switchboard\.melltron\.build"[^>]*>https:\/\/switchboard\.melltron\.build<\/a><\/div>\n<div>— yours truly, Mail-Bot<\/div>/);
   assert.equal(out.headers["Content-Language"], "en");
   assert.match(out.html, /<html lang="en"/);
   assert.match(out.html, /<title>Setup &amp; you<\/title>/);
