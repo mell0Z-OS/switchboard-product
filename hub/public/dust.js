@@ -1,85 +1,80 @@
-// The Home strip's dust: display/sbdisplay/flow.py's Stream, drawn on a canvas.
-// The constants and the motion are the screens' own, so the web strip reads
-// like the one in the closet: dust drifting up with a sway, packets with broken
-// trails, two bending lanes, a shimmer along the bottom, and specks arriving
-// from the right edge (where Square A hands them over) that slow, then rise.
+// The page's dust: we are inside one of the hub's OLEDs, in with the specks.
 //
-// One screen pixel is one canvas pixel; CSS scales the canvas up with
-// image-rendering: pixelated, so a 64px strip is the panel's 32 columns.
-// The level comes from how many staff are busy, where the screens use the
-// network's bytes a second. A failure stutters the stream as it does there,
-// and a hub that is not answering slows it to a trickle.
+// Two layers on one canvas that fills the page:
+//  - the field: single-pixel specks across the whole glass, drifting in from
+//    the right and from below, pulled toward the flow (on Home, the column
+//    where the strip's readings sit). Elsewhere they only drift across.
+//  - the flow: display/sbdisplay/flow.py's Stream, the strip on the screens,
+//    with its constants and motion: dust rising with a sway, packets with
+//    broken trails, a shimmer at the bottom. It is drawn at twice the field's
+//    pixel, because it is nearer to us; a speck that reaches it is handed
+//    over and carried up at that size, the way Square A hands its specks to
+//    the strip. It has no lanes and no edges: it thins out sideways.
+//
+// The level follows the share of staff who are busy, where the screens use
+// the network's bytes a second. A failure stutters it as it does there, and a
+// hub that is not answering slows it to a trickle. 16 fps, the show's rate.
 
-const PX = 2;                       // CSS pixels per screen pixel
-const FPS = 16;                     // the show's frame rate
-const PANEL_ROWS = 128;             // counts below are per 128 rows, scaled to the strip's height
+const PX = 2;                       // CSS pixels per canvas pixel: a field speck
+const Z = 2;                        // canvas pixels per flow pixel: the flow is nearer
+const FLOW_COLS = 24;               // the flow's width in its own pixels (96 CSS px)
+const FPS = 16;
+const PANEL_ROWS = 128;             // the screens' counts are per 32 x 128 of strip
 const FADE_ROWS = 22, SOURCE_ROWS = 10;
 const MIN_DUST = 10, MAX_DUST = 90, MIN_PACKETS = 1, MAX_PACKETS = 14;
+const FIELD_MIN = 6, FIELD_MAX = 30; // Square A's loose dust, per 128 x 64
+const FIELD_DENSITY = 0.5;
 const STUTTER_PERIOD = 32, STUTTER_FROZEN = 4, TRICKLE = 0.4;
-const RISE = 0.6, FALL = 0.15;      // how the level follows its target, per update
-const MAX_MERGES = 200, TRAIL = 10;
+const RISE = 0.6, FALL = 0.15;
+const TRAIL = 10;
 
 const rnd = (a, b) => a + Math.random() * (b - a);
+const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;   // about -1..1, most near 0
 const fadeOk = (y) => y > FADE_ROWS || Math.random() < Math.max(0, y / FADE_ROWS) ** 1.4;
 
-class Stream {
-  // density: specks per 32x128 of panel, as a share of the screens' own.
-  // lanes: draw the two bending lanes. drift: specks from the right keep
-  // their push and rise gently, crossing the whole width (the page backdrop),
-  // where on the strip they stop within a few columns and rise.
-  constructor(cols, rows, { density = 1, lanes = true, drift = false } = {}) {
-    Object.assign(this, { density, drift, showLanes: lanes });
-    this.t = 0; this.ticks = 0; this.level = 0;
+// The strip, without its glass: specks gather toward the middle and thin out.
+class Flow {
+  constructor() {
+    this.cols = FLOW_COLS; this.rows = PANEL_ROWS;
+    this.t = 0; this.level = 0;
     this.dust = []; this.packets = []; this.merges = [];
-    this.lanes = [{ x: 7, speed: 0.55, ph: 0, off: 0 }, { x: 24, speed: 0.8, ph: 2.1, off: 0 }];
-    this.resize(cols, rows);
   }
 
-  resize(cols, rows) {
-    if (cols !== this.cols) for (const d of this.dust) d.x = rnd(0, cols - 1);
-    this.cols = cols; this.rows = rows;
-    const scale = this.area();
-    this.maxDust = Math.round(MAX_DUST * scale);
-    this.maxPackets = Math.round(MAX_PACKETS * scale);
-    while (this.dust.length < this.maxDust) this.dust.push(this.newDust(rnd(0, rows), this.dust.length));
-    while (this.packets.length < this.maxPackets) this.packets.push({ i: this.packets.length, on: false, trail: [] });
-    this.dust.length = this.maxDust;
-    this.packets.length = this.maxPackets;
+  midX() { return Math.min(this.cols - 1, Math.max(0, this.cols / 2 + gauss() * this.cols * 0.45)); }
+
+  resize(rows) {
+    this.rows = rows;
+    const scale = (rows / PANEL_ROWS) * (this.cols / 32);
+    const maxDust = Math.round(MAX_DUST * scale), maxPackets = Math.max(1, Math.round(MAX_PACKETS * scale));
+    while (this.dust.length < maxDust) this.dust.push(this.newDust(rnd(0, rows), this.dust.length));
+    while (this.packets.length < maxPackets) this.packets.push({ i: this.packets.length, on: false, trail: [] });
+    this.dust.length = maxDust; this.packets.length = maxPackets;
+    this.scale = scale;
   }
 
-  area() { return (this.rows / PANEL_ROWS) * (this.cols / 32) * this.density; }
-
-  newDust(y, i) {
-    return { i, x: rnd(0, this.cols - 1), y, vy: rnd(0.12, 0.45), ph: rnd(0, 6.28), on: i < MIN_DUST };
-  }
+  newDust(y, i) { return { i, x: this.midX(), y, vy: rnd(0.12, 0.45), ph: rnd(0, 6.28), on: i < MIN_DUST }; }
 
   resetPacket(p) {
-    Object.assign(p, { x0: rnd(4, this.cols - 5), y: this.rows + rnd(2, 40), vy: rnd(1.4, 3.2), amp: rnd(0, 3),
+    Object.assign(p, { x0: this.midX(), y: this.rows + rnd(2, 40), vy: rnd(1.4, 3.2), amp: rnd(0, 3),
       ph: rnd(0, 6.28), big: Math.random() < 0.45, trail: [], on: true });
   }
 
-  // A speck from Square A, crossing in at the right edge: it keeps its push
-  // to the left, loses it, and is carried up with the rest.
-  arrive() {
-    const big = Math.random() < 0.12;
-    this.merges.push({ x: this.cols - 1, y: rnd(this.rows * 0.15, this.rows - 2), vx: rnd(0.6, 1.6) * 1.31,
-      vy: rnd(-0.3, 0.1), big, trail: [] });
-    if (this.merges.length > MAX_MERGES * Math.max(1, this.rows / PANEL_ROWS)) this.merges.shift();
+  px(p) { return p.x0 + p.amp * Math.sin(p.y * 0.09 + p.ph); }
+
+  // A speck from the field arrives at the flow's edge, still moving sideways.
+  join(y, vx, fromRight, big) {
+    // Capped so the push dies out inside the flow (0.88 a tick: about 12 columns).
+    this.merges.push({ x: fromRight ? this.cols - rnd(1, 4) : rnd(0, 3), y, vx: Math.min(Math.abs(vx) / Z, 1.4), dir: fromRight ? -1 : 1,
+      vy: -0.2, big, trail: [] });
+    if (this.merges.length > 800) this.merges.shift();
   }
 
-  tick(level, { stutter = false, trickle = false } = {}) {
-    level = trickle ? 0 : Math.min(1, Math.max(0, level));
-    const dt = trickle ? TRICKLE : 1;
-    this.level = level;
-    const frozen = stutter && this.ticks % STUTTER_PERIOD >= STUTTER_PERIOD - STUTTER_FROZEN;
-    this.ticks += 1;
-    if (frozen) return;
-    const scale = this.area();
+  tick(level, dt) {
     const flow = 1 + 1.5 * level;
-    const nDust = Math.round((MIN_DUST + (MAX_DUST - MIN_DUST) * level) * scale);
-    const nPackets = Math.max(1, Math.round((MIN_PACKETS + (MAX_PACKETS - MIN_PACKETS) * level) * scale));
+    const nDust = Math.round((MIN_DUST + (MAX_DUST - MIN_DUST) * level) * this.scale);
+    const nPackets = Math.max(1, Math.round((MIN_PACKETS + (MAX_PACKETS - MIN_PACKETS) * level) * this.scale));
     this.t += dt;
-
+    this.level = level;
     for (const d of this.dust) {
       if (!d.on) {
         if (d.i < nDust) Object.assign(d, this.newDust(this.rows + rnd(1, 30), d.i), { on: true });
@@ -92,9 +87,6 @@ class Stream {
         else d.on = false;
       }
     }
-
-    for (const lane of this.lanes) lane.off = (lane.off + lane.speed * flow * 1.5 * dt) % 7;
-
     for (const p of this.packets) {
       if (!p.on) { if (p.i < nPackets) this.resetPacket(p); continue; }
       p.trail.unshift([this.px(p), p.y]);
@@ -102,49 +94,28 @@ class Stream {
       p.y -= p.vy * flow * dt;
       if (p.y < -14) { if (p.i < nPackets) this.resetPacket(p); else p.on = false; }
     }
-
-    for (const m of this.merges) {
+    for (const m of this.merges) {           // flow.py's Merge: the push fades, the rise takes over
       m.trail.unshift([m.x, m.y]);
       m.trail.length = Math.min(m.trail.length, 6);
-      m.x -= m.vx * dt;
+      m.x += m.vx * m.dir * dt;
       m.y += m.vy * dt;
-      if (this.drift) {
-        m.vy = Math.max(m.vy - 0.02 * dt, -0.5);
-      } else {
-        m.vx *= 0.94 ** dt;                        // 0.88 on the screens, where they have crossed Square A first
-        m.vy = Math.max(m.vy - 0.16 * dt, -3);
-      }
-      if (m.x < 0 && !this.drift) { m.x = 0; m.vx = 0; }
+      m.vx *= 0.88 ** dt;
+      m.vy = Math.max(m.vy - 0.16 * dt, -3);
+      if (m.x < 0) { m.x = 0; m.vx = 0; }
+      if (m.x > this.cols - 1) { m.x = this.cols - 1; m.vx = 0; }
     }
-    this.merges = this.merges.filter((m) => m.y > -10 && m.x > -2);
-
-    // Square A's loose dust: 6 to 30 specks crossing about 100 frames each,
-    // so this many reach the edge a frame.
-    let perTick = (6 + 24 * level) / 100 * dt * (this.drift ? (this.rows / PANEL_ROWS) * this.density * 4 : 1);
-    for (; perTick > 0; perTick -= 1) if (Math.random() < perTick) this.arrive();
+    this.merges = this.merges.filter((m) => m.y > -10);
   }
 
-  px(p) { return p.x0 + p.amp * Math.sin(p.y * 0.09 + p.ph); }
-
-  draw(ctx) {
+  draw(dot) {
     const { cols, rows } = this;
-    ctx.clearRect(0, 0, cols, rows);
-    const dot = (x, y) => ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
-
     const top = rows - SOURCE_ROWS;
     const base = 0.04 + 0.2 * this.level;
-    for (let y = top; y < rows; y++) {
+    for (let y = top; y < rows; y++) {         // the source shimmer, fading out to the sides
       const p = base * ((y - top) / SOURCE_ROWS) ** 2;
-      for (let x = 0; x < cols; x++) if (Math.random() < p) dot(x, y);
+      for (let x = 0; x < cols; x++) if (Math.random() < p * Math.exp(-(((x - cols / 2) / (cols * 0.3)) ** 2))) dot(x, y);
     }
     for (const d of this.dust) if (d.on && fadeOk(d.y)) dot(d.x, d.y);
-    for (const lane of this.showLanes ? this.lanes : []) {
-      for (let k = -1; k < rows / 7 + 2; k++) {
-        const y = k * 7 - lane.off + 7;
-        const x = lane.x + 2.5 * Math.sin(y * 0.045 + this.t * 0.045 + lane.ph);
-        if (fadeOk(y)) { dot(x, y); dot(x, y + 1); }
-      }
-    }
     for (const p of this.packets) {
       if (!p.on) continue;
       const x = this.px(p);
@@ -159,22 +130,145 @@ class Stream {
     for (const m of this.merges) {
       if (fadeOk(m.y)) {
         dot(m.x, m.y);
-        if (m.big) { dot(m.x - 1, m.y); dot(m.x, m.y + 1); }
+        if (m.big) { dot(m.x + m.dir, m.y); dot(m.x, m.y + 1); }
       }
       m.trail.forEach(([tx, ty], i) => { if (i % 2 === 1 && fadeOk(ty)) dot(tx, ty); });
     }
   }
 }
 
-// Start the dust on `canvas` (the strip, or with options the page backdrop).
-// Returns set(state), to be called with { busy, idle, failed, stale }
-// whenever the page learns more.
-export function startDust(canvas, options) {
+// The field: Square A's loose dust, spread over the whole glass.
+class Field {
+  constructor() { this.specks = []; this.cols = 1; this.rows = 1; }
+
+  resize(cols, rows) {
+    this.cols = cols; this.rows = rows;
+    for (const s of this.specks) { s.x = rnd(0, cols); s.y = rnd(0, rows); }
+  }
+
+  spawn(s, anywhere) {
+    const fromBelow = !anywhere && Math.random() < 0.3;
+    Object.assign(s, {
+      x: anywhere ? rnd(0, this.cols) : fromBelow ? rnd(0, this.cols) : this.cols + rnd(0, 20),
+      y: anywhere ? rnd(0, this.rows) : fromBelow ? this.rows + rnd(0, 10) : rnd(0, this.rows),
+      vx: rnd(0.6, 1.6), vy: fromBelow ? -rnd(0.3, 0.8) : -rnd(0, 0.15), big: Math.random() < 0.12, on: true,
+    });
+  }
+
+  // `target` is the flow's middle and half-width in canvas pixels, or null.
+  tick(level, dt, target, flow) {
+    const want = Math.round((FIELD_MIN + (FIELD_MAX - FIELD_MIN) * level) * (this.cols * this.rows) / (128 * 64) * FIELD_DENSITY);
+    while (this.specks.length < want) { const s = {}; this.spawn(s, true); this.specks.push(s); }
+    this.specks.length = Math.min(this.specks.length, Math.max(want, this.specks.length - 2));   // thin out gently
+    for (const s of this.specks) {
+      if (target) {
+        const d = target.x - s.x, side = Math.sign(d) || -1, near = Math.abs(d);
+        s.x += side * s.vx * dt;
+        // Within reach of the flow the pull wins: it leans up and in, as flow.py's
+        // loose dust pulls onto a cord's height past CONVERGE_FROM.
+        if (near < 90) { s.vx *= 1.02 ** dt; s.vy = Math.max(s.vy - 0.04 * dt, -1.2); }
+        s.y += s.vy * dt;
+        if (near <= target.half) {
+          flow.join(s.y / Z, s.vx, side < 0, s.big);
+          this.spawn(s, false);
+        }
+      } else {
+        s.x -= s.vx * dt;
+        s.y += s.vy * dt;
+      }
+      if (s.x < -2 || s.y < -2 || s.x > this.cols + 40) this.spawn(s, false);
+    }
+  }
+
+  draw(ctx, target) {
+    for (const s of this.specks) {
+      if (!fadeOk(s.y)) continue;
+      const x = Math.round(s.x), y = Math.round(s.y);
+      // Coming up to the flow, a speck starts to grow: it is lifting off the glass.
+      const close = target && Math.abs(target.x - s.x) < target.half + 24;
+      ctx.fillRect(x, y, close || s.big ? 2 : 1, close && s.big ? 2 : 1);
+    }
+  }
+}
+
+// A box blowing away into the flow: cards.py's Dematerialise. Specks leave
+// from the edge nearest the flow first, each accelerating toward it and
+// drifting toward the box's middle line; most burn out on the way and the
+// rest are handed to the flow. The screens burn 55% of a 128x64 card; a row
+// on the page has many more pixels, so 80% go here, or the flow floods.
+// Twice the screens' pace: a decision is quick.
+const BURN_CHANCE = 0.8;
+class Leavers {
+  constructor() { this.specks = []; }
+
+  // `box` in canvas pixels; `target` as for the field (null: they only burn out).
+  add(box, target) {
+    const mid = box.y + box.h / 2;
+    const toX = target ? target.x + target.half : -10;
+    for (let y = Math.floor(box.y); y < box.y + box.h; y++) {
+      for (let x = Math.floor(box.x); x < box.x + box.w; x++) {
+        if (Math.random() > 0.07) continue;      // about the share of a row's pixels that are lit
+        const reach = Math.max(8, x - toX);
+        const time = rnd(0.55, 1.05) * FPS;      // ticks to reach the flow once moving
+        this.specks.push({
+          x, y, x0: x, y0: y, mid,
+          delay: ((x - box.x) / box.w) * 0.8 * FPS + rnd(0, 0.45 * FPS),
+          acc: (2 * reach) / (time * time), dy: rnd(-0.25, 0.25), t: 0,
+          burn: Math.random() < BURN_CHANCE ? rnd(toX, x) : -Infinity,
+        });
+      }
+    }
+  }
+
+  tick(dt, target, flow) {
+    const drift = 1.25 * FPS;
+    const toX = target ? target.x + target.half : -10;
+    for (const s of this.specks) {
+      s.t += dt;
+      const t = s.t - s.delay;
+      if (t < 0) continue;
+      s.x = s.x0 - 0.5 * s.acc * t * t;
+      s.y = s.y0 + s.dy * t + (s.mid - s.y0) * Math.min(1, t / drift) * 0.25;
+      if (s.x <= s.burn) s.gone = true;
+      else if (s.x <= toX) {
+        s.gone = true;
+        if (target) flow.join(s.y / Z, (s.acc * t) * 0.5, true, false);
+      }
+    }
+    this.specks = this.specks.filter((s) => !s.gone);
+  }
+
+  draw(ctx) { for (const s of this.specks) ctx.fillRect(Math.round(s.x), Math.round(s.y), 1, 1); }
+}
+
+// Start the dust on `canvas`, which fills the page. `anchor` is the element
+// the flow rises through (Home's strip); while it is not shown, the field
+// only drifts. Returns { set, dustify }: set(state) with { busy, idle,
+// failed, stale }, and dustify(element) to blow a box away into the flow.
+export function startDust(canvas, anchor) {
   const ctx = canvas.getContext("2d");
-  const stream = new Stream(32, PANEL_ROWS, options);
+  const flow = new Flow(), field = new Field(), leavers = new Leavers();
   const state = { target: 0, failed: false, stale: false };
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let timer = null;
+  let level = 0, ticks = 0, timer = null;
+
+  const target = () => {
+    const r = anchor.getBoundingClientRect();
+    if (!r.width) return null;
+    const c = canvas.getBoundingClientRect();
+    return { x: (r.left + r.width / 2 - c.left) / PX, half: (FLOW_COLS * Z) / 2 };
+  };
+
+  const step = (t) => {
+    const trickle = state.stale;
+    const lv = trickle ? 0 : level, dt = trickle ? TRICKLE : 1;
+    const frozen = state.failed && ticks % STUTTER_PERIOD >= STUTTER_PERIOD - STUTTER_FROZEN;
+    ticks += 1;
+    if (frozen) return;
+    if (t) flow.tick(lv, dt);
+    field.tick(lv, dt, t, flow);
+    leavers.tick(dt, t, flow);
+  };
 
   const fit = () => {
     const cols = Math.max(1, Math.round(canvas.clientWidth / PX));
@@ -182,26 +276,40 @@ export function startDust(canvas, options) {
     if (cols === canvas.width && rows === canvas.height) return;
     const first = canvas.width === 300 && canvas.height === 150;   // a canvas's default size: never drawn yet
     canvas.width = cols; canvas.height = rows;
-    stream.resize(cols, rows);
+    flow.resize(Math.ceil(rows / Z));
+    field.resize(cols, rows);
+    // Open on dust already flowing, not on specks still below the edge.
+    if (first) { const t = target(); for (let i = 0; i < rows; i++) step(t); }
+  };
+
+  const draw = (t) => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = getComputedStyle(canvas).color;
-    // Open on a stream already flowing, not on specks still below the edge.
-    if (first) for (let i = 0; i < rows * 1.5; i++) stream.tick(stream.level);
+    ctx.globalAlpha = 0.42;                    // the field: far off, on the glass
+    field.draw(ctx, t);
+    ctx.globalAlpha = 0.9;                     // the flow: nearer, brighter
+    leavers.draw(ctx);
+    if (t) {
+      const ox = Math.round(t.x - (FLOW_COLS * Z) / 2);
+      flow.draw((x, y) => ctx.fillRect(ox + Math.round(x) * Z, Math.round(y) * Z, Z, Z));
+    }
   };
 
   const frame = () => {
-    if (!canvas.clientHeight) return;            // Home is not the tab: nothing to draw
     fit();
-    stream.level += (state.target - stream.level) * (state.target > stream.level ? RISE : FALL) / (FPS / 2);
-    stream.tick(stream.level, { stutter: state.failed, trickle: state.stale });
-    stream.draw(ctx);
+    level += (state.target - level) * (state.target > level ? RISE : FALL) / (FPS / 2);
+    const t = target();
+    step(t);
+    draw(t);
   };
 
   // Reduced motion: one settled frame, redrawn only when something changes.
   const still = () => {
     fit();
-    stream.level = state.target;
-    for (let i = 0; i < 120; i++) stream.tick(stream.level);
-    stream.draw(ctx);
+    level = state.target;
+    const t = target();
+    for (let i = 0; i < 120; i++) step(t);
+    draw(t);
   };
 
   const run = () => {
@@ -215,10 +323,22 @@ export function startDust(canvas, options) {
   reduced.addEventListener("change", run);
   run();
 
-  return ({ busy = 0, idle = 0, failed = 0, stale = false }) => {
+  const set = ({ busy = 0, idle = 0, failed = 0, stale = false }) => {
     state.target = busy + idle ? busy / (busy + idle) : 0;
     state.failed = failed > 0;
     state.stale = stale;
     if (reduced.matches) still();
   };
+
+  // The element's pixels become specks; the element itself fades as they go.
+  // Reduced motion: nothing moves, the element just goes.
+  const dustify = (el) => {
+    el.classList.add("is-dusting");
+    if (reduced.matches) return;
+    const r = el.getBoundingClientRect(), c = canvas.getBoundingClientRect();
+    if (!r.width) return;
+    leavers.add({ x: (r.left - c.left) / PX, y: (r.top - c.top) / PX, w: r.width / PX, h: r.height / PX }, target());
+  };
+
+  return { set, dustify };
 }

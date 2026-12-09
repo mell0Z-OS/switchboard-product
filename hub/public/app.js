@@ -10,8 +10,7 @@ import { buildThread, formatText, buildHandoffLines, textKept } from "/conversat
 
 const POLL_MS = 5000;
 const $ = (id) => document.getElementById(id);
-const dust = startDust($("home-strip-dust"));
-const oled = startDust($("oled-dust"), { density: 0.1, lanes: false, drift: true });
+const dust = startDust($("oled-dust"), document.querySelector(".strip"));
 
 const ui = { filter: "all", query: "", density: "live", openLogs: new Set(), openMenus: new Set(), tab: "home", archive: "proposals", queueAt: 0, proposalAuthor: "all", ledgerStaff: "", ledgerKind: "" };
 // Four tabs are in the bar; Conversation and Directory keep working as
@@ -731,7 +730,12 @@ async function decideProposal(button) {
   button.disabled = true;
   try {
     await api("/api/proposals/decide", { id, approve, note: document.getElementById(`note-${id}`)?.value || "" });
+    // Approved from Home: its row blows away into the flow, as a card leaves the glass.
+    const row = approve && document.querySelector(`#home-queue [data-queue-row="${CSS.escape(id)}"]`);
+    if (row) dust.dustify(row);
     flash(approve ? "Approved. The floor will write the decision next to the proposal." : "Declined. The floor will write the decision next to the proposal.");
+    // An approved row keeps its place while its specks leave, then the queue closes up.
+    if (row) return setTimeout(refresh, 900);
   } catch {
     button.disabled = false;
     return flash("The hub did not take that. Try again.", true);
@@ -921,8 +925,7 @@ function drawHome(now) {
   $("home-strip-busy").textContent = String(s.busy);
   $("home-strip-idle").textContent = String(s.idle);
   $("home-strip-failed").textContent = String(s.failed);
-  dust({ ...s, stale: !$("stale").hidden });
-  oled({ ...s, stale: !$("stale").hidden });
+  dust.set({ ...s, stale: !$("stale").hidden });
 
   const r = home.roster;
   patch($("home-rost-sum"), [
@@ -978,6 +981,8 @@ $("view-home").addEventListener("click", async (event) => {
     await signoff(decide);
     return pollConversation();
   }
+  const proposal = event.target.closest("[data-decide]");
+  if (proposal) return decideProposal(proposal);
   // The handoffs link opens the Conversation tab on Between staff.
   if (event.target.closest("#home-feed-link")) conv.view = "between";
 });

@@ -75,12 +75,12 @@ body[data-tab="home"] #summary { font-family: var(--font-mono); text-transform: 
 
 /* ── the strip, as it reads in the closet ────────────────────── */
 .strip { grid-column: 1; grid-row: 1; position: sticky; top: var(--space-4); display: flex; flex-direction: column; align-items: center; gap: var(--space-4); padding: var(--space-4) 0; background: var(--glass); color: var(--phos); border-radius: var(--radius-sm); font-family: var(--font-mono); }
-/* The dust behind it all (dust.js): one canvas pixel is a 2x2 screen pixel. */
-.strip { position: sticky; overflow: hidden; isolation: isolate; }
-.strip__dust { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; color: var(--phos); image-rendering: pixelated; opacity: .85; }
-/* A halo of unlit glass round the readings, so the dust passes behind them. */
-.strip > :not(.strip__dust) { text-shadow: 0 0 3px var(--glass), 0 0 6px var(--glass), 0 0 10px var(--glass); }
-.strip__counts { padding: var(--space-1) 0; background: radial-gradient(closest-side, var(--glass) 55%, transparent); }
+/* No glass of its own: the strip is the place the flow rises through
+   (dust.js), and its readings float in it. A halo of unlit panel round each
+   reading lets the specks pass behind. */
+.strip { background: none; border-radius: 0; }
+.strip > * { text-shadow: 0 0 3px var(--oled), 0 0 6px var(--oled), 0 0 10px var(--oled); }
+.strip__counts { padding: var(--space-1) 0; background: radial-gradient(closest-side, var(--oled) 55%, transparent); }
 .strip__beat { font-size: 15px; line-height: 1; }
 @media (prefers-reduced-motion: no-preference) { .strip__beat { animation: beat 1.9s ease-in-out infinite; } }
 @keyframes beat { 0%, 100% { opacity: .35; transform: scale(1); } 12% { opacity: 1; transform: scale(1.18); } 30% { opacity: .55; transform: scale(1); } 42% { opacity: 1; transform: scale(1.12); } }
@@ -286,7 +286,7 @@ body.has-dock .page { padding-bottom: 96px; }
 .ms-alert:not(:where(#flash)) { box-shadow: var(--elev-2); }
 .floor .ms-card { box-shadow: var(--elev-1); }
 .ms-empty { box-shadow: var(--elev-1); }
-.glass, .q__row, .rost__list, .strip { box-shadow: var(--ring, 0 0 #0000), var(--elev-glass); }
+.glass, .q__row, .rost__list { box-shadow: var(--ring, 0 0 #0000), var(--elev-glass); }
 
 /* What can be acted on comes up to meet the pointer. */
 .q__row, .glass, .wall__panel, .floor .ms-card, a.ms-tile {
@@ -325,7 +325,7 @@ body.has-dock .page { padding-bottom: 96px; }
   --elev-glass-hi: inset 0 1px 0 rgba(255, 255, 255, .10), 0 0 0 1px #3a444b, 0 4px 8px rgba(0, 0, 0, .65), 0 20px 40px -10px rgba(0, 0, 0, .9);
   color: var(--ink);
 }
-.oled-dust { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; color: var(--phos); image-rendering: pixelated; opacity: .38; pointer-events: none; }
+.oled-dust { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; color: var(--phos); image-rendering: pixelated; pointer-events: none; }
 
 /* Light theme: the windows keep the light colours. */
 [data-theme="light"] .roster :is(.ms-card, .ms-tile, .ms-cmds, .ms-tablewrap, .ms-alert, .ms-empty, .stats__group, .floor, .conv__scroll, .wall__panel) {
@@ -337,3 +337,6 @@ body.has-dock .page { padding-bottom: 96px; }
 }
 /* The bar is the bezel: it sits over the panel, so no dust crosses it. */
 .ms-bar { position: relative; z-index: 2; }
+
+/* A row blowing away into the flow (dust.js dustify): its specks take over. */
+.is-dusting { opacity: 0; transition: opacity 260ms ease-out; pointer-events: none; }
