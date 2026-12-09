@@ -69,7 +69,7 @@ Repo: `~/Personal/code/tenant-seeder` (HQ). Pi: `ssh tenant-seeder-1`, run `host
 
 **Files:**
 - Modify: `oled/oled.py` (full-screen Square B and A, no cracked-panel layout; draws a bench test pattern)
-- Modify: `CLAUDE.md`, `README.md` (Square B replaced 2026-12-07; strip lost VCC once and still answered on the bus; 400 kHz; the product display lives in `mellonbot/switchboard` `display/`, and `tenant-seeder-oled.service` must be disabled on a Pi running the hub)
+- Modify: `CLAUDE.md`, `README.md` (Square B replaced 2026-12-07; strip lost VCC once and still answered on the bus; 400 kHz; the product display lives in `mell0Z-OS/switchboard-product` `display/`, and `tenant-seeder-oled.service` must be disabled on a Pi running the hub)
 
 - [ ] **Step 1:** On the Pi: `sudo cp /boot/firmware/config.txt /boot/firmware/config.txt.bak-2026-12-07-pre-400k`, then change the `dtparam=i2c_arm=on` line to `dtparam=i2c_arm=on,i2c_arm_baudrate=400000`. Check: `grep -n i2c_arm /boot/firmware/config.txt` shows exactly one line, with the baud rate.
 - [ ] **Step 2:** Reboot, then check `xxd -p /sys/class/i2c-adapter/i2c-1/of_node/clock-frequency`. Expect `00061a80` (400000).
@@ -496,9 +496,9 @@ WantedBy=multi-user.target
 
 ### Task 12: Bench install and on-Pi check (tenant-seeder-1)
 
-The Pi has `switchboard 0.1.6` installed, `/etc/switchboard/role`, and the hub unit disabled. It has no clone of `mellonbot/switchboard` (private repo).
+The Pi has `switchboard 0.1.6` installed, `/etc/switchboard/role`, and the hub unit disabled. It has no clone of `mell0Z-OS/switchboard-product` (private repo).
 
-- [ ] **Step 1 (ask Ethan first: adds a key to GitHub):** on the Pi, `ssh-keygen -t ed25519 -f ~/.ssh/switchboard_deploy -N ""`; from HQ, `gh repo deploy-key add - --repo mellonbot/switchboard --title tenant-seeder-1-ro` with the public key (read-only). In the Pi's `~/.ssh/config`, add `Host github-switchboard` with `HostName github.com` and `IdentityFile ~/.ssh/switchboard_deploy`. Then `git clone git@github-switchboard:mellonbot/switchboard.git ~/Projects/switchboard` and check out the feature branch.
+- [ ] **Step 1 (ask Ethan first: adds a key to GitHub):** on the Pi, `ssh-keygen -t ed25519 -f ~/.ssh/switchboard_deploy -N ""`; from HQ, `gh repo deploy-key add - --repo mell0Z-OS/switchboard-product --title tenant-seeder-1-ro` with the public key (read-only). In the Pi's `~/.ssh/config`, add `Host github-switchboard` with `HostName github.com` and `IdentityFile ~/.ssh/switchboard_deploy`. Then `git clone git@github-switchboard:mell0Z-OS/switchboard-product.git ~/Projects/switchboard` and check out the feature branch.
 - [ ] **Step 2:** On the Pi (`hostname` gives `tenant-seeder-1`): `packaging/build.sh 0.9.0` builds arm64 and amd64; `sudo dpkg -i packaging/dist/switchboard_0.9.0_arm64.deb`; check `cat /etc/switchboard/role` gives `hub`; `sudo systemctl disable --now tenant-seeder-oled.service`; `sudo systemctl enable --now switchboard-hub.service switchboard-display.service`.
 - [ ] **Step 3:** `curl -s 127.0.0.1:7420/api/display | head -c 300` gives the JSON body; `curl -s -o /dev/null -w '%{http_code}' http://192.168.0.240:7420/api/display` from HQ gives `403`.
 - [ ] **Step 4:** Ethan watches and confirms on the glass: the boot sequence; the setup step text; the agent rotation and the hand-offs into the strip; a task started (run a Claude Code session on a floor) jumping to the front; a failure card (`systemctl stop` an agent on a floor) and the strip's stutter; the density rising under load (push data at the Pi from HQ); a pulled strip VCC jumper (the other two keep going; the strip comes back within 60 s of reconnecting); `systemctl stop switchboard-hub` (trickle and `waiting for hub`). Check `journalctl -u switchboard-display` for the late-frame count during a full rotation. Leave it 30 minutes to see both rest rotations.
