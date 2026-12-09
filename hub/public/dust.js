@@ -98,11 +98,15 @@ class Flow {
       if (d < HIT_R) {
         const f = 1 - d / HIT_R;
         const away = d > 0.01 ? dx / d : Math.random() < 0.5 ? -1 : 1;
-        p.kx += (away * 1.8 + c.vx * 0.8) * f * dt;
-        p.ky += c.vy * 0.6 * f * dt;
+        // Part of the knock moves the speck at once, so it jumps the frame
+        // the cursor meets it; the rest is speed it carries on with.
+        const knock = (away * 3 + c.vx * 1.4) * f * dt;
+        p.off += knock * 0.6;
+        p.kx += knock;
+        p.ky += c.vy * 0.9 * f * dt;
       }
     }
-    p.kx = clamp(p.kx, -6, 6);
+    p.kx = clamp(p.kx, -10, 10);
     p.off = clamp((p.off + p.kx * dt) * 0.96 ** dt, -MAX_OFF, MAX_OFF);
     p.kx *= 0.8 ** dt;
     p.ky *= 0.85 ** dt;
