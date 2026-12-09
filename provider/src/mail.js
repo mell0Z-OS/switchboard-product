@@ -7,6 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { append, iso } from "./records.js";
+import { letterhead } from "./letterhead.js";
 import { renderInstallLetter, sanitizeInstall } from "../../shared/install-report.js";
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -56,7 +57,15 @@ export async function smtpFromEnv(env) {
 export function letterTransport(smtp) {
   if (!smtp) return async () => ({ status: "held" });
   return async ({ to, subject, body }) => {
-    await smtp.transport.sendMail({ from: smtp.from, replyTo: smtp.replyTo || undefined, to, subject, text: body });
+    const dressed = letterhead({ subject, text: body });
+    await smtp.transport.sendMail({
+      from: smtp.from,
+      replyTo: smtp.replyTo || undefined,
+      to,
+      subject,
+      ...dressed,
+      headers: { ...dressed.headers, "Auto-Submitted": "auto-generated" },
+    });
     return { status: "sent" };
   };
 }
@@ -105,7 +114,7 @@ export function createMail({ db, transport = null, from = null, replyTo = null }
           replyTo: replyTo || undefined,
           to: { name: tenant.contact_name, address: tenant.contact_email },
           subject: cleanSubject,
-          text: body,
+          ...letterhead({ subject: cleanSubject, text: body }),
         });
         messageId = info?.messageId || null;
       } catch (err) {

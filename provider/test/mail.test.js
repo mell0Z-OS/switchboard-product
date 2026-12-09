@@ -138,6 +138,9 @@ test("mail-bot sends through the shared mailbox, and keeps letters when mail is 
   const sent = [];
   const send = letterTransport({ transport: { sendMail: async (m) => (sent.push(m), {}) }, from: "Switchboard <mail-bot@melltron.services>", replyTo: "mail-bot@melltron.services" });
   assert.deepEqual(await send({ to: "pat@example.com", subject: "Hello", body: "a line" }), { status: "sent" });
-  assert.deepEqual(sent, [{ from: "Switchboard <mail-bot@melltron.services>", replyTo: "mail-bot@melltron.services", to: "pat@example.com", subject: "Hello", text: "a line" }]);
+  assert.equal(sent.length, 1);
+  const { from, replyTo, to, subject, text, html } = sent[0];
+  assert.deepEqual({ from, replyTo, to, subject, text }, { from: "Switchboard <mail-bot@melltron.services>", replyTo: "mail-bot@melltron.services", to: "pat@example.com", subject: "Hello", text: "a line" });
+  assert.match(html, /<p[^>]*>a line<\/p>/);
   assert.deepEqual(await letterTransport(null)({ to: "pat@example.com", subject: "Hello", body: "a line" }), { status: "held" });
 });
