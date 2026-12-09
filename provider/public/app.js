@@ -3,11 +3,27 @@
 const $ = (id) => document.getElementById(id);
 let next = null;
 
+// The backend answers in JSON, errors included. Anything else was written in
+// front of it: Cloudflare's error page, or the Access sign-in page once a
+// session has run out. Say so, rather than letting JSON.parse fail and
+// reporting its message as though the backend had sent it.
+const NOT_JSON = "The backend did not answer. Reload the page and sign in again.";
+
+async function jsonBody(res) {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 async function api(path, body) {
   const init = body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
   const res = await fetch(path, init);
   if (!res.ok) throw Object.assign(new Error(`${path} ${res.status}`), { status: res.status });
-  return res.json();
+  const out = await jsonBody(res);
+  if (out === null) throw Object.assign(new Error(NOT_JSON), { status: res.status });
+  return out;
 }
 
 function notice(text) {
@@ -302,7 +318,8 @@ $("tenant-form").addEventListener("submit", async (event) => {
       body.logo = await readFile(file);
     }
     const res = await fetch("/api/tenants", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const out = await res.json();
+    const out = await jsonBody(res);
+    if (out === null) return tenantError(NOT_JSON);
     if (!res.ok) return tenantError(TENANT_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
     event.target.reset();
     event.target.hidden = true;
@@ -327,7 +344,7 @@ $("tenant-back").addEventListener("click", () => showTenantList().catch(fail));
 let supGrant = null;
 async function relay(method, path, body) {
   const res = await fetch("/api/support/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ grantId: supGrant.id, method, path, body }) });
-  const out = await res.json().catch(() => ({}));
+  const out = (await jsonBody(res)) ?? {};
   if (!res.ok) throw Object.assign(new Error(out.error || String(res.status)), { status: res.status, delivered: out.delivered === true });
   return out;
 }
@@ -405,7 +422,8 @@ $("tenant-edit").addEventListener("submit", async (event) => {
       body.logo = await readFile(f.logo.files[0]);
     }
     const res = await fetch("/api/tenant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const out = await res.json();
+    const out = await jsonBody(res);
+    if (out === null) return editError(NOT_JSON);
     if (!res.ok) return editError(TENANT_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
     editError("");
     await showTenant(openTenant);
@@ -438,8 +456,9 @@ $("mail-form").addEventListener("submit", async (event) => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ tenantId: openTenant, subject: form.elements.subject.value, text: form.elements.text.value }),
     });
-    const out = await res.json();
-    if (!res.ok) mailError(MAIL_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
+    const out = await jsonBody(res);
+    if (out === null) mailError(NOT_JSON);
+    else if (!res.ok) mailError(MAIL_ERRORS[out.error] || `The backend refused: ${out.error || res.status}`);
     else {
       mailError("");
       form.reset();
