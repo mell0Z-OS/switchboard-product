@@ -8,8 +8,26 @@ Switchboard lets a company see and direct every agent on its own network. This r
 | `floor/` | The check-in service on every other machine. Reports to the hub and carries out instructions. | Plan 1 |
 | `provider/` | mell0Z.switchboard: the provider's backend and console. | Plan 2 |
 | `shared/` | HTTP plumbing used by the hub and the provider. | |
+| `display/` | The hub screens: polls the hub and keeps its three OLEDs drawn (`--preview` writes PNGs without hardware). | |
+| `packaging/` | Debian packages, the pinned Node, and `provision-pi.sh` for supplying a hub. | |
+| `docs/` | Hardware, first boot, plan 3, mockups, the customer handoff checklist, and the superpowers specs and plans (see Docs). | |
 
 It grew out of the Sweat Shop lab (`melltron-sweatshop`). The lab stays as it is; nothing here calls it.
+
+## Status
+
+Plan 1's pilot (phase 7) has been running on Ethan's network since 20 November 2026; every other phase of both plans is built. Details and dates below.
+
+## How it fits
+
+```mermaid
+flowchart LR
+  F["floor/<br/>check-in service on every other machine"] -- "reports, carries out instructions" --> H["hub/<br/>one always-on machine at the customer's site<br/>staff list + work orders in SQLite"]
+  D["display/<br/>three OLEDs"] -- "polls 127.0.0.1:7420" --> H
+  H -- "enrolment, site health, releases,<br/>diagnostics, remote support (outbound link)" --> P["provider/<br/>mell0Z.switchboard backend and console"]
+```
+
+Last checked: 2026-12-09 against the folder table above and `display/switchboard_display.py`.
 
 ## Where the build stands
 
@@ -279,3 +297,12 @@ Fresh installations use their own package source, signing key, services and data
 - **One path for machines.** Floors call `POST /api/report` and nothing else.
 - **Strict CSP.** No inline scripts or styles, no third-party origins.
 - **No secrets in git.** Tokens are shown once and stored as hashes.
+
+## Docs
+
+- [AGENTS.md](AGENTS.md): rules for coding agents.
+- [docs/hardware.md](docs/hardware.md): what we supply and recommend; [docs/first-boot.md](docs/first-boot.md): first boot on the tenant's network.
+- [docs/plan-3-tenant-site.md](docs/plan-3-tenant-site.md): plan 3, the tenant site.
+- [docs/runbooks/customer-handoff-checklist.md](docs/runbooks/customer-handoff-checklist.md): what to deliver after a customer signs.
+- `docs/mockups/`: HTML/CSS mockups of the home and tenant-home screens.
+- `docs/superpowers/`: specs (threads and lenses, hub screens, agent faces, conversation tab, tenant home), plans and a handoff. Their text screen layouts are mockups that Mermaid can't draw, so they stay as text.
